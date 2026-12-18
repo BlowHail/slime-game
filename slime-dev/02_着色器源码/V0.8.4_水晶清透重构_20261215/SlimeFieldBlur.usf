@@ -1,0 +1,47 @@
+#include "/Engine/Public/Platform.ush"
+
+Texture3D<float> SrcField;
+SamplerState SrcSampler;
+RWTexture3D<float> DstField;
+
+int3 Dim;
+float3 InvDim;
+int3 Axis;
+// x = weight0, y = weightA (k=1,2), z = offsetA, w = weightB (k=3,4)
+float4 BlurParams0;
+// x = offsetB
+float4 BlurParams1;
+
+[numthreads(8, 8, 4)]
+void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+    if (any(int3(DispatchThreadId) >= Dim))
+    {
+        return;
+    }
+
+    float3 uv = (float3(DispatchThreadId) + 0.5f) * InvDim;
+    float3 axisInv = float3(Axis) * InvDim;
+
+    float w0 = BlurParams0.x;
+    float wA = BlurParams0.y;
+    float offA = BlurParams0.z;
+    float wB = BlurParams0.w;
+    float offB = BlurParams1.x;
+
+    float sum = SrcField.SampleLevel(SrcSampler, uv, 0) * w0;
+
+    if (wA > 1e-5f)
+    {
+        float3 dA = axisInv * offA;
+        sum += (SrcField.SampleLevel(SrcSampler, uv + dA, 0) + SrcField.SampleLevel(SrcSampler, uv - dA, 0)) * wA;
+    }
+
+    if (wB > 1e-5f)
+    {
+        float3 dB = axisInv * offB;
+        sum += (SrcField.SampleLevel(SrcSampler, uv + dB, 0) + SrcField.SampleLevel(SrcSampler, uv - dB, 0)) * wB;
+    }
+
+    DstField[DispatchThreadId] = sum;
+}

@@ -1,0 +1,44 @@
+# Unreal Engine and local builds
+**/Binaries/
+**/DerivedDataCache/
+**/Intermediate/
+**/Saved/
+**/Build/
+**/Content/Developers/
+**/Content/Collections/
+**/Config/Default*UserSettings.ini
+**/Config/Default*User.ini
+**/Config/DefaultCrypto.ini
+**/Config/DefaultEncryption.ini
+**/Config/WindowsEditor/
+**/Config/*Local.ini
+**/Config/*Private*.ini
+# Local tools
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.user
+*.suo
+*.VC.db
+*.pdb
+*.log
+*.zip
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.keystore
+.DS_Store
+Thumbs.db
+# Only publish the reviewed summaries and selected media
+/slime-game-design/*
+!/slime-game-design/README.md
+/slime-dev/*
+!/slime-dev/README.md
+!/slime-dev/images/
+!/slime-dev/02_着色器源码/
+/ZM/Docs/*
+!/ZM/Docs/README.md
