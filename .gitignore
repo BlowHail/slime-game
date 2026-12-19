@@ -1,22 +1,58 @@
-# Unreal Engine and local builds
-**/Binaries/
-**/DerivedDataCache/
-**/Intermediate/
-**/Saved/
-**/Build/
-**/Content/Developers/
-**/Content/Collections/
-**/Config/Default*UserSettings.ini
-**/Config/Default*User.ini
-**/Config/DefaultCrypto.ini
-**/Config/DefaultEncryption.ini
-**/Config/WindowsEditor/
-**/Config/*Local.ini
-**/Config/*Private*.ini
-# Local tools
+# Public repository rooted at Z02. Keep new top-level folders private by default.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/ZM/
+!/slime-game-design/
+!/slime-dev/
+
+# Select the UE project files. Exclude generated builds, IDE files and platform branding.
+/ZM/*
+!/ZM/ZM.uproject
+!/ZM/Source/
+!/ZM/Shaders/
+!/ZM/Content/
+!/ZM/Config/
+!/ZM/Docs/
+
+/ZM/Config/*
+!/ZM/Config/DefaultEngine.ini
+!/ZM/Config/DefaultEditor.ini
+!/ZM/Config/DefaultGame.ini
+!/ZM/Config/DefaultInput.ini
+
+/ZM/Content/**
+!/ZM/Content/**/
+!/ZM/Content/**/*.uasset
+!/ZM/Content/**/*.umap
+/ZM/Content/Developers/
+/ZM/Content/Collections/
+
+/ZM/Docs/*
+!/ZM/Docs/README.md
+/slime-game-design/*
+!/slime-game-design/README.md
+/slime-dev/*
+!/slime-dev/README.md
+!/slime-dev/images/
+!/slime-dev/02_着色器源码/
+/slime-dev/images/*
+!/slime-dev/images/passages.png
+!/slime-dev/images/trail.png
+/slime-dev/02_着色器源码/**
+!/slime-dev/02_着色器源码/**/
+!/slime-dev/02_着色器源码/**/*.hlsl
+!/slime-dev/02_着色器源码/**/*.usf
+
+# Local tools and private files at any depth
 .vs/
 .vscode/
 .idea/
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
 *.sln
 *.slnx
 *.user
@@ -25,6 +61,8 @@
 *.pdb
 *.log
 *.zip
+*.bundle
+*.local.*
 .env
 .env.*
 *.pem
@@ -33,12 +71,3 @@
 *.keystore
 .DS_Store
 Thumbs.db
-# Only publish the reviewed summaries and selected media
-/slime-game-design/*
-!/slime-game-design/README.md
-/slime-dev/*
-!/slime-dev/README.md
-!/slime-dev/images/
-!/slime-dev/02_着色器源码/
-/ZM/Docs/*
-!/ZM/Docs/README.md
