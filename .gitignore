@@ -28,6 +28,16 @@
 !/ZM/Content/**/*.umap
 /ZM/Content/Developers/
 /ZM/Content/Collections/
+# Exclude local third-party Fab / Megascans asset packs from the public repo
+/ZM/Content/CustomAssets/
+/ZM/Content/MS/
+/ZM/Content/MSPresets/
+/ZM/Content/Materials/
+/ZM/Content/MedievalDungeon/
+/ZM/Content/Scene_OldMine/
+/ZM/Content/Smart/
+/ZM/Content/SoulCave/
+/ZM/Content/Textures/
 
 /ZM/Docs/*
 !/ZM/Docs/README.md
