@@ -10,5 +10,6 @@
 *.uasset binary
 *.umap binary
 *.png binary
+*.webp binary
 *.jpg binary
 *.ico binary
