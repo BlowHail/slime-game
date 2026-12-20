@@ -16,6 +16,14 @@
 
 ## 实机预览
 
+### 实时 GPU 流体与吹制水晶玻璃光学
+
+![龙血琥珀史莱姆动态拉伸近景：折射、内部微气泡、接触阴影与焦散](slime-dev/images/slime_fluid_amber.png)
+
+> *Niagara GPU（Neighbor Grid 3D + PBF / XSPH）与三维密度场 Ray Marching（[SlimeFieldBlur.usf](ZM/Shaders/SlimeFieldBlur.usf)）：实时形变拉伸、背景折射、内部微气泡与琥珀吸收焦散。*
+
+### 龙骨厅交互式体积地雾
+
 ![龙骨厅交互式流体地雾：史莱姆滑行急停后冷雾翻卷、散开与回填](slime-dev/images/ground_mist_wake.webp)
 
 > *序章龙骨厅实机（UE 5.8.4 · DX12 / SM6）：史莱姆穿过冷白体积地雾并急停时，自定义 Compute Shader（[GroundMist.usf](ZM/Shaders/GroundMist.usf)）实时驱动尾流推力、涡旋翻卷与雾量回填。*

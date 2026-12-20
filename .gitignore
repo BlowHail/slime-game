@@ -48,6 +48,7 @@
 !/slime-dev/images/
 !/slime-dev/02_着色器源码/
 /slime-dev/images/*
+!/slime-dev/images/slime_fluid_amber.png
 !/slime-dev/images/ground_mist_wake.webp
 /slime-dev/02_着色器源码/**
 !/slime-dev/02_着色器源码/**/
