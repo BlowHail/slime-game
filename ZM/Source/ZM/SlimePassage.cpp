@@ -15,21 +15,23 @@ USlimePassageComponent::USlimePassageComponent()
     ShapeColor = FColor(35, 225, 177);
 }
 
-bool USlimePassageComponent::GetRoute(const FVector& Start, const FVector& Input, double Radius, double HalfHeight, FVector& Exit) const
+bool USlimePassageComponent::GetRoute(const FVector& Start, const FVector& Input, double Radius, double HalfHeight, FVector& Exit, bool bIsPuddle) const
 {
-    if (!bPassageEnabled || Input.SizeSquared2D() < 0.04 || GetUpVector().Z < 0.999) return false;
+    if (!bPassageEnabled || (bRequirePuddle && !bIsPuddle) || Input.SizeSquared2D() < 0.04 || GetUpVector().Z < 0.999) return false;
     const FVector Axis = GetForwardVector();
     const FVector Delta = Start - GetComponentLocation();
     const double X = FVector::DotProduct(Delta, Axis);
     const double Sign = X < 0 ? 1.0 : -1.0;
-    if ((!bBidirectional && Sign < 0) || Sign * FVector::DotProduct(Input.GetSafeNormal2D(), Axis) < 0.65)
+    const double MinDot = bIsPuddle ? 0.55 : 0.65;
+    if ((!bBidirectional && Sign < 0) || Sign * FVector::DotProduct(Input.GetSafeNormal2D(), Axis) < MinDot)
         return false;
 
     // Filter side contacts, other floors and input before reaching the entrance.
     const FVector Scale = GetComponentScale().GetAbs();
     const double Face = PassageLength * Scale.X * 0.5;
     const double Lateral = FMath::Abs(FVector::DotProduct(Delta, GetRightVector()));
-    if (FMath::Abs(X) < Face || FMath::Abs(X) > Face + Radius + 14.0 ||
+    const double EntryMargin = bIsPuddle ? 20.0 : 14.0;
+    if (FMath::Abs(X) < Face || FMath::Abs(X) > Face + Radius + EntryMargin ||
         Lateral > PassageWidth * Scale.Y * 0.5 ||
         FMath::Abs(Start.Z - HalfHeight - GetOwner()->GetActorLocation().Z) > 18.0)
         return false;

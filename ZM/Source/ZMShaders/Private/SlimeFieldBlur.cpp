@@ -84,15 +84,15 @@ namespace SlimeFieldBlur
             GroupCount);
     }
 
-    void DispatchBlur3D(
+    void DispatchBlur3D_RDG(
         FRDGBuilder& GraphBuilder,
-        FTextureRHIRef SrcRHI,
+        FRDGTextureRef SrcRDG,
         FTextureRHIRef DstRHI,
         FIntVector Dim,
         float SigmaVoxels,
         int32 Passes)
     {
-        if (!SrcRHI.IsValid() || !DstRHI.IsValid() || Dim.X <= 0 || Dim.Y <= 0 || Dim.Z <= 0)
+        if (!SrcRDG || !DstRHI.IsValid() || Dim.X <= 0 || Dim.Y <= 0 || Dim.Z <= 0)
         {
             return;
         }
@@ -122,7 +122,6 @@ namespace SlimeFieldBlur
         FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(GMaxRHIFeatureLevel);
         TShaderMapRef<FSlimeFieldBlurCS> ComputeShader(ShaderMap);
 
-        FRDGTextureRef SrcRDG = GraphBuilder.RegisterExternalTexture(CreateRenderTarget(SrcRHI, TEXT("SlimeFieldRaw")));
         FRDGTextureRef DstRDG = GraphBuilder.RegisterExternalTexture(CreateRenderTarget(DstRHI, TEXT("SlimeFieldBlurred")));
 
         const FRDGTextureDesc TempDesc = FRDGTextureDesc::Create3D(
@@ -138,7 +137,6 @@ namespace SlimeFieldBlur
             FRDGTextureRef IterIn = (PassIdx == 0) ? SrcRDG : DstRDG;
             if (PassIdx > 0)
             {
-                // Avoid reading and writing DstRDG in the same pass by routing through an extra RDG transient.
                 FRDGTextureRef Temp2RDG = GraphBuilder.CreateTexture(TempDesc, TEXT("SlimeFieldBlurTemp2"));
                 AddAxisPass(GraphBuilder, ComputeShader, IterIn, Temp2RDG, Dim, FIntVector(1, 0, 0), Params0, Params1, TEXT("X2"));
                 AddAxisPass(GraphBuilder, ComputeShader, Temp2RDG, TempRDG, Dim, FIntVector(0, 1, 0), Params0, Params1, TEXT("Y2"));
@@ -153,5 +151,21 @@ namespace SlimeFieldBlur
         }
 
         GraphBuilder.SetTextureAccessFinal(DstRDG, ERHIAccess::SRVMask);
+    }
+
+    void DispatchBlur3D(
+        FRDGBuilder& GraphBuilder,
+        FTextureRHIRef SrcRHI,
+        FTextureRHIRef DstRHI,
+        FIntVector Dim,
+        float SigmaVoxels,
+        int32 Passes)
+    {
+        if (!SrcRHI.IsValid() || !DstRHI.IsValid() || Dim.X <= 0 || Dim.Y <= 0 || Dim.Z <= 0)
+        {
+            return;
+        }
+        FRDGTextureRef SrcRDG = GraphBuilder.RegisterExternalTexture(CreateRenderTarget(SrcRHI, TEXT("SlimeFieldRaw")));
+        DispatchBlur3D_RDG(GraphBuilder, SrcRDG, DstRHI, Dim, SigmaVoxels, Passes);
     }
 }

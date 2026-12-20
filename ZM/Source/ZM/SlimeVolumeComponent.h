@@ -201,6 +201,38 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime", meta=(ClampMin="0.01"))
     float VolumePerSecond = 2.f;
 
+    /** Target Niagara MoveFlatten during puddle slide (clamped to shader max 0.60). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="0.60"))
+    float PuddleMoveFlatten = 0.60f;
+
+    /** Target Niagara FrontFlatten during puddle slide (clamped to shader max 0.55). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="0.55"))
+    float PuddleFrontFlatten = 0.55f;
+
+    /** Target Niagara TrailLength during puddle slide (clamped to shader max 110 cm). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="110", Units="cm"))
+    float PuddleTrailLength = 104.f;
+
+    /** Target Niagara GravityStrength during puddle slide to press body flat onto floor. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="980"))
+    float PuddleGravityStrength = 980.f;
+
+    /** Target Niagara GroundSettling during puddle slide. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="1"))
+    float PuddleGroundSettling = 1.0f;
+
+    /** Lower ShapeRetention lets the dome collapse into a flat puddle without springy bounce. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="0", ClampMax="1"))
+    float PuddleShapeRetention = 0.35f;
+
+    /** Interpolation speed into puddle flatten state. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="1", ClampMax="60"))
+    float PuddleBlendInSpeed = 18.f;
+
+    /** Viscous recovery speed out of puddle flatten state (no elastic bounce). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Puddle", meta=(ClampMin="1", ClampMax="30"))
+    float PuddleBlendOutSpeed = 7.f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Debug")
     bool bShowDebugPanel = true;
 
@@ -225,6 +257,23 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Slime")
     float GetCurrentVolume() const { return ActiveCount / 2000.f; }
+
+    /** Set desired puddle flattening weight [0..1]; smoothly modulates existing NS_Slime parameters. */
+    UFUNCTION(BlueprintCallable, Category="Slime|Puddle")
+    void SetPuddleTarget(float InTargetAlpha);
+
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    float GetPuddleAlpha() const { return CurrentPuddleAlpha; }
+
+    /** Drive 3D Niagara pseudopod whip deformation (Phase: -1 windup .. +1 strike, 0 neutral). */
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void SetSlapDeform(const FVector& AimDir, float SweepSide, float Phase, float SweepProgress, float ReachCm);
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void ClearSlapDeform();
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetSlapPhase() const { return CurrentSlapPhase; }
 
 protected:
     virtual void BeginPlay() override;
@@ -300,4 +349,22 @@ private:
     void Upload();
     void HandleKeys(float Dt);
     void DrawDebugPanel(AHUD* HUD, UCanvas* Canvas);
+
+    struct FPuddleParamBaseline
+    {
+        float MoveFlatten = 0.f;      bool bHasMoveFlatten = false;
+        float FrontFlatten = 0.f;     bool bHasFrontFlatten = false;
+        float TrailLength = 0.f;      bool bHasTrailLength = false;
+        float GravityStrength = 0.f;  bool bHasGravityStrength = false;
+        float GroundSettling = 0.f;   bool bHasGroundSettling = false;
+        float ShapeRetention = 0.f;   bool bHasShapeRetention = false;
+    };
+    FPuddleParamBaseline PuddleBaseline;
+    float TargetPuddleAlpha = 0.f;
+    float CurrentPuddleAlpha = 0.f;
+    float AppliedPuddleAlpha = -1.f;
+    float CurrentSlapPhase = 0.f;
+    bool bSlapDeformDirty = false;
+    void CachePuddleBaseline();
+    void UpdatePuddleVisual(float Dt);
 };

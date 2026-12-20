@@ -1,0 +1,548 @@
+#include "/Engine/Public/Platform.ush"
+
+// Simplified 1024-particle GPU SPH Viscous Magma-Blood Fluid + Boiling Blisters + Thick Pouring Bloodfall.
+// Particles 0..(PoolCount-1): 3D overturning magma convection + viscous SPH fluid inside circular stone basin.
+// Particles PoolCount..(NumParticles-1): 3 thick, heavy, syrupy molten dragon-blood streams pouring from Igna's jaw.
+// Boiling Magma Bubbles: 12 organic staggered 3D magma blister domes that swell out of the pool, push nearby fluid,
+// stretch thin at peak, burst into crater rings, and respawn continuously.
+
+struct FDragonBloodParticle
+{
+    float3 Pos;     // Pool-local cm: X,Y in [-HalfBox.x, +HalfBox.x], Z in [0, 2*HalfBox.z] (0 = basin bottom)
+    float  Phase;   // Pool: random phase [0,1]; Waterfall: life cycle [0,1)
+    float3 Vel;     // cm/s
+    float  Density; // SPH density
+};
+
+RWStructuredBuffer<FDragonBloodParticle> RWParticles;
+StructuredBuffer<FDragonBloodParticle>   InParticles;
+
+RWTexture3D<uint>  RWAccumField;
+Texture3D<uint>    InAccumField;
+RWTexture3D<float> RWDensityField;
+
+int    NumParticles;
+int    PoolCount;
+float  DeltaTime;
+float  ElapsedTime;
+float  PoolRadius;      // ~338 cm
+float  SmoothH;         // ~56 cm SPH kernel radius
+float  RestDensity;     // target rest density
+float  PressureStiff;   // SPH stiffness
+float  Viscosity;       // XSPH viscosity blend
+float  SwirlStrength;   // magma convection churn strength
+float  SplashStrength;  // waterfall impact & boiling strength
+float3 HalfBox;         // (360, 360, 120) -> box Z spans [0, 240]
+int3   FieldDim;        // (96, 96, 48)
+float3 WaterfallCenter; // pool-local (0, -17, 214)
+float  WaterfallSpreadX;// 36 cm spacing between the 3 streams
+float4 PlayerLocalPos;  // xyz = player pos in pool-local space, w = interaction radius
+float4 PlayerLocalVel;  // xyz = player vel cm/s, w = interaction strength
+
+float Hash11(uint n)
+{
+    n = (n << 13u) ^ n;
+    n = n * (n * n * 15731u + 789221u) + 1376312589u;
+    return float(n & 0x00ffffffu) / float(0x01000000u);
+}
+
+float4 Vents[12];
+float4 Pulses[12];
+
+// -----------------------------------------------------------------------------
+// Pass 0: Deterministic Initialization (Fibonacci spiral pool + 3 thick syrupy bloodfall streams)
+// -----------------------------------------------------------------------------
+[numthreads(64, 1, 1)]
+void InitCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+    uint idx = DispatchId.x;
+    if (idx >= (uint)NumParticles) return;
+
+    FDragonBloodParticle P;
+    float h1 = Hash11(idx * 3u + 1u);
+    float h2 = Hash11(idx * 3u + 2u);
+    float h3 = Hash11(idx * 3u + 3u);
+
+    if ((int)idx < PoolCount)
+    {
+        float fracIdx = (float(idx) + 0.5) / float(max(1, PoolCount));
+        float r = sqrt(fracIdx) * (PoolRadius - 14.0);
+        float ang = float(idx) * 2.39996323;
+        float x = cos(ang) * r;
+        float y = sin(ang) * r;
+        float z = 10.0 + 18.0 * h1;
+        P.Pos = float3(x, y, z);
+        float2 tang = (r > 1.0) ? float2(-y / r, x / r) : float2(1.0, 0.0);
+        P.Vel = float3(tang * (14.0 + 12.0 * h2), (h3 - 0.5) * 18.0);
+        P.Phase = h3;
+        P.Density = RestDensity;
+    }
+    else
+    {
+        uint wIdx = idx - (uint)PoolCount;
+        uint wCount = max(1u, (uint)(NumParticles - PoolCount));
+        int streamId = (int)(wIdx % 3u) - 1; // -1, 0, +1
+        float phase = frac(float(wIdx) / float(wCount) + h1 * 0.04);
+        float fallT = saturate(phase / 0.72);
+        float sx = WaterfallCenter.x + float(streamId) * WaterfallSpreadX + (h2 - 0.5) * 8.0;
+        float sy = WaterfallCenter.y + (h3 - 0.5) * 8.0;
+        float sz = lerp(WaterfallCenter.z, 22.0, fallT * fallT);
+        P.Pos = float3(sx, sy, sz);
+        P.Vel = float3(0.0, 12.0, -180.0 * fallT);
+        P.Phase = phase;
+        P.Density = RestDensity;
+    }
+
+    RWParticles[idx] = P;
+}
+
+// -----------------------------------------------------------------------------
+// Pass 1: All-Pairs Tiled SPH Density (groupshared 64-thread tiles)
+// -----------------------------------------------------------------------------
+groupshared float4 SharedPos[64];
+
+[numthreads(64, 1, 1)]
+void DensityCS(uint3 DispatchId : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex)
+{
+    uint idx = DispatchId.x;
+    bool bValid = (idx < (uint)NumParticles);
+    FDragonBloodParticle Self;
+    Self.Pos = 0; Self.Phase = 0; Self.Vel = 0; Self.Density = 1.0;
+    if (bValid)
+    {
+        Self = RWParticles[idx];
+    }
+
+    float h = max(16.0, SmoothH);
+    float invH2 = 1.0 / (h * h);
+    float rho = 0.0;
+
+    int numTiles = (NumParticles + 63) / 64;
+    for (int tile = 0; tile < numTiles; ++tile)
+    {
+        int j = tile * 64 + (int)GroupIdx;
+        if (j < NumParticles)
+        {
+            SharedPos[GroupIdx] = float4(RWParticles[j].Pos, (j < PoolCount) ? 1.0 : 0.85);
+        }
+        else
+        {
+            SharedPos[GroupIdx] = float4(1e6, 1e6, 1e6, 0.0);
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        if (bValid && (int)idx < PoolCount)
+        {
+            [unroll]
+            for (int k = 0; k < 64; ++k)
+            {
+                float wMass = SharedPos[k].w;
+                if (wMass <= 0.0) continue;
+                float3 d = Self.Pos - SharedPos[k].xyz;
+                d.z *= 1.25;
+                float r2 = dot(d, d);
+                float q = 1.0 - r2 * invH2;
+                if (q > 0.0)
+                {
+                    rho += wMass * (q * q * q);
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (bValid)
+    {
+        Self.Density = max(0.25, rho);
+        RWParticles[idx] = Self;
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Pass 2: Viscous Magma Convection Churn + Boiling Bubble Impulse + Thick Pouring Bloodfall
+// -----------------------------------------------------------------------------
+groupshared float4 SharedPosRho[64];
+groupshared float4 SharedVelMass[64];
+
+[numthreads(64, 1, 1)]
+void IntegrateCS(uint3 DispatchId : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex)
+{
+    uint idx = DispatchId.x;
+    bool bValid = (idx < (uint)NumParticles);
+    FDragonBloodParticle Self;
+    Self.Pos = 0; Self.Phase = 0; Self.Vel = 0; Self.Density = RestDensity;
+    if (bValid)
+    {
+        Self = InParticles[idx];
+    }
+
+    float dt = clamp(DeltaTime, 0.001, 0.025);
+    float h = max(16.0, SmoothH);
+    float invH = 1.0 / h;
+    float pSelf = PressureStiff * max(0.0, Self.Density - RestDensity);
+
+    float3 fPress = 0.0;
+    float3 vVisc = 0.0;
+    float  wViscSum = 0.0;
+
+    int numTiles = (NumParticles + 63) / 64;
+    for (int tile = 0; tile < numTiles; ++tile)
+    {
+        int j = tile * 64 + (int)GroupIdx;
+        if (j < NumParticles)
+        {
+            FDragonBloodParticle Other = InParticles[j];
+            SharedPosRho[GroupIdx] = float4(Other.Pos, Other.Density);
+            SharedVelMass[GroupIdx] = float4(Other.Vel, (j < PoolCount) ? 1.0 : 0.85);
+        }
+        else
+        {
+            SharedPosRho[GroupIdx] = float4(1e6, 1e6, 1e6, 1.0);
+            SharedVelMass[GroupIdx] = float4(0, 0, 0, 0);
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        if (bValid && (int)idx < PoolCount)
+        {
+            [unroll]
+            for (int k = 0; k < 64; ++k)
+            {
+                float wMass = SharedVelMass[k].w;
+                if (wMass <= 0.0) continue;
+                float3 d = Self.Pos - SharedPosRho[k].xyz;
+                d.z *= 1.25;
+                float r2 = dot(d, d);
+                if (r2 > 1e-4 && r2 < h * h)
+                {
+                    float r = sqrt(r2);
+                    float q = 1.0 - r * invH;
+                    float rhoOther = max(0.25, SharedPosRho[k].w);
+                    float pOther = PressureStiff * max(0.0, rhoOther - RestDensity);
+                    float pTerm = (pSelf + pOther) / (2.0 * rhoOther);
+                    float3 dir = d / r;
+                    fPress += dir * (wMass * pTerm * q * q);
+
+                    float wv = wMass * q * q;
+                    vVisc += (SharedVelMass[k].xyz - Self.Vel) * wv;
+                    wViscSum += wv;
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (!bValid) return;
+
+    if ((int)idx < PoolCount)
+    {
+        float3 acc = fPress;
+
+        // Heavy viscous molten gravity + thick buoyant rolling magma bed
+        acc.z -= 300.0;
+        float rXY = length(Self.Pos.xy);
+        float2 radDir = (rXY > 1.0) ? (Self.Pos.xy / rXY) : float2(1.0, 0.0);
+        float2 tang   = float2(-radDir.y, radDir.x);
+
+        // 3D Overturning Magma Convection Cells (boiling plumes rise in inner zones, roll outward on top, sink near rim!)
+        float plumeField =
+            sin(Self.Pos.x * 0.017 + ElapsedTime * 0.95) * cos(Self.Pos.y * 0.016 - ElapsedTime * 0.80) +
+            0.65 * sin((Self.Pos.x - Self.Pos.y) * 0.024 + ElapsedTime * 1.35);
+        float targetZ = 21.0 + 16.0 * plumeField * (1.0 - smoothstep(220.0, PoolRadius, rXY));
+        acc.z += (targetZ - Self.Pos.z) * 26.0;
+
+        // Toroidal overturning roll: upper fluid rolls outward, lower fluid draws inward + slow swirl!
+        float heightSign = clamp((Self.Pos.z - 18.0) / 10.0, -1.0, 1.0);
+        float convMask = smoothstep(20.0, 140.0, rXY) * (1.0 - smoothstep(250.0, PoolRadius, rXY));
+        acc.xy += radDir * (heightSign * 42.0 * SwirlStrength * convMask);
+        acc.xy += tang * (28.0 * SwirlStrength * convMask);
+
+        // Waterfall impact churning & heavy radial surge under Mother Dragon's jaw
+        float2 impactRel = Self.Pos.xy - WaterfallCenter.xy;
+        float impactDist = length(impactRel);
+        float2 impactDir = (impactDist > 1.0) ? (impactRel / impactDist) : float2(0.0, 1.0);
+        float splashZone = exp(-impactDist / 115.0);
+        acc.xy += impactDir * (SplashStrength * 285.0 * splashZone);
+        acc.z  += SplashStrength * 192.0 * splashZone * (0.45 + 0.55 * sin(ElapsedTime * 4.2 + Self.Phase * 6.28));
+
+        // Real physical outward push from popping magma bubbles!
+        [loop]
+        for (int b = 0; b < 12; ++b)
+        {
+            float4 dome = Vents[b];
+            float burstA = Pulses[b].x;
+            if (burstA > 0.02)
+            {
+                float2 db = Self.Pos.xy - dome.xy;
+                float distB = length(db);
+                if (distB < dome.w * 2.2 && distB > 1.0)
+                {
+                    float fallB = 1.0 - distB / (dome.w * 2.2);
+                    acc.xy += (db / distB) * (fallB * burstA * 520.0 * SplashStrength);
+                    acc.z  += fallB * burstA * 395.0 * SplashStrength;
+                }
+            }
+        }
+
+        // Player proximity wake along the stone rim
+        if (PlayerLocalPos.w > 1.0 && PlayerLocalVel.w > 0.001)
+        {
+            float2 dp = Self.Pos.xy - PlayerLocalPos.xy;
+            float pd = length(dp);
+            if (pd < PlayerLocalPos.w && pd > 1.0)
+            {
+                float fall = 1.0 - pd / PlayerLocalPos.w;
+                float pSpd = min(600.0, length(PlayerLocalVel.xy));
+                acc.xy += (dp / pd) * (fall * fall * pSpd * 0.35 * PlayerLocalVel.w);
+                acc.z  += fall * fall * pSpd * 0.14 * PlayerLocalVel.w;
+            }
+        }
+
+        // Viscous integration (heavier, syrupier feel than water!)
+        Self.Vel += acc * dt;
+        if (wViscSum > 1e-4)
+        {
+            Self.Vel += (vVisc / wViscSum) * clamp(Viscosity, 0.0, 0.85) * 6.0 * dt;
+        }
+        Self.Vel *= exp(-2.15 * dt);
+        float spd = length(Self.Vel);
+        if (spd > 240.0) Self.Vel *= (240.0 / spd);
+
+        Self.Pos += Self.Vel * dt;
+
+        // Circular stone basin containment
+        float maxR = PoolRadius - 10.0;
+        float nr = length(Self.Pos.xy);
+        if (nr > maxR)
+        {
+            float2 nrm = Self.Pos.xy / nr;
+            Self.Pos.xy = nrm * maxR;
+            float vn = dot(Self.Vel.xy, nrm);
+            if (vn > 0.0) Self.Vel.xy -= nrm * (vn * 1.25);
+        }
+        if (Self.Pos.z < 6.0)
+        {
+            Self.Pos.z = 6.0;
+            if (Self.Vel.z < 0.0) Self.Vel.z *= -0.2;
+        }
+        if (Self.Pos.z > 68.0)
+        {
+            Self.Pos.z = 68.0;
+            if (Self.Vel.z > 0.0) Self.Vel.z *= -0.3;
+        }
+    }
+    else
+    {
+        // THICK SYRUPY MOLTEN BLOODFALL pouring from Mother Dragon Igna's jaw!
+        // Heavier, slower, cohesive viscous ribbons instead of thin watery spray!
+        uint wIdx = idx - (uint)PoolCount;
+        int streamId = (int)(wIdx % 3u) - 1; // -1, 0, +1
+        float h1 = Hash11(wIdx * 7u + 11u);
+        float h2 = Hash11(wIdx * 7u + 13u);
+
+        float nextPhase = Self.Phase + dt * (0.62 + 0.08 * h1);
+        if (nextPhase >= 1.0)
+        {
+            nextPhase = frac(nextPhase);
+            float jitterAng = ElapsedTime * 2.4 + float(wIdx) * 1.7;
+            Self.Pos = float3(
+                WaterfallCenter.x + float(streamId) * WaterfallSpreadX + cos(jitterAng) * 2.2,
+                WaterfallCenter.y + sin(jitterAng * 1.1) * 2.2,
+                WaterfallCenter.z
+            );
+            Self.Vel = float3(
+                (h1 - 0.5) * 4.0,
+                10.0 + (h2 - 0.5) * 4.0,
+                -68.0 - 16.0 * h2
+            );
+        }
+        else
+        {
+            if (Self.Pos.z > 28.0)
+            {
+                // Thick syrupy molten fall (lower gravity, gentle cohesive sway)
+                Self.Vel.z -= 360.0 * dt;
+                Self.Vel.x += sin(ElapsedTime * 3.1 + Self.Pos.z * 0.032 + float(streamId) * 2.1) * 10.0 * dt;
+                Self.Pos += Self.Vel * dt;
+            }
+            else
+            {
+                // Heavy molten mound splash spreading smoothly into the churning pool
+                float2 rel = Self.Pos.xy - float2(WaterfallCenter.x + float(streamId) * WaterfallSpreadX, WaterfallCenter.y);
+                float rl = length(rel);
+                float2 outDir = (rl > 1.0) ? (rel / rl) : float2(cos(h1 * 6.28), sin(h1 * 6.28));
+                Self.Vel.xy = lerp(Self.Vel.xy, outDir * (95.0 + 38.0 * h2), clamp(dt * 6.5, 0.0, 1.0));
+                Self.Vel.z = (22.0 - Self.Pos.z) * 9.0;
+                Self.Pos += Self.Vel * dt;
+                Self.Pos.z = clamp(Self.Pos.z, 10.0, 42.0);
+                float nr = length(Self.Pos.xy);
+                if (nr > PoolRadius - 14.0) Self.Pos.xy *= (PoolRadius - 14.0) / nr;
+            }
+        }
+        Self.Phase = nextPhase;
+    }
+
+    RWParticles[idx] = Self;
+}
+
+// -----------------------------------------------------------------------------
+// Pass 3: Clear 3D Integer Accumulation Texture
+// -----------------------------------------------------------------------------
+[numthreads(8, 8, 4)]
+void ClearAccumCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+    if (any(DispatchId >= (uint3)FieldDim)) return;
+    RWAccumField[DispatchId] = 0u;
+}
+
+// -----------------------------------------------------------------------------
+// Pass 4: Splat all 1024 particles atomically into 96x96x48 RWTexture3D<uint>
+// -----------------------------------------------------------------------------
+[numthreads(64, 1, 1)]
+void SplatCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+    uint idx = DispatchId.x;
+    // Extra splats share the density volume, so hot drops merge back into the pool.
+    bool spray = idx >= (uint)NumParticles;
+    if (idx >= (uint)NumParticles + 128u) return;
+    FDragonBloodParticle P = (FDragonBloodParticle)0;
+    bool bIsPool = ((int)idx < PoolCount);
+    float radius = 0, stretch = 1;
+    if (!spray) P = InParticles[idx];
+    else
+    {
+        uint id = idx - (uint)NumParticles;
+        uint b = min(11u,id / 9u);
+        bool spout = id >= 108u;
+        float4 eventData = Pulses[b];
+        float rnd = Hash11(id * 19u + 91u);
+        float h = spout ? 34.0 + 58.0*rnd : eventData.z*(0.42+0.58*rnd);
+        if (h < 2.0) return;
+        float flight = sqrt(8.0 * h / 980.0);
+        float t = spout ? frac(ElapsedTime / flight + rnd * 8.0) :
+            (eventData.y - .092*Hash11(id+31u)) / flight;
+        if (t < 0.0 || t > 1.0) return;
+        float angle = id*2.39996 + (spout ? 0.0 : eventData.w);
+        float2 axis = float2(cos(angle),sin(angle));
+        float2 source = spout ? WaterfallCenter.xy : Vents[b].xy;
+        P.Pos.xy = source + axis*((spout ? 21.0 : .47*Vents[b].w) + t*(40+72*rnd));
+        P.Pos.z = 24.0 + 4.0*h*t*(1.0-t);
+        radius = lerp(11.5,23.0,Hash11(id*7u+8u))*(spout ? .8 : 1.0);
+        stretch = 1.0 + 1.3*abs(2.0*t-1.0);
+    }
+
+    float3 boxSize = HalfBox * 2.0;
+    float3 uvw = float3(
+        (P.Pos.x + HalfBox.x) / boxSize.x,
+        (P.Pos.y + HalfBox.y) / boxSize.y,
+        P.Pos.z / boxSize.z
+    );
+    float3 vCenter = uvw * float3(FieldDim) - 0.5;
+
+    // Sleek elongated syrupy ropes for waterfall (zero bumpy beads!), lush swells for pool!
+    int streamId = (int)((idx - (uint)PoolCount) % 3u) - 1;
+    float streamThick = (streamId == 0) ? 14.5 : 10.5;
+    float rXY_cm = bIsPool ? 38.0 : streamThick;
+    float rZ_cm  = bIsPool ? 18.0 : 34.0;
+    if (spray) { rXY_cm = radius; rZ_cm = radius * stretch; }
+    float3 voxSize = boxSize / float3(FieldDim);
+    float3 rVox = float3(rXY_cm / voxSize.x, rXY_cm / voxSize.y, rZ_cm / voxSize.z);
+    float3 invRVox = 1.0 / max(0.5, rVox);
+
+    int3 iMin = max(int3(0, 0, 0), int3(floor(vCenter - rVox)));
+    int3 iMax = min(FieldDim - 1, int3(ceil(vCenter + rVox)));
+
+    float wfFade = bIsPool ? 1.0 : (smoothstep(0.0, 0.05, P.Phase) * smoothstep(1.0, 0.82, P.Phase));
+    float gain = spray ? 2.1 : (bIsPool ? 0.46 : 1.38) * wfFade;
+    if (gain <= 0.001) return;
+
+    for (int z = iMin.z; z <= iMax.z; ++z)
+    {
+        float dz = (float(z) - vCenter.z) * invRVox.z;
+        float dz2 = dz * dz;
+        if (dz2 >= 1.0) continue;
+        for (int y = iMin.y; y <= iMax.y; ++y)
+        {
+            float dy = (float(y) - vCenter.y) * invRVox.y;
+            float dy2 = dy * dy + dz2;
+            if (dy2 >= 1.0) continue;
+            for (int x = iMin.x; x <= iMax.x; ++x)
+            {
+                float dx = (float(x) - vCenter.x) * invRVox.x;
+                float r2 = dx * dx + dy2;
+                if (r2 < 1.0)
+                {
+                    float q = 1.0 - r2;
+                    float w = gain * (q * q * q);
+                    uint fixedW = (uint)clamp(w * 4096.0, 0.0, 65535.0);
+                    if (fixedW > 0u)
+                    {
+                        InterlockedAdd(RWAccumField[int3(x, y, z)], fixedW);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Pass 5: Resolve uint32 Accum + Sculpt 12 Real 3D Boiling Magma Bubble Domes & Burst Rings!
+// -----------------------------------------------------------------------------
+[numthreads(8, 8, 4)]
+void ResolveCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+    if (any(DispatchId >= (uint3)FieldDim)) return;
+
+    float d = float(InAccumField[DispatchId]) / 4096.0;
+
+    float3 boxSize = HalfBox * 2.0;
+    float3 uvw = (float3(DispatchId) + 0.5) / float3(FieldDim);
+    float2 xy = (uvw.xy - 0.5) * boxSize.xy;
+    float z = uvw.z * boxSize.z;
+    float r = length(xy);
+
+    float radialMask = 1.0 - smoothstep(PoolRadius - 22.0, PoolRadius - 4.0, r);
+
+    // Organic churning magma swell (non-periodic rolling convection height)
+    float swell1 = sin(xy.x * 0.015 + ElapsedTime * 1.15) * cos(xy.y * 0.014 - ElapsedTime * 0.92);
+    float swell2 = sin((xy.x * 0.72 + xy.y * 0.69) * 0.023 - ElapsedTime * 1.45);
+    float baseH = 19.5 + (7.2 * swell1 + 5.8 * swell2) * radialMask;
+    float zMask = (1.0 - smoothstep(baseH - 4.0, baseH + 6.0, z)) * smoothstep(0.0, 3.5, z);
+    float density = max(d, 0.58 * radialMask * zMask);
+
+    // Add 12 real 3D swelling & popping boiling magma bubble domes right into the 3D density volume!
+    if (z < 205.0 && r < PoolRadius)
+    {
+        float bubbleAdd = 0.0;
+        float craterCarve = 0.0;
+        [loop]
+        for (int b = 0; b < 12; ++b)
+        {
+            float4 dome = Vents[b];
+            float burstA = Pulses[b].x;
+            float2 dp = xy - dome.xy;
+            float dXY = length(dp);
+            if (dXY > dome.w * 2.2) continue;
+            // A rounded cap, then an expanding lip around a depressed center.
+            if (dome.z > 1.0 && z < dome.z + 18.0)
+            {
+                float2 q = float2(dXY/(1.18*dome.w), (z-15.0)/dome.z);
+                float cap = saturate(1.0 - dot(q,q));
+                bubbleAdd = max(bubbleAdd,1.32*cap*cap);
+            }
+            if (burstA > 0.0)
+            {
+                float front = saturate(Pulses[b].y*1.42);
+                float ringR = dome.w * (.58 + 1.14*front);
+                float u = (dXY - ringR)/max(12.0,dome.w*.32);
+                float v = (z-24.0-19.0*burstA)/(13.0+9.0*burstA);
+                bubbleAdd = max(bubbleAdd,1.67*burstA*exp(-u*u-v*v));
+                craterCarve = max(craterCarve,1.28*burstA*(1-smoothstep(.18,.88,dXY/ringR))*smoothstep(7,20,z));
+            }
+        }
+        density = max(0.0, max(density, bubbleAdd) - craterCarve);
+    }
+
+    // Clip cleanly inside the sculpted circular stone rim
+    float rimClip = 1.0 - smoothstep(PoolRadius - 2.0, PoolRadius + 8.0, r);
+    RWDensityField[DispatchId] = density * rimClip;
+}

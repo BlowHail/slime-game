@@ -43,11 +43,14 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Passage", meta=(DisplayName="启用通行"))
     bool bPassageEnabled = true;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Passage", meta=(DisplayName="需化滩穿过"))
+    bool bRequirePuddle = false;
+
     /** Optional. Select only the wall segment containing this passage, never the entire room. */
     UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Passage", meta=(DisplayName="所在墙段（可选）"))
     TObjectPtr<AStaticMeshActor> WallSegment;
 
-    bool GetRoute(const FVector& Start, const FVector& Input, double Radius, double HalfHeight, FVector& Exit) const;
+    bool GetRoute(const FVector& Start, const FVector& Input, double Radius, double HalfHeight, FVector& Exit, bool bIsPuddle = false) const;
 };
 
 /** Blueprint base. Only this gate and an explicitly selected wall can be crossed. */

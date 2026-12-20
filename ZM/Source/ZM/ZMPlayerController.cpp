@@ -3,6 +3,8 @@
 
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "EnhancedPlayerInput.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/Character.h"
 #include "InputAction.h"
@@ -16,10 +18,28 @@ void AZMPlayerController::BeginPlay()
 
     OverheadYaw = GetControlRotation().Yaw;
     ApplyCameraMode();
-    SetInputMode(FInputModeGameOnly());
     if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
     {
         if (ensure(PlayerMapping)) Input->AddMappingContext(PlayerMapping, 0);
+    }
+}
+
+void AZMPlayerController::PlayerTick(float DeltaTime)
+{
+    Super::PlayerTick(DeltaTime);
+    // Enhanced Input has settled for this frame, and character movement hasn't run yet.
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()); Slime && Slime->IsPuddleSliding())
+    {
+        Slime->PreparePuddleMovement(DeltaTime);
+    }
+    if (!IsLocalPlayerController() || bFreeLook) return;
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        FVector AimDir;
+        if (GetCursorGroundDirection(AimDir))
+        {
+            Slime->SetAimDirection(AimDir);
+        }
     }
 }
 
@@ -39,21 +59,73 @@ void AZMPlayerController::SetupInputComponent()
     if (!ensure(Input && MoveAction && LookAction && JumpAction && PauseAction)) return;
 
     Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
+    Input->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::StopMove);
+    Input->BindAction(MoveAction, ETriggerEvent::Canceled, this, &ThisClass::StopMove);
     Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::Look);
     Input->BindAction(JumpAction, ETriggerEvent::Started, this, &ThisClass::StartJump);
     Input->BindAction(JumpAction, ETriggerEvent::Completed, this, &ThisClass::EndJump);
     Input->BindAction(JumpAction, ETriggerEvent::Canceled, this, &ThisClass::EndJump);
     Input->BindAction(PauseAction, ETriggerEvent::Triggered, this, &ThisClass::TogglePause);
+    if (PuddleAction)
+    {
+        Input->BindAction(PuddleAction, ETriggerEvent::Started, this, &ThisClass::StartPuddle);
+        Input->BindAction(PuddleAction, ETriggerEvent::Completed, this, &ThisClass::StopPuddle);
+        Input->BindAction(PuddleAction, ETriggerEvent::Canceled, this, &ThisClass::StopPuddle);
+    }
+    if (AttackAction) Input->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::StartAttack);
+    if (RecallAction) Input->BindAction(RecallAction, ETriggerEvent::Started, this, &ThisClass::StartRecall);
 #if !UE_BUILD_SHIPPING
     // F4 is reserved by the engine for Detail Lighting.
     Input->BindDebugKey(FInputChord(EKeys::V), IE_Pressed, this, &ThisClass::ToggleFreeLook, false);
 #endif
 }
 
+bool AZMPlayerController::GetCursorGroundDirection(FVector& OutDirection) const
+{
+    const APawn* Controlled = GetPawn();
+    if (!Controlled) return false;
+
+    FVector RayOrigin, RayDir;
+    if (!DeprojectMousePositionToWorld(RayOrigin, RayDir) || FMath::Abs(RayDir.Z) < 1e-4)
+        return false;
+
+    double PlaneZ = Controlled->GetActorLocation().Z;
+    if (const auto* Char = Cast<ACharacter>(Controlled); Char && Char->GetCapsuleComponent())
+    {
+        PlaneZ -= Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    }
+
+    const double T = (PlaneZ - RayOrigin.Z) / RayDir.Z;
+    if (T <= 0.0) return false;
+
+    const FVector HitPoint = RayOrigin + RayDir * T;
+    FVector Delta = HitPoint - Controlled->GetActorLocation();
+    Delta.Z = 0.0;
+    if (Delta.SizeSquared2D() <= 16.0) return false;
+
+    OutDirection = Delta.GetSafeNormal2D();
+    return true;
+}
+
 void AZMPlayerController::ApplyCameraMode()
 {
-    SetControlRotation(FRotator(bFreeLook ? InitialPitch : -FMath::Clamp(OverheadAngle,45.f,55.f), OverheadYaw, 0.f));
+    SetControlRotation(FRotator(bFreeLook ? InitialPitch : -FMath::Clamp(OverheadAngle,45.f,65.f), OverheadYaw, 0.f));
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn())) Slime->SetFreeCamera(bFreeLook);
+
+    bShowMouseCursor = !bFreeLook;
+    bEnableClickEvents = false;
+    bEnableMouseOverEvents = false;
+    if (bFreeLook)
+    {
+        SetInputMode(FInputModeGameOnly());
+    }
+    else
+    {
+        FInputModeGameAndUI Mode;
+        Mode.SetHideCursorDuringCapture(false);
+        Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        SetInputMode(Mode);
+    }
 }
 
 void AZMPlayerController::ToggleFreeLook(FKey Key, FInputActionValue Value)
@@ -69,11 +141,27 @@ void AZMPlayerController::Move(const FInputActionValue& Value)
         const FVector2D Axes = Value.Get<FVector2D>();
         const FRotationMatrix Facing(FRotator(0.f, bFreeLook ? GetControlRotation().Yaw : OverheadYaw, 0.f));
         const FVector MoveVector = Facing.GetUnitAxis(EAxis::X)*Axes.Y + Facing.GetUnitAxis(EAxis::Y)*Axes.X;
+        LastMoveInput = MoveVector;
         if (auto* Slime = Cast<AZMPlayerCharacter>(Controlled))
         {
-            if (Slime->IsInPassage() || Slime->TryEnterPassage(MoveVector)) return;
+            Slime->SetMoveInputVector(MoveVector);
+            if (Slime->IsInPassage() || Slime->IsPuddleSliding()) return;
+            if (Slime->TryEnterPassage(MoveVector, false)) return;
+            const float Scale = Slime->GetMoveInputScale();
+            if (Scale <= 0.f) return;
+            Controlled->AddMovementInput(MoveVector, Scale);
+            return;
         }
         Controlled->AddMovementInput(MoveVector);
+    }
+}
+
+void AZMPlayerController::StopMove()
+{
+    LastMoveInput = FVector::ZeroVector;
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->SetMoveInputVector(FVector::ZeroVector);
     }
 }
 
@@ -87,7 +175,7 @@ void AZMPlayerController::Look(const FInputActionValue& Value)
 
 void AZMPlayerController::StartJump()
 {
-    if (const auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()); Slime && Slime->IsInPassage()) return;
+    if (const auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()); Slime && (Slime->IsInPassage() || Slime->IsPuddleSliding())) return;
     if (ACharacter* PlayerCharacter = GetCharacter()) PlayerCharacter->Jump();
 }
 
@@ -96,8 +184,74 @@ void AZMPlayerController::EndJump()
     if (ACharacter* PlayerCharacter = GetCharacter()) PlayerCharacter->StopJumping();
 }
 
+void AZMPlayerController::StartPuddle()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->SetPuddleHeld(true);
+        FVector Dir = FVector::ZeroVector;
+        if (MoveAction)
+        {
+            if (const auto* EnhancedInput = Cast<UEnhancedPlayerInput>(PlayerInput))
+            {
+                const FVector2D Axes = EnhancedInput->GetActionValue(MoveAction).Get<FVector2D>();
+                if (Axes.SizeSquared() > 0.04f)
+                {
+                    const FRotationMatrix Facing(FRotator(0.f, bFreeLook ? GetControlRotation().Yaw : OverheadYaw, 0.f));
+                    Dir = Facing.GetUnitAxis(EAxis::X) * Axes.Y + Facing.GetUnitAxis(EAxis::Y) * Axes.X;
+                    LastMoveInput = Dir;
+                    Slime->SetMoveInputVector(Dir);
+                }
+            }
+        }
+        if (Dir.SizeSquared2D() < 0.04)
+        {
+            Dir = LastMoveInput;
+        }
+        if (Dir.SizeSquared2D() < 0.04)
+        {
+            if (!GetCursorGroundDirection(Dir))
+            {
+                Dir = Slime->GetAimDirection();
+            }
+        }
+        Slime->RequestPuddleSlide(Dir);
+    }
+}
+
+void AZMPlayerController::StopPuddle()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->SetPuddleHeld(false);
+    }
+}
+
+void AZMPlayerController::StartAttack()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        FVector AimDir;
+        if (!GetCursorGroundDirection(AimDir))
+        {
+            AimDir = Slime->GetAimDirection();
+            if (AimDir.SizeSquared2D() < 0.04) AimDir = LastMoveInput;
+        }
+        Slime->RequestAttack(AimDir);
+    }
+}
+
+void AZMPlayerController::StartRecall()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->RequestRecall();
+    }
+}
+
 void AZMPlayerController::TogglePause()
 {
     EndJump();
+    StopPuddle();
     SetPause(!UGameplayStatics::IsGamePaused(this));
 }

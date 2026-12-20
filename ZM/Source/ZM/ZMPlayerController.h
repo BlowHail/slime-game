@@ -18,6 +18,7 @@ protected:
     virtual void SetupInputComponent() override;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    virtual void PlayerTick(float DeltaTime) override;
 
     UPROPERTY(EditDefaultsOnly, Category="Input")
     TObjectPtr<UInputMappingContext> PlayerMapping;
@@ -34,22 +35,41 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category="Input")
     TObjectPtr<UInputAction> PauseAction;
 
+    UPROPERTY(EditDefaultsOnly, Category="Input")
+    TObjectPtr<UInputAction> PuddleAction;
+
+    UPROPERTY(EditDefaultsOnly, Category="Input")
+    TObjectPtr<UInputAction> AttackAction;
+
+    UPROPERTY(EditDefaultsOnly, Category="Input")
+    TObjectPtr<UInputAction> RecallAction;
+
     /** Free look pitch for the development camera. */
     UPROPERTY(EditDefaultsOnly, Category="Camera")
     float InitialPitch = -13.f;
 
-    UPROPERTY(EditDefaultsOnly, Category="Camera", meta=(ClampMin="45", ClampMax="55", Units="deg"))
-    float OverheadAngle = 45.f;
+    UPROPERTY(EditDefaultsOnly, Category="Camera", meta=(ClampMin="45", ClampMax="65", Units="deg"))
+    float OverheadAngle = 57.f;
+
+public:
+    UFUNCTION(BlueprintPure, Category="Slime|Input")
+    bool GetCursorGroundDirection(FVector& OutDirection) const;
 
 private:
     void ApplyCameraMode();
     void ToggleFreeLook(FKey Key, FInputActionValue Value);
     bool bFreeLook = false;
     float OverheadYaw = 0.f;
+    FVector LastMoveInput = FVector::ZeroVector;
 
     void Move(const FInputActionValue& Value);
+    void StopMove();
     void Look(const FInputActionValue& Value);
     void StartJump();
     void EndJump();
+    void StartPuddle();
+    void StopPuddle();
+    void StartAttack();
+    void StartRecall();
     void TogglePause();
 };

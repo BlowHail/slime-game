@@ -1,0 +1,206 @@
+#include "/Engine/Public/Platform.ush"
+
+// Horizontal transport in cm/s. B is mist density, A is a finer passive tracer.
+Texture2D<float4> History;
+Texture2D<float4> Aux;
+SamplerState LinearSampler;
+RWTexture2D<float4> Result;
+int2 Grid;
+float4 Region;
+float4 Wake;
+float4 Force;
+float4 Landing;
+float4 Flow;
+float4 Release;
+float4 Mixing;
+float4 Vortex;
+
+float hashCell(float2 p)
+{
+    float3 a = frac(p.xyx * float3(.1031,.1030,.0973));
+    a += dot(a,a.yzx + 33.33);
+    return frac((a.x+a.y)*a.z);
+}
+float cloud(float2 p)
+{
+    float2 i=floor(p), s=frac(p);
+    s=s*s*(3-2*s);
+    return lerp(lerp(hashCell(i),hashCell(i+float2(1,0)),s.x),
+                lerp(hashCell(i+float2(0,1)),hashCell(i+1),s.x),s.y);
+}
+float2 perp(float2 v) { return float2(-v.y,v.x); }
+
+
+float2 departure(float2 uv, float dt)
+{
+    float2 v=History.SampleLevel(LinearSampler,uv,0).xy;
+    float2 mid=History.SampleLevel(LinearSampler,uv-.5*dt*v/Region.xy,0).xy;
+    return uv-dt*mid/Region.xy;
+}
+int2 inside(int2 c) { return clamp(c,int2(0,0),Grid-1); }
+float4 atCell(int2 c) { return History[inside(c)]; }
+
+float2 ambient(float2 q,float t)
+{
+    return Flow.x * float2(.64+sin(q.y*1.45+t*.22)+.47*cos(q.x+2*q.y),
+                        -.24+cos(q.x*1.36-t*.31)-.235*cos(q.x+2*q.y));
+}
+float2 seedMist(float2 q)
+{
+    float2 bend=float2(cloud(q*1.2),cloud(q*1.25+18))-.5;
+    float mass=.55*cloud(q*.68)+.33*cloud(q*1.8+bend)+.12*cloud(q*4.1);
+    float tracer=.57*cloud(q*1.52+float2(8,1))+.32*cloud(q*3.7+bend)+.11*cloud(q*8.1);
+    return float2(.17+.78*smoothstep(.2,.8,mass),smoothstep(.22,.78,tracer));
+}
+
+void stir(float2 p,float dt,float t,inout float4 state)
+{
+    float2 path=Wake.xy-Wake.zw;
+    float2 nearest=Wake.zw+path*saturate(dot(p-Wake.zw,path)/max(1,dot(path,path)));
+    float2 dp=p-nearest;
+    float speed=length(Force.xy);
+    float2 v=state.xy;
+    float2 dye=state.zw;
+    // Drag the air along the swept path. The pressure solve bends this
+    // current around the body; shear in the ambient flow supplies the curl.
+    float width=max(28,Vortex.x*lerp(.65,1,saturate(speed/1050)));
+    if (speed>3 && dot(dp,dp)<16*Force.z*Force.z && Force.w>0)
+    {
+        float2 dir=Force.xy/speed;
+        float2 side=perp(dir);
+        float2 rel=dp/width;
+        float x=dot(rel,dir);
+        float y=dot(rel,side);
+        float fast=saturate(speed/1100);
+        float coupling=Force.w*(1-exp(-dt*speed/width));
+        float drag=coupling*min(speed,1100)*lerp(.085,.15,fast);
+        float current=exp(-.62*x*x-.45*y*y);
+        float shoulder=exp(-.8*x*x-.37*y*y);
+        float variation=cloud(p*.013+float2(.09,-.06)*t)-.5;
+        v+=dir*drag*current;
+        v+=side*drag*shoulder*(.40*y+Mixing.z*variation);
+        v-=side*Vortex.w*.32*Mixing.z*current;
+
+        // Only the moving body entrains thinner air. No stationary mask.
+        float contact=exp(-dot(dp,dp)/(.50*Force.z*Force.z));
+        float travel=dt*speed/Force.z;
+        dye*=exp(-float2(.21,.13)*travel*contact*Force.w);
+    }
+
+    // Release lost momentum into the existing flow, with no rotating sources.
+    float kick=length(Release.zw);
+    if (kick>.01)
+    {
+        float2 dir=Release.zw/kick;
+        float2 rel=(p-Release.xy)/Mixing.w;
+        float x=dot(rel,dir);
+        float y=dot(rel,perp(dir));
+        v+=dir*kick*.43*exp(-.72*x*x-.95*y*y);
+    }
+    if (Landing.z<.55 && Landing.w>0)
+    {
+        float2 delta=p-Landing.xy;
+        float dist=length(delta);
+        float noise=cloud(p*.018+t*.07);
+        float front=(dist-30-226*Landing.z+26*(noise-.5))/54;
+        float f=Landing.w*dt*(1-smoothstep(.06,.55,Landing.z));
+        v+=delta/max(1,dist)*exp(-front*front)*f*(470+375*noise);
+        dye*=exp(-f*1.55*exp(-dist*dist/5350));
+    }
+    state=float4(v,saturate(dye));
+}
+
+[numthreads(8,8,1)]
+void AdvanceCS(uint3 tid:SV_DispatchThreadID)
+{
+    int2 c=int2(tid.xy);
+    if (any(c>=Grid)) return;
+    float2 uv=(c+.5)/float2(Grid);
+    float2 p=(uv-.5)*Region.xy;
+    float2 inv=float2(Grid)/Region.xy;
+    float dt=Region.z;
+    float t=Region.w;
+    int2 dx=int2(1,0);
+    int2 dy=int2(0,1);
+    float4 center=History[c];
+#if MIST_STAGE == 0
+    Result[c]=History.SampleLevel(LinearSampler,departure(uv,dt),0);
+#elif MIST_STAGE == 1
+    float2 q=p*.007+float2(.053,-.024)*t;
+    float2 wind=ambient(q,t);
+    float2 fresh=seedMist(q);
+    if (Flow.w>.5)
+    {
+        Result[c]=float4(wind,fresh);
+        return;
+    }
+    // Modified MacCormack: trace the prediction back, cancel half its error,
+    // then limit all four channels to the original source-cell neighborhood.
+    float2 src=departure(uv,dt);
+    float4 estimate=Aux[c];
+    float4 reverseEstimate=Aux.SampleLevel(LinearSampler,departure(uv,-dt),0);
+    float4 corrected=estimate+.5*(center-reverseEstimate);
+    int2 corner=int2(floor(src*Grid-.5));
+    float4 a=atCell(corner);
+    float4 b=atCell(corner+dx);
+    float4 d=atCell(corner+dy);
+    float4 e=atCell(corner+dx+dy);
+    float4 lo=min(min(a,b),min(d,e));
+    float4 hi=max(max(a,b),max(d,e));
+    corrected=clamp(corrected,lo,hi);
+    float2 rate=Mixing.y*dt*inv*inv;
+    rate*=min(1,.24/max(.00001,rate.x+rate.y));
+    float4 lap=(atCell(c+dx)+atCell(c-dx)-2*center)*rate.x
+              +(atCell(c+dy)+atCell(c-dy)-2*center)*rate.y;
+    corrected+=lap*float4(.46,.46,.17,.055);
+    float speed=length(corrected.xy-wind);
+    float active=smoothstep(12,118,speed);
+    float drag=lerp(Mixing.x,1/Vortex.y,active);
+    corrected.xy=lerp(wind,corrected.xy,exp(-dt*drag));
+    // Slow recovery in a spinning wake so streaks have time to wind inward.
+    float refill=Flow.y*lerp(1,.14,active)*1.1/Flow.z;
+    corrected.zw=lerp(fresh,corrected.zw,exp(-dt*refill*float2(.90,.62)));
+    stir(p,dt,t,corrected);
+    Result[c]=corrected;
+#elif MIST_STAGE == 2
+    // Restore spin lost at the grid scale. N is the gradient of |curl|.
+    float2 l=atCell(c-dx).xy;
+    float2 r=atCell(c+dx).xy;
+    float2 b=atCell(c-dy).xy;
+    float2 u=atCell(c+dy).xy;
+    float2 ll=atCell(c-dx-dy).xy;
+    float2 lr=atCell(c+dx-dy).xy;
+    float2 ul=atCell(c-dx+dy).xy;
+    float2 ur=atCell(c+dx+dy).xy;
+    float omega=.5*((r.y-l.y)*inv.x-(u.x-b.x)*inv.y);
+    float wL=(center.y-atCell(c-2*dx).y)*inv.x-(ul.x-ll.x)*inv.y;
+    float wR=(atCell(c+2*dx).y-center.y)*inv.x-(ur.x-lr.x)*inv.y;
+    float wD=(lr.y-ll.y)*inv.x-(center.x-atCell(c-2*dy).x)*inv.y;
+    float wU=(ur.y-ul.y)*inv.x-(atCell(c+2*dy).x-center.x)*inv.y;
+    float2 grad=float2(abs(wR)-abs(wL),abs(wU)-abs(wD));
+    float2 n=grad/max(.35,length(grad));
+    float2 v=center.xy-perp(n)*omega*dt*Vortex.z/max(inv.x,inv.y);
+    v*=min(1,925/max(1,length(v)));
+    v*=smoothstep(0,54,min(uv,1-uv)*Region.xy);
+    if(c.x==Grid.x-1) v.x=0;
+    if(c.y==Grid.y-1) v.y=0;
+    Result[c]=float4(v,center.zw);
+#elif MIST_STAGE == 3
+    // Treat X/Y as outgoing face velocities. Backward divergence pairs
+    // exactly with the forward pressure gradient and a five-point Laplacian.
+    float2 prev=float2(c.x>0?atCell(c-dx).x:0,c.y>0?atCell(c-dy).y:0);
+    float div=dot(center.xy-prev,inv);
+    Result[c]=float4(0,0,div,0);
+#elif MIST_STAGE == 4
+    // Damped second-order Jacobi iteration. XY store p(n), p(n-1).
+    float2 weights=inv*inv;
+    float2 pair=float2(atCell(c-dx).x+atCell(c+dx).x,atCell(c-dy).x+atCell(c+dy).x);
+    float value=(dot(pair,weights)-center.z)/(.0000001+2*(weights.x+weights.y));
+    float pressure=center.x+1.31*(value-center.x)+.62*(center.x-center.y);
+    Result[c]=float4(pressure,center.x,center.z,0);
+#else
+    float pressure=Aux[c].x;
+    float2 grad=float2(Aux[inside(c+dx)].x,Aux[inside(c+dy)].x)-pressure;
+    Result[c]=float4(center.xy-grad*inv,center.zw);
+#endif
+}

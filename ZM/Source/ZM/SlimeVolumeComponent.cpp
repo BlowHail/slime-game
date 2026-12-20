@@ -193,6 +193,70 @@ void USlimeVolumeComponent::SetSlimeVolume(float NewVolume)
     TargetCount = FMath::Clamp(FMath::RoundToInt(SlimeVolume * 2000.f), 0, Limit);
 }
 
+void USlimeVolumeComponent::SetPuddleTarget(float InTargetAlpha)
+{
+    TargetPuddleAlpha = FMath::Clamp(FMath::IsFinite(InTargetAlpha) ? InTargetAlpha : 0.f, 0.f, 1.f);
+}
+
+void USlimeVolumeComponent::SetSlapDeform(const FVector& AimDir, float SweepSide, float Phase, float SweepProgress, float ReachCm)
+{
+    CurrentSlapPhase = FMath::Clamp(FMath::IsFinite(Phase) ? Phase : 0.f, -1.f, 1.f);
+    if (!IsValid(Body)) return;
+    const FVector Dir = AimDir.GetSafeNormal2D();
+    const FVector SlapDirVec(Dir.IsNearlyZero() ? 1.0 : Dir.X, Dir.IsNearlyZero() ? 0.0 : Dir.Y, static_cast<double>(SweepSide));
+    const FVector SlapStateVec(static_cast<double>(CurrentSlapPhase),
+        static_cast<double>(FMath::Clamp(SweepProgress, -1.f, 1.f)),
+        static_cast<double>(FMath::Clamp(ReachCm, 0.f, 155.f)));
+    Body->SetVariableVec3(TEXT("User.SlapDir"), SlapDirVec);
+    Body->SetVariableVec3(TEXT("User.SlapState"), SlapStateVec);
+    bSlapDeformDirty = FMath::Abs(CurrentSlapPhase) > 0.001f;
+}
+
+void USlimeVolumeComponent::ClearSlapDeform()
+{
+    CurrentSlapPhase = 0.f;
+    if (!IsValid(Body) || !bSlapDeformDirty) return;
+    Body->SetVariableVec3(TEXT("User.SlapState"), FVector::ZeroVector);
+    bSlapDeformDirty = false;
+}
+
+void USlimeVolumeComponent::CachePuddleBaseline()
+{
+    if (!IsValid(Body)) return;
+    PuddleBaseline.MoveFlatten = Body->GetVariableFloat(TEXT("User.MoveFlatten"), PuddleBaseline.bHasMoveFlatten);
+    PuddleBaseline.FrontFlatten = Body->GetVariableFloat(TEXT("User.FrontFlatten"), PuddleBaseline.bHasFrontFlatten);
+    PuddleBaseline.TrailLength = Body->GetVariableFloat(TEXT("User.TrailLength"), PuddleBaseline.bHasTrailLength);
+    PuddleBaseline.GravityStrength = Body->GetVariableFloat(TEXT("User.GravityStrength"), PuddleBaseline.bHasGravityStrength);
+    PuddleBaseline.GroundSettling = Body->GetVariableFloat(TEXT("User.GroundSettling"), PuddleBaseline.bHasGroundSettling);
+    PuddleBaseline.ShapeRetention = Body->GetVariableFloat(TEXT("User.ShapeRetention"), PuddleBaseline.bHasShapeRetention);
+}
+
+void USlimeVolumeComponent::UpdatePuddleVisual(float Dt)
+{
+    if (!IsValid(Body)) return;
+    const float Rate = TargetPuddleAlpha > CurrentPuddleAlpha ? PuddleBlendInSpeed : PuddleBlendOutSpeed;
+    CurrentPuddleAlpha = FMath::FInterpTo(CurrentPuddleAlpha, TargetPuddleAlpha, FMath::Clamp(Dt, 0.f, 0.05f), FMath::Max(1.f, Rate));
+    if (TargetPuddleAlpha <= 0.f && CurrentPuddleAlpha < 0.002f) CurrentPuddleAlpha = 0.f;
+    if (TargetPuddleAlpha >= 1.f && CurrentPuddleAlpha > 0.998f) CurrentPuddleAlpha = 1.f;
+
+    // Never touch Niagara parameters while idle at baseline 0 to guarantee V0.8.5 parity.
+    if (AppliedPuddleAlpha < 0.f && CurrentPuddleAlpha <= 0.f) return;
+    if (FMath::IsNearlyEqual(CurrentPuddleAlpha, AppliedPuddleAlpha, 1e-4f)) return;
+    AppliedPuddleAlpha = CurrentPuddleAlpha;
+
+    auto ApplyParam = [&](const TCHAR* Name, bool bHas, float Base, float Target)
+    {
+        if (!bHas) return;
+        Body->SetVariableFloat(Name, FMath::Lerp(Base, Target, CurrentPuddleAlpha));
+    };
+    ApplyParam(TEXT("User.MoveFlatten"), PuddleBaseline.bHasMoveFlatten, PuddleBaseline.MoveFlatten, FMath::Clamp(PuddleMoveFlatten, 0.f, 0.60f));
+    ApplyParam(TEXT("User.FrontFlatten"), PuddleBaseline.bHasFrontFlatten, PuddleBaseline.FrontFlatten, FMath::Clamp(PuddleFrontFlatten, 0.f, 0.55f));
+    ApplyParam(TEXT("User.TrailLength"), PuddleBaseline.bHasTrailLength, PuddleBaseline.TrailLength, FMath::Clamp(PuddleTrailLength, 0.f, 110.f));
+    ApplyParam(TEXT("User.GravityStrength"), PuddleBaseline.bHasGravityStrength, PuddleBaseline.GravityStrength, FMath::Clamp(PuddleGravityStrength, 0.f, 980.f));
+    ApplyParam(TEXT("User.GroundSettling"), PuddleBaseline.bHasGroundSettling, PuddleBaseline.GroundSettling, FMath::Clamp(PuddleGroundSettling, 0.f, 1.f));
+    ApplyParam(TEXT("User.ShapeRetention"), PuddleBaseline.bHasShapeRetention, PuddleBaseline.ShapeRetention, FMath::Clamp(PuddleShapeRetention, 0.f, 1.f));
+}
+
 void USlimeVolumeComponent::ApplyColorPreset(ESlimeColorPreset NewPreset)
 {
     ColorPreset = NewPreset;
@@ -368,6 +432,7 @@ void USlimeVolumeComponent::BeginPlay()
     ActiveCount = TargetCount;
     SmoothedCount = ActiveCount;
     Body->AddTickPrerequisiteComponent(this);
+    CachePuddleBaseline();
     Body->SetVariableInt(TEXT("User.ParticleCount"), Capacity);
     Upload();
     CreateSurface();
@@ -508,6 +573,7 @@ void USlimeVolumeComponent::TickComponent(float Dt, ELevelTick TickType, FActorC
         Upload();
     }
     UpdateFlowState(Dt);
+    UpdatePuddleVisual(Dt);
     SyncSurface(Dt);
     UpdatePoolSleep(Dt);
 }
@@ -536,7 +602,7 @@ void USlimeVolumeComponent::DrawDebugPanel(AHUD* HUD, UCanvas* Canvas)
         HUD->DrawText(Text,Color,X+L*S-(Right ? W : 0.f),Y+T*S,Font,Size*S);
     };
     auto Number = [](int32 N){ return FText::AsNumber(N).ToString(); };
-    Rect(0,0,254,344,FLinearColor(.006f,.018f,.028f,.90f));
+    Rect(0,0,254,404,FLinearColor(.006f,.018f,.028f,.90f));
     Rect(0,0,254,2,Mint);
     Label(TEXT("SLIME  /  DEBUG"),14,10,1.f,Mint);
     Label(Character->GetCharacterMovement()->IsFalling()?TEXT("Airborne"):TEXT("Grounded"),240,10,.92f,Grey,true);
@@ -569,6 +635,28 @@ void USlimeVolumeComponent::DrawDebugPanel(AHUD* HUD, UCanvas* Canvas)
     const auto* Slime = Cast<AZMPlayerCharacter>(Character);
     Row(TEXT("Core radius"), FString::Printf(TEXT("%.1f cm"), Character->GetCapsuleComponent()->GetScaledCapsuleRadius()), 295);
     Row(TEXT("Passage"), Slime && Slime->IsInPassage() ? TEXT("Crossing") : TEXT("Free"), 315);
+    if (Slime)
+    {
+        FString StateLabel = TEXT("Normal");
+        switch (Slime->GetActionState())
+        {
+        case ESlimeActionState::PuddleSlide:     StateLabel = TEXT("Puddle"); break;
+        case ESlimeActionState::PassageCrossing: StateLabel = TEXT("Crossing"); break;
+        case ESlimeActionState::Attacking:       StateLabel = FString::Printf(TEXT("Attack [%d/3]"), Slime->GetCurrentComboStep() + 1); break;
+        case ESlimeActionState::Recalling:       StateLabel = TEXT("Recall"); break;
+        default: break;
+        }
+        Row(TEXT("Action"), StateLabel, 335);
+        const float Cd = Slime->GetPuddleCooldownRemaining();
+        const FString PuddleStr = Slime->IsPuddleSliding()
+            ? (Slime->IsInvulnerable() ? TEXT("Slide [INVULN]") : (Slime->IsPuddleSustained() ? TEXT("Slide [HOLD]") : TEXT("Slide")))
+            : (Cd > 0.01f ? FString::Printf(TEXT("CD %.2fs"), Cd) : TEXT("Ready"));
+        Row(TEXT("Puddle"), PuddleStr, 355);
+        if (Slime->GetActionState() == ESlimeActionState::Attacking)
+            Row(TEXT("Slap cm / deg"), FString::Printf(TEXT("%.1f / %.1f"), Slime->GetSlapRadiusCm(), 2.f * Slime->GetSlapHalfAngleDeg()), 375);
+        else
+            Row(TEXT("Slap / Devour"), FString::Printf(TEXT("%.0f / %.0f cm"), Slime->GetSlapRadiusCm(), Slime->GetDevourRadiusCm()), 375);
+    }
 }
 
 void USlimeVolumeComponent::CreateSurface()
