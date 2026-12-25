@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V3</title>
+  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V4</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffe69a'/%3E%3Cstop offset='55%25' stop-color='%23f97316'/%3E%3Cstop offset='100%25' stop-color='%239a3412'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cellipse cx='32' cy='38' rx='26' ry='20' fill='url(%23g)' stroke='%23fff2c6' stroke-width='3'/%3E%3Cellipse cx='23' cy='30' rx='7' ry='3.5' fill='%23ffffff' fill-opacity='0.8' transform='rotate(-22 23 30)'/%3E%3C/svg%3E" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     body {
@@ -188,6 +189,10 @@
     .modal-head {
       text-align: center;
       margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
     }
     .modal-title {
       font-size: 18px;
@@ -195,48 +200,139 @@
       color: #fff;
       margin: 0;
     }
-    .modal-sub {
+    .modal-sub-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
       font-size: 12px;
       color: var(--sk-muted);
-      margin-top: 4px;
     }
+    .mode-switch {
+      display: inline-flex;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 2px;
+      gap: 2px;
+    }
+    .mode-switch button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--sk-muted);
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mode-switch button.active {
+      background: var(--sk-primary);
+      color: var(--sk-primary-fg);
+      font-weight: 600;
+    }
+
     .choice-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
+      gap: 14px;
       width: 100%;
-      max-width: 780px;
+      max-width: 800px;
     }
     @media (max-width: 700px) {
       .choice-grid { grid-template-columns: 1fr; }
     }
+
+    @keyframes auraSpin {
+      0% { transform: translate(-50%, -50%) rotate(0deg); }
+      100% { transform: translate(-50%, -50%) rotate(360deg); }
+    }
+    @keyframes auraPulseGold {
+      0%, 100% { box-shadow: 0 0 14px rgba(251, 191, 36, 0.34), 0 0 30px rgba(245, 158, 11, 0.14); }
+      50% { box-shadow: 0 0 24px rgba(251, 191, 36, 0.62), 0 0 46px rgba(245, 158, 11, 0.28); }
+    }
+    @keyframes auraPulseEpic {
+      0%, 100% { box-shadow: 0 0 16px rgba(217, 70, 239, 0.38), 0 0 34px rgba(244, 63, 94, 0.20); }
+      50% { box-shadow: 0 0 26px rgba(232, 121, 249, 0.68), 0 0 52px rgba(244, 63, 94, 0.36); }
+    }
+    @keyframes auraPulseSynergy {
+      0%, 100% { box-shadow: 0 0 18px rgba(34, 211, 238, 0.45), 0 0 36px rgba(250, 204, 21, 0.22); }
+      50% { box-shadow: 0 0 28px rgba(34, 211, 238, 0.78), 0 0 56px rgba(250, 204, 21, 0.38); }
+    }
+
+    /* Outer glow wrapper so rotating conic ring stays razor-clean */
+    .card-shell {
+      position: relative;
+      border-radius: 14px;
+      padding: 2px;
+      overflow: hidden;
+      transition: transform 0.16s ease;
+      background: rgba(255, 255, 255, 0.14);
+    }
+    .card-shell:hover {
+      transform: translateY(-4px);
+    }
+    .card-shell.tier-rare {
+      animation: auraPulseGold 2.2s ease-in-out infinite;
+    }
+    .card-shell.tier-epic {
+      animation: auraPulseEpic 2.0s ease-in-out infinite;
+    }
+    .card-shell.is-synergy {
+      animation: auraPulseSynergy 1.8s ease-in-out infinite;
+    }
+    .card-shell.tier-rare::before,
+    .card-shell.tier-epic::before,
+    .card-shell.is-synergy::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 240%;
+      aspect-ratio: 1;
+      z-index: 0;
+      animation: auraSpin 3.2s linear infinite;
+    }
+    .card-shell.tier-rare::before {
+      background: conic-gradient(from 0deg, transparent 0%, rgba(251, 191, 36, 0.15) 20%, #fde047 45%, #f59e0b 55%, rgba(251, 191, 36, 0.15) 75%, transparent 100%);
+    }
+    .card-shell.tier-epic::before {
+      background: conic-gradient(from 0deg, transparent 0%, rgba(217, 70, 239, 0.2) 18%, #f43f5e 45%, #e879f9 58%, rgba(217, 70, 239, 0.2) 78%, transparent 100%);
+    }
+    .card-shell.is-synergy::before {
+      background: conic-gradient(from 0deg, #22d3ee 0%, transparent 25%, #fde047 50%, transparent 75%, #22d3ee 100%);
+      animation-duration: 2.3s;
+    }
+
     .upgrade-card {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
       appearance: none;
       text-align: left;
-      background: linear-gradient(160deg, #1b2030 0%, #12151f 100%);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: linear-gradient(160deg, #1a1f2e 0%, #11141e 100%);
+      border: none;
       border-radius: 12px;
-      padding: 14px;
+      padding: 13px 14px;
       color: var(--sk-text);
       cursor: pointer;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
     }
-    .upgrade-card:hover {
-      transform: translateY(-3px);
-      border-color: var(--sk-primary);
-      box-shadow: 0 10px 26px rgba(245, 158, 11, 0.18);
+    .card-shell.tier-rare .upgrade-card {
+      background: linear-gradient(160deg, #262115 0%, #141319 100%);
     }
-    .upgrade-card.curse {
-      border-color: rgba(244, 63, 94, 0.45);
-      background: linear-gradient(160deg, #281620 0%, #141118 100%);
+    .card-shell.tier-epic .upgrade-card {
+      background: linear-gradient(160deg, #2b1524 0%, #141019 100%);
     }
-    .upgrade-card.curse:hover {
-      border-color: #fb7185;
-      box-shadow: 0 10px 26px rgba(244, 63, 94, 0.25);
+    .card-shell.is-synergy .upgrade-card {
+      background: linear-gradient(160deg, #132530 0%, #121520 100%);
     }
+
     .tag-row {
       display: flex;
       align-items: center;
@@ -254,28 +350,85 @@
     .cat-recall { background: rgba(244, 63, 94, 0.20); color: #fda4af; }
     .cat-lunge { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
     .cat-reject { background: rgba(168, 85, 247, 0.24); color: #e9d5ff; }
-    .up-name {
-      font-size: 15px;
+
+    .tier-badge {
+      font-size: 12px;
       font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 99px;
+    }
+    .badge-common { color: var(--sk-muted); }
+    .badge-rare { background: rgba(251, 191, 36, 0.18); color: #fde047; }
+    .badge-epic { background: rgba(232, 121, 249, 0.22); color: #f5d0fe; }
+    .badge-synergy { background: rgba(34, 211, 238, 0.22); color: #67e8f9; }
+
+    .up-name {
+      font-size: 16px;
+      font-weight: 750;
       color: #fff;
+      letter-spacing: -0.01em;
     }
-    .up-pos {
-      font-size: 12px;
-      color: #d1fae5;
-      line-height: 1.45;
-    }
-    .up-neg {
-      font-size: 12px;
-      color: #fda4af;
-      background: rgba(244, 63, 94, 0.12);
-      border: 1px solid rgba(244, 63, 94, 0.25);
-      border-radius: 6px;
-      padding: 5px 7px;
+    .up-short {
+      font-size: 13px;
+      font-weight: 600;
+      color: #a7f3d0;
       line-height: 1.4;
     }
-    .modal-footer {
-      margin-top: 12px;
+    .up-short-neg {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fda4af;
+      background: rgba(244, 63, 94, 0.14);
+      border: 1px solid rgba(244, 63, 94, 0.28);
+      border-radius: 6px;
+      padding: 3px 7px;
+    }
+    .up-detail {
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.5;
+      padding-top: 6px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    }
+    .up-detail-neg {
+      margin-top: 5px;
+      color: #fda4af;
+    }
+    .up-synergy-note {
+      font-size: 12px;
+      color: #67e8f9;
+      background: rgba(34, 211, 238, 0.10);
+      border: 1px solid rgba(34, 211, 238, 0.24);
+      border-radius: 6px;
+      padding: 3px 7px;
+    }
+    .card-foot {
+      margin-top: auto;
+      padding-top: 4px;
       display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--sk-muted);
+    }
+    .detail-toggle-btn {
+      color: #93c5fd;
+      background: rgba(59, 130, 246, 0.12);
+      border: 1px solid rgba(59, 130, 246, 0.26);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .detail-toggle-btn:hover {
+      background: rgba(59, 130, 246, 0.24);
+      color: #dbeafe;
+    }
+    .modal-footer {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
       gap: 10px;
       align-items: center;
       font-size: 12px;
@@ -445,8 +598,8 @@
     <!-- Header -->
     <div class="header">
       <div>
-        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V3</h1>
-        <p class="subtitle">清场三选一 Build 构筑（射速/上限/分裂/回抽/扑砸/排异代价） · 新增 Q 键零干扰扑砸（防 Chrome 右键手势插件冲突）</p>
+        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V4</h1>
+        <p class="subtitle">简洁/详细词条一键切换 · 稀有质变金圈流光 · 排异史诗紫红脉冲 · 构筑协同青金光环 · Q 键零干扰扑砸</p>
       </div>
       <div class="toolbar">
         <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
@@ -495,7 +648,13 @@
           <div id="upgradeModal" class="modal-overlay hidden">
             <div class="modal-head">
               <h2 class="modal-title" id="modalTitle">房间清空 · 选择吞噬进化晶核</h2>
-              <div class="modal-sub" id="modalSub">点击下方任意一张词条加入本次构筑（也可用数字键 1 / 2 / 3 快选）</div>
+              <div class="modal-sub-row">
+                <span id="modalSub">点击卡片或按 1 / 2 / 3 快选（发光边框 = 强力质变 / 构筑协同）</span>
+                <div class="mode-switch" role="group" aria-label="描述模式">
+                  <button id="btnModeBrief" class="active" type="button">简洁描述</button>
+                  <button id="btnModeDetail" type="button">详细说明</button>
+                </div>
+              </div>
             </div>
             <div id="choiceGrid" class="choice-grid"></div>
             <div class="modal-footer">
@@ -555,15 +714,19 @@
           </div>
         </div>
 
-        <!-- Chrome Right-Click Fix & Settings -->
+        <!-- Settings & Chrome Right-Click Fix -->
         <div class="card">
           <div class="sec-head">
-            <span>Chrome 手势插件防冲突</span>
-            <span class="sec-sub">推荐用 Q 键扑砸</span>
+            <span>界面与操控设置</span>
+            <span class="sec-sub">推荐 Q 键扑砸</span>
           </div>
           <div class="toggle-list">
             <label class="toggle-row">
-              <span><strong>禁用右键扑砸</strong>（纯用 Q 键，彻底防右键手势插件误触）</span>
+              <span><strong>三选一默认详细描述</strong>（关=简洁模式）</span>
+              <input id="chkDetailedCards" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span><strong>禁用右键扑砸</strong>（纯用 Q 键防手势插件）</span>
               <input id="chkDisableRmb" type="checkbox" />
             </label>
             <label class="toggle-row">
@@ -723,23 +886,24 @@
         mimic: 'pure',
         mistEnabled: true,
         aiEnabled: true,
-        disableRmb: false
+        disableRmb: false,
+        detailedCards: false
       };
 
       // --- ROGUELITE BUILD STATS & UPGRADE CATALOG ---
       function createBaseBuild() {
         return {
-          fireRateMult: 1.0,       // Faster attack cadence
+          fireRateMult: 1.0,
           projSpeedMult: 1.0,
           projRangeMult: 1.0,
-          maxBlobs: 8,             // Starts modest so Roguelite scaling feels awesome!
-          heavySplitCount: 1,      // 1 -> 3 -> 5
+          maxBlobs: 8,
+          heavySplitCount: 1,
           projBounces: 0,
           massCostMult: 1.0,
 
           recallSpeedMult: 1.0,
           recallDmgMult: 1.0,
-          shredThreshold: 3,       // 3 -> 2
+          shredThreshold: 3,
           shredBonusMult: 1.6,
           recallStunSec: 0.0,
           recallHealPerBlob: 0,
@@ -760,12 +924,12 @@
           puddleDmgMult: 1.0,
           puddleDoubleCoat: false,
 
-          volumeDmgPerUnit: 0.0,   // Rejection curse: huge damage scaling with volume
+          volumeDmgPerUnit: 0.0,
           moveSpeedMult: 1.0,
           maxHpMult: 1.0,
           dmgTakenMult: 1.0,
           curseCount: 0,
-          owned: [] // { id, name, curse, stacks }
+          owned: []
         };
       }
 
@@ -774,86 +938,117 @@
       const UPGRADE_POOL = [
         // 1. 射速与上限类
         {
-          id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 上限', name: '高压喷腺',
-          pos: '甩胶射速 +28%，连射节奏大幅提速。',
+          id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '高压喷腺',
+          short: '射速 +28%',
+          pos: '甩胶射速 +28%，按住左键连射的轻→轻→重循环节奏大幅提速。',
+          synergyWith: ['heavy_split', 'curse_overdrive', 'ricochet_glob'],
           apply(b) { b.fireRateMult *= 1.28; }
         },
         {
-          id: 'blob_capacity', cat: 'cast', catLabel: '射速 / 上限', name: '扩容质囊',
-          pos: '场上最大外放黏液数 +4 团，可铺设更密集的回抽网。',
+          id: 'blob_capacity', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '扩容质囊',
+          short: '黏液上限 +4',
+          pos: '场上最大外放黏液数 +4 团，可铺设更密集的地面回抽丝网。',
+          synergyWith: ['heavy_split', 'garrote_master', 'siphon_recall', 'aftershock_blobs'],
           apply(b) { b.maxBlobs += 4; }
         },
         {
-          id: 'heavy_split', cat: 'cast', catLabel: '射速 / 上限', name: '三段裂变',
-          pos: '连射第 3 段重甩额外分裂出 +2 团黏液（每团皆可粘敌并参与回抽）。',
+          id: 'heavy_split', cat: 'cast', catLabel: '射速 / 上限', tier: 'rare', name: '三段裂变',
+          short: '第3段 +2 分裂弹',
+          pos: '连射第 3 段重甩额外分裂出 +2 团黏液，每团皆可独立粘敌并参与 E 键回抽。',
+          synergyWith: ['blob_capacity', 'rapid_gland', 'garrote_master', 'curse_overdrive'],
           apply(b) { b.heavySplitCount += 2; }
         },
         {
-          id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 上限', name: '弹射胶核',
+          id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 上限', tier: 'rare', name: '弹射胶核',
+          short: '命中弹跳 +1 次',
           pos: '甩出的黏液命中敌人后会向附近目标额外弹跳 +1 次，同时挂上两处黏液。',
+          synergyWith: ['rip_nova', 'garrote_master', 'rapid_gland'],
           apply(b) { b.projBounces += 1; }
         },
         {
-          id: 'jet_stream', cat: 'cast', catLabel: '射速 / 上限', name: '高速射流',
-          pos: '甩胶弹道速度 +35%、射程 +22%，更容易远距拉扯风筝。',
+          id: 'jet_stream', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '高速射流',
+          short: '弹速 +35% · 射程 +22%',
+          pos: '甩胶弹道速度 +35%、射程 +22%，更容易在安全距离拉扯风筝并铺胶。',
+          synergyWith: ['heavy_split', 'ricochet_glob'],
           apply(b) { b.projSpeedMult *= 1.35; b.projRangeMult *= 1.22; }
         },
 
         // 2. 回抽收割类
         {
-          id: 'garrote_master', cat: 'recall', catLabel: '回抽收割', name: '绝命绞丝',
-          pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发倍率 +35%。',
+          id: 'garrote_master', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '绝命绞丝',
+          short: '绞杀 3→2 条 · 爆发 +35%',
+          pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发伤害倍率 +35%。',
+          synergyWith: ['heavy_split', 'blob_capacity', 'curse_parasite', 'violent_snap', 'mimic:pickaxe'],
           maxStacks: 2,
           apply(b) { b.shredThreshold = Math.max(2, b.shredThreshold - 1); b.shredBonusMult += 0.35; }
         },
         {
-          id: 'violent_snap', cat: 'recall', catLabel: '回抽收割', name: '暴力抽吸',
-          pos: 'E 键回抽速度 +35%、全额回抽与撕脱伤害 +32%。',
+          id: 'violent_snap', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '暴力抽吸',
+          short: '回抽速 +35% · 伤 +32%',
+          pos: 'E 键回抽速度 +35%，所有穿体切割与撕脱伤害 +32%。',
+          synergyWith: ['garrote_master', 'curse_dragonblood', 'mimic:pickaxe', 'mimic:spines'],
           apply(b) { b.recallSpeedMult *= 1.35; b.recallDmgMult *= 1.32; }
         },
         {
-          id: 'sticky_stun', cat: 'recall', catLabel: '回抽收割', name: '黏滞冻锁',
-          pos: '被回抽丝线穿透的敌人眩晕 0.75 秒（可叠加时长），强行打断魔像冲撞。',
+          id: 'sticky_stun', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '黏滞冻锁',
+          short: '回抽眩晕 +0.75s',
+          pos: '被回抽丝线穿透的敌人眩晕 0.75 秒（可叠加），可直接打断魔像蓄力冲撞。',
+          synergyWith: ['siphon_recall', 'garrote_master', 'aftershock_blobs'],
           apply(b) { b.recallStunSec += 0.75; }
         },
         {
-          id: 'siphon_recall', cat: 'recall', catLabel: '回抽收割', name: '回流虹吸',
-          pos: '每抽回 1 团黏液回复 2 点生命，且回抽冷却 -25%。',
+          id: 'siphon_recall', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '回流虹吸',
+          short: '每团 +2 血 · 回抽 CD-25%',
+          pos: '每次按 E 抽回每团黏液额外回复 2 点生命，且回抽冷却缩短 25%。',
+          synergyWith: ['blob_capacity', 'curse_overdrive', 'curse_dragonblood', 'mimic:spines'],
           apply(b) { b.recallHealPerBlob += 2; b.recallCdMult *= 0.75; }
         },
         {
-          id: 'rip_nova', cat: 'recall', catLabel: '回抽收割', name: '过载丝爆',
-          pos: '从敌人身上硬撕下黏液时，触发一次高伤范围液爆，清群极快。',
+          id: 'rip_nova', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '过载丝爆',
+          short: '撕脱触发范围液爆',
+          pos: '从敌人身上硬撕下黏液时，在目标位置触发一次高伤范围液爆，清群极快。',
+          synergyWith: ['curse_parasite', 'ricochet_glob', 'curse_dragonblood'],
           apply(b) { b.ripExplodeRadius = b.ripExplodeRadius === 0 ? 78 : b.ripExplodeRadius + 28; }
         },
 
         // 3. 扑砸与吞噬类
         {
-          id: 'spring_coil', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '瞬压弹簧',
-          pos: '扑砸蓄力速度 +65%、扑砸冷却 -30%，高频贴脸重砸。',
+          id: 'spring_coil', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'common', name: '瞬压弹簧',
+          short: '蓄力 +65% · 扑砸 CD-30%',
+          pos: 'Q/右键扑砸蓄力速度 +65%、冷却时间 -30%，高频贴脸重砸与位移。',
+          synergyWith: ['abyss_maw', 'aftershock_blobs', 'curse_titan'],
           apply(b) { b.lungeChargeMult *= 1.65; b.lungeCdMult *= 0.70; }
         },
         {
-          id: 'abyss_maw', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '巨口吞噬',
-          pos: '扑砸范围 +35%、直接吞噬斩杀线 +35 血量，且可直接吞噬残血重甲魔像！',
+          id: 'abyss_maw', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'rare', name: '巨口吞噬',
+          short: '范围 +35% · 可吞魔像',
+          pos: '扑砸范围 +35%、直接吞噬斩杀线 +35 血量，且可直接一口吞噬残血重甲魔像！',
+          synergyWith: ['digest_regen', 'curse_titan', 'spring_coil'],
           apply(b) { b.lungeRadiusMult *= 1.35; b.devourThresholdBonus += 35; b.devourCanEatGolem = true; }
         },
         {
-          id: 'digest_regen', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '消化再生',
-          pos: '每次吞噬敌人或晶核额外回复 +10 生命，且体积成长收益 +55%。',
+          id: 'digest_regen', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'common', name: '消化再生',
+          short: '吞噬 +10 血 · 成长 +55%',
+          pos: '每次吞噬敌人或晶核额外回复 +10 生命，且体积成长幅度提升 55%。',
+          synergyWith: ['abyss_maw', 'curse_titan'],
           apply(b) { b.devourHealBonus += 10; b.devourVolMult *= 1.55; }
         },
         {
-          id: 'aftershock_blobs', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '余震液环',
+          id: 'aftershock_blobs', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'rare', name: '余震液环',
+          short: '落地炸出 4 团黏液',
           pos: '扑砸落地瞬间向四周震出 4 团地面黏液，落地秒按 E 直接全场爆抽！',
+          synergyWith: ['blob_capacity', 'garrote_master', 'spring_coil', 'mimic:spines'],
           apply(b) { b.lungeRingBlobs += 4; }
         },
 
-        // 4. 体积与排异代价类（高收益 + 排异博弈）
+        // 4. 体积与排异代价类（史诗核爆）
         {
-          id: 'curse_titan', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】巨兽质核', curse: true,
-          pos: '当前每 1.0 体积提供 +38% 全局伤害，且立刻获得 +0.35 体积。',
-          neg: '排异代价：基础移动速度 -14%（更依赖化滩与扑砸位移）。',
+          id: 'curse_titan', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '巨兽质核', curse: true,
+          short: '每1体积 +38% 伤 · 体积 +0.35',
+          shortNeg: '代价：移速 -14%',
+          pos: '当前每 1.0 活跃体积提供 +38% 全局伤害，且立刻获得 +0.35 体积。',
+          neg: '排异代价：基础移动速度 -14%，更依赖 Shift 化滩与 Q 键扑砸走位。',
+          synergyWith: ['digest_regen', 'abyss_maw', 'spring_coil'],
           apply(b) {
             b.volumeDmgPerUnit += 0.38;
             b.moveSpeedMult *= 0.86;
@@ -862,9 +1057,12 @@
           }
         },
         {
-          id: 'curse_overdrive', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】狂暴分泌', curse: true,
-          pos: '甩胶射速 +55%、最大外放黏液数 +6 团，弹幕铺场极度爽快！',
-          neg: '排异代价：外放质量消耗加倍（连续狂甩本体会迅速缩水，必须勤按 E 回抽）。',
+          id: 'curse_overdrive', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '狂暴分泌', curse: true,
+          short: '射速 +55% · 上限 +6',
+          shortNeg: '代价：外放耗质 ×1.75',
+          pos: '甩胶射速 +55%、最大外放黏液数 +6 团，瞬间铺满全场黏液弹幕！',
+          neg: '排异代价：外放质量消耗提高 75%，狂甩时本体会迅速缩水，必须勤按 E 回抽。',
+          synergyWith: ['heavy_split', 'siphon_recall', 'rapid_gland'],
           apply(b) {
             b.fireRateMult *= 1.55;
             b.maxBlobs += 6;
@@ -873,9 +1071,12 @@
           }
         },
         {
-          id: 'curse_dragonblood', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】龙血沸核', curse: true,
-          pos: '所有回抽伤害 +65%，且回抽命中的敌人会被龙血灼烧（每秒 18 伤害，持续 3 秒）。',
-          neg: '排异代价：最大生命上限 -25%（高爆玻璃大炮）。',
+          id: 'curse_dragonblood', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '龙血沸核', curse: true,
+          short: '回抽 +65% 伤 · 附加灼烧',
+          shortNeg: '代价：血上限 -25%',
+          pos: '所有回抽伤害 +65%，且回抽命中的敌人会被龙血灼烧（每秒 18 伤，持续 3 秒）。',
+          neg: '排异代价：最大生命上限 -25%，极致高爆玻璃大炮构筑。',
+          synergyWith: ['violent_snap', 'garrote_master', 'rip_nova', 'siphon_recall'],
           apply(b) {
             b.recallDmgMult *= 1.65;
             b.recallBurnDps += 18;
@@ -886,9 +1087,12 @@
           }
         },
         {
-          id: 'curse_parasite', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】寄生晶壳', curse: true,
+          id: 'curse_parasite', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '寄生晶壳', curse: true,
+          short: '化滩 CD-45% · 穿敌3倍伤+双胶',
+          shortNeg: '代价：受伤 +20%',
           pos: 'Shift 化滩冷却 -45%、穿敌伤害 ×3 且一次穿过直接挂上 2 团黏液！',
-          neg: '排异代价：受到敌人攻击时伤害 +20%。',
+          neg: '排异代价：受到敌人攻击时承受伤害 +20%。',
+          synergyWith: ['rip_nova', 'garrote_master', 'blob_capacity'],
           apply(b) {
             b.puddleCdMult *= 0.55;
             b.puddleDmgMult *= 3.0;
@@ -1143,6 +1347,40 @@
         return picks;
       }
 
+      function getSynergySource(u) {
+        if (!u.synergyWith) return null;
+        for (const tag of u.synergyWith) {
+          if (tag.startsWith('mimic:')) {
+            const m = tag.slice(6);
+            if (config.mimic === m) {
+              return m === 'pickaxe' ? '矿镐断刃' : '晶虫刺壳';
+            }
+          } else {
+            const owned = build.owned.find(o => o.id === tag);
+            if (owned) return owned.name;
+          }
+        }
+        return null;
+      }
+
+      function syncDetailModeUI() {
+        const bBrief = document.getElementById('btnModeBrief');
+        const bDetail = document.getElementById('btnModeDetail');
+        const chk = document.getElementById('chkDetailedCards');
+        if (bBrief) bBrief.classList.toggle('active', !config.detailedCards);
+        if (bDetail) bDetail.classList.toggle('active', config.detailedCards);
+        if (chk) chk.checked = config.detailedCards;
+      }
+
+      function setDetailMode(isDetailed) {
+        config.detailedCards = !!isDetailed;
+        syncDetailModeUI();
+        if (pausedForDraft && currentChoices.length > 0) {
+          const isRoomClear = currentChoices[0].isRoomClear;
+          renderDraftChoices(currentChoices.map(c => c.u), isRoomClear);
+        }
+      }
+
       function openDraftModal(isRoomClear = true) {
         pausedForDraft = true;
         mouse.leftDown = false;
@@ -1154,32 +1392,83 @@
         document.getElementById('modalTitle').textContent = isRoomClear
           ? `第 ${currentRoom} 房清空 · 选择吞噬进化晶核`
           : '测试抽卡 · 选择肉鸽 Build 词条';
-        document.getElementById('modalSub').textContent = '点击任意词条立即生效（或按键盘 1 / 2 / 3 快速选择）';
+        document.getElementById('modalSub').textContent = '按 1 / 2 / 3 或点击卡片选择（光圈 = 强力质变 / 构筑协同）';
 
+        syncDetailModeUI();
         renderDraftChoices(rollUpgrades(3), isRoomClear);
         document.getElementById('upgradeModal').classList.remove('hidden');
       }
 
       function renderDraftChoices(choices, isRoomClear) {
-        currentChoices = choices.map(u => ({ u, isRoomClear }));
+        currentChoices = choices.map(u => ({ u, isRoomClear, expanded: config.detailedCards }));
         const grid = document.getElementById('choiceGrid');
         grid.innerHTML = '';
-        choices.forEach((u, idx) => {
-          const btn = document.createElement('button');
-          btn.className = `upgrade-card ${u.curse ? 'curse' : ''}`;
+
+        currentChoices.forEach((entry, idx) => {
+          const u = entry.u;
+          const synergyWith = getSynergySource(u);
           const existing = build.owned.find(o => o.id === u.id);
-          const stackBadge = existing ? `Lv.${existing.stacks + 1}` : `#${idx + 1}`;
-          btn.innerHTML = `
+          const stackBadge = existing ? `Lv.${existing.stacks + 1}` : `按 ${idx + 1}`;
+
+          const shell = document.createElement('div');
+          let shellClass = 'card-shell';
+          if (synergyWith) shellClass += ' is-synergy';
+          else if (u.tier === 'epic') shellClass += ' tier-epic';
+          else if (u.tier === 'rare') shellClass += ' tier-rare';
+          shell.className = shellClass;
+
+          let tierBadgeHtml = `<span class="tier-badge badge-common">常规</span>`;
+          if (synergyWith) tierBadgeHtml = `<span class="tier-badge badge-synergy">⚡ 协同推荐</span>`;
+          else if (u.tier === 'epic') tierBadgeHtml = `<span class="tier-badge badge-epic">✦ 排异史诗</span>`;
+          else if (u.tier === 'rare') tierBadgeHtml = `<span class="tier-badge badge-rare">★ 稀有质变</span>`;
+
+          const card = document.createElement('div');
+          card.className = 'upgrade-card';
+          card.setAttribute('role', 'button');
+          card.setAttribute('tabindex', '0');
+
+          const detailHtml = `
+            <div class="up-detail ${entry.expanded ? '' : 'hidden'}">
+              <div>${u.pos}</div>
+              ${u.neg ? `<div class="up-detail-neg">${u.neg}</div>` : ''}
+            </div>
+          `;
+
+          card.innerHTML = `
             <div class="tag-row">
               <span class="cat-tag cat-${u.cat}">${u.catLabel}</span>
-              <span class="mono" style="color:var(--sk-muted)">${stackBadge}</span>
+              ${tierBadgeHtml}
             </div>
             <div class="up-name">${u.name}</div>
-            <div class="up-pos">${u.pos}</div>
-            ${u.neg ? `<div class="up-neg">${u.neg}</div>` : ''}
+            <div class="up-short">${u.short}</div>
+            ${u.shortNeg ? `<div class="up-short-neg">${u.shortNeg}</div>` : ''}
+            ${synergyWith ? `<div class="up-synergy-note">⚡ 与「${synergyWith}」强力联动</div>` : ''}
+            ${detailHtml}
+            <div class="card-foot">
+              <span class="mono">${stackBadge}</span>
+              <button type="button" class="detail-toggle-btn">${entry.expanded ? '收起详情 ▴' : '详细说明 ▾'}</button>
+            </div>
           `;
-          btn.addEventListener('click', () => selectDraftChoice(idx));
-          grid.appendChild(btn);
+
+          const toggleBtn = card.querySelector('.detail-toggle-btn');
+          const detailBox = card.querySelector('.up-detail');
+          toggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            entry.expanded = !entry.expanded;
+            detailBox.classList.toggle('hidden', !entry.expanded);
+            toggleBtn.textContent = entry.expanded ? '收起详情 ▴' : '详细说明 ▾';
+          });
+
+          card.addEventListener('click', () => selectDraftChoice(idx));
+          card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              selectDraftChoice(idx);
+            }
+          });
+
+          shell.appendChild(card);
+          grid.appendChild(shell);
         });
       }
 
@@ -2815,6 +3104,11 @@
         closeDraftModal(isRoomClear);
       });
 
+      document.getElementById('btnModeBrief').addEventListener('click', () => setDetailMode(false));
+      document.getElementById('btnModeDetail').addEventListener('click', () => setDetailMode(true));
+      document.getElementById('chkDetailedCards').addEventListener('change', (e) => {
+        setDetailMode(e.target.checked);
+      });
       document.getElementById('chkDisableRmb').addEventListener('change', (e) => {
         config.disableRmb = e.target.checked;
       });
@@ -2826,6 +3120,7 @@
       initMist();
       spawnRoomWave(1);
       syncButtonStates();
+      syncDetailModeUI();
       syncBuildPanel();
 
       let lastTs = performance.now();
