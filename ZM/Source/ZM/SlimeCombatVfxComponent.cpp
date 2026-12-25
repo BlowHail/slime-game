@@ -1,8 +1,8 @@
 #include "SlimeCombatVfxComponent.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
@@ -11,16 +11,21 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
 {
     static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneObj(TEXT("/Engine/BasicShapes/Plane.Plane"));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereObj(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderObj(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeObj(TEXT("/Engine/BasicShapes/Cone.Cone"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> ArcMat(TEXT("/Game/ZM/Combat/M_SlimeSlapArc.M_SlimeSlapArc"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> DropMat(TEXT("/Game/ZM/Combat/M_SlimeDroplet.M_SlimeDroplet"));
+
     PlaneMesh = PlaneObj.Object;
     SphereMesh = SphereObj.Object;
+    CylinderMesh = CylinderObj.Object;
+    ConeMesh = ConeObj.Object;
     SlapArcMaterial = ArcMat.Object;
     DropletMaterial = DropMat.Object;
 
     PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.TickGroup = TG_PostPhysics;
-    Rng.Initialize(20261219);
+    Rng.Initialize(20261225);
 }
 
 void USlimeCombatVfxComponent::BeginPlay()
@@ -31,136 +36,170 @@ void USlimeCombatVfxComponent::BeginPlay()
 
 void USlimeCombatVfxComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (IsValid(ArcMesh)) ArcMesh->DestroyComponent();
     if (IsValid(DropletISM)) DropletISM->DestroyComponent();
-    ArcMesh = nullptr;
-    ArcMID = nullptr;
+    if (IsValid(BlobISM)) BlobISM->DestroyComponent();
+    if (IsValid(ThreadISM)) ThreadISM->DestroyComponent();
+    if (IsValid(SpikeISM)) SpikeISM->DestroyComponent();
+
     DropletISM = nullptr;
-    DropletMID = nullptr;
+    BlobISM = nullptr;
+    ThreadISM = nullptr;
+    SpikeISM = nullptr;
+    SharedFluidMID = nullptr;
     Droplets.Reset();
+    Spikes.Reset();
+    bColorsSynced = false;
     Super::EndPlay(Reason);
 }
 
 void USlimeCombatVfxComponent::EnsureComponents()
 {
     AActor* Owner = GetOwner();
-    if (!Owner || GetWorld()->GetNetMode() == NM_DedicatedServer) return;
+    if (!Owner || !GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer) return;
 
-    if (!ArcMesh && PlaneMesh && SlapArcMaterial)
+    if (!SharedFluidMID && DropletMaterial)
     {
-        ArcMID = UMaterialInstanceDynamic::Create(SlapArcMaterial, this);
-        ArcMesh = NewObject<UStaticMeshComponent>(Owner);
-        ArcMesh->SetStaticMesh(PlaneMesh);
-        ArcMesh->SetMaterial(0, ArcMID);
-        ArcMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        ArcMesh->SetGenerateOverlapEvents(false);
-        ArcMesh->SetCanEverAffectNavigation(false);
-        ArcMesh->SetCastShadow(false);
-        ArcMesh->SetVisibility(false);
-        ArcMesh->SetAbsolute(true, true, true);
-        ArcMesh->SetupAttachment(Owner->GetRootComponent());
-        ArcMesh->RegisterComponent();
+        SharedFluidMID = UMaterialInstanceDynamic::Create(DropletMaterial, this);
     }
 
-    if (!DropletISM && SphereMesh && DropletMaterial)
+    auto CreatePoolISM = [&](TObjectPtr<UInstancedStaticMeshComponent>& Target, UStaticMesh* Mesh)
     {
-        DropletMID = UMaterialInstanceDynamic::Create(DropletMaterial, this);
-        DropletISM = NewObject<UInstancedStaticMeshComponent>(Owner);
-        DropletISM->SetStaticMesh(SphereMesh);
-        DropletISM->SetMaterial(0, DropletMID);
-        DropletISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        DropletISM->SetGenerateOverlapEvents(false);
-        DropletISM->SetCanEverAffectNavigation(false);
-        DropletISM->SetCastShadow(false);
-        DropletISM->SetAbsolute(true, true, true);
-        DropletISM->SetupAttachment(Owner->GetRootComponent());
-        DropletISM->RegisterComponent();
-    }
+        if (Target || !Mesh || !SharedFluidMID) return;
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(Mesh);
+        ISM->SetMaterial(0, SharedFluidMID);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        Target = ISM;
+    };
+
+    CreatePoolISM(DropletISM, SphereMesh);
+    CreatePoolISM(BlobISM, SphereMesh);
+    CreatePoolISM(ThreadISM, CylinderMesh);
+    CreatePoolISM(SpikeISM, ConeMesh);
 }
 
-void USlimeCombatVfxComponent::PlaySlapArc(const FVector& Origin, const FVector& Direction, float RadiusCm, float SweepSide,
-    float HalfAngleDeg, float DurationSeconds, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
+void USlimeCombatVfxComponent::SyncFluidColors(const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
 {
     EnsureComponents();
-    if (!ArcMesh || !ArcMID || RadiusCm <= 1.f) return;
-
-    const FVector Dir = Direction.GetSafeNormal2D();
-    const float Yaw = Dir.IsNearlyZero() ? 0.f : Dir.Rotation().Yaw;
-    // BasicShapes/Plane is 100x100 cm; scaling by RadiusCm * 2 / 100 maps polar r=1 exactly to RadiusCm.
-    const float PlaneScale = FMath::Max(0.2f, (RadiusCm * 2.15f) / 100.f);
-    ArcMesh->SetWorldLocationAndRotation(Origin + FVector(0.0, 0.0, 4.5), FRotator(0.f, Yaw, 0.f));
-    ArcMesh->SetWorldScale3D(FVector(PlaneScale, PlaneScale, 1.f));
-    ArcMesh->SetVisibility(true);
-
-    ArcMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
-    ArcMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
-    ArcMID->SetScalarParameterValue(TEXT("SweepSide"), SweepSide);
-    ArcMID->SetScalarParameterValue(TEXT("HalfAngle"), FMath::DegreesToRadians(FMath::Clamp(HalfAngleDeg, 20.f, 175.f)));
-    ArcMID->SetScalarParameterValue(TEXT("Progress"), 0.f);
-    ArcMID->SetScalarParameterValue(TEXT("Opacity"), 0.68f);
-
-    bArcActive = true;
-    ArcElapsed = 0.f;
-    ArcDuration = FMath::Max(0.08f, DurationSeconds);
+    if (!SharedFluidMID) return;
+    if (bColorsSynced && LastGelColor.Equals(GelColor, 1e-3f) && LastCoreGlowColor.Equals(CoreGlowColor, 1e-3f))
+    {
+        return;
+    }
+    LastGelColor = GelColor;
+    LastCoreGlowColor = CoreGlowColor;
+    bColorsSynced = true;
+    SharedFluidMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
+    SharedFluidMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
 }
 
-void USlimeCombatVfxComponent::PlayRecallPulse(const FVector& Origin, float RadiusCm, float DurationSeconds,
+void USlimeCombatVfxComponent::UpdateFieldVisuals(const TArray<FSlimeVisualBlob>& InBlobs, const TArray<FSlimeVisualThread>& InThreads,
     const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
 {
-    EnsureComponents();
-    if (!ArcMesh || !ArcMID || RadiusCm <= 1.f) return;
+    SyncFluidColors(GelColor, CoreGlowColor);
 
-    const float PlaneScale = FMath::Max(0.5f, (RadiusCm * 2.0f) / 100.f);
-    ArcMesh->SetWorldLocationAndRotation(Origin + FVector(0.0, 0.0, 4.5), FRotator::ZeroRotator);
-    ArcMesh->SetWorldScale3D(FVector(PlaneScale, PlaneScale, 1.f));
-    ArcMesh->SetVisibility(true);
+    if (BlobISM)
+    {
+        BlobISM->ClearInstances();
+        if (!InBlobs.IsEmpty())
+        {
+            TArray<FTransform> Transforms;
+            Transforms.Reserve(InBlobs.Num());
+            for (const FSlimeVisualBlob& B : InBlobs)
+            {
+                Transforms.Add(FTransform(B.Rotation, B.Location, B.Scale3D));
+            }
+            BlobISM->AddInstances(Transforms, false, true);
+        }
+    }
 
-    ArcMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
-    ArcMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
-    ArcMID->SetScalarParameterValue(TEXT("SweepSide"), 2.0f);
-    ArcMID->SetScalarParameterValue(TEXT("HalfAngle"), PI);
-    ArcMID->SetScalarParameterValue(TEXT("Progress"), 0.f);
-    ArcMID->SetScalarParameterValue(TEXT("Opacity"), 0.72f);
-
-    bArcActive = true;
-    ArcElapsed = 0.f;
-    ArcDuration = FMath::Max(0.12f, DurationSeconds);
+    if (ThreadISM)
+    {
+        ThreadISM->ClearInstances();
+        if (!InThreads.IsEmpty())
+        {
+            TArray<FTransform> Transforms;
+            Transforms.Reserve(InThreads.Num());
+            for (const FSlimeVisualThread& T : InThreads)
+            {
+                const FVector Delta = T.End - T.Start;
+                const double Len = Delta.Size();
+                if (Len < 6.0) continue;
+                const FVector Dir = Delta / Len;
+                const FQuat Rot = FRotationMatrix::MakeFromZ(Dir).ToQuat();
+                const FVector Mid = (T.Start + T.End) * 0.5;
+                // BasicShapes/Cylinder is 100cm tall along Z and 100cm diameter in XY.
+                const double XYScale = FMath::Max(0.015, static_cast<double>(T.ThicknessCm) / 100.0);
+                const double ZScale = Len / 100.0;
+                Transforms.Add(FTransform(Rot, Mid, FVector(XYScale, XYScale, ZScale)));
+            }
+            if (!Transforms.IsEmpty())
+            {
+                ThreadISM->AddInstances(Transforms, false, true);
+            }
+        }
+    }
 }
 
-void USlimeCombatVfxComponent::SpawnSlapSplash(const FVector& Origin, const FVector& Direction, float RadiusCm, float SweepSide,
-    float HalfAngleDeg, int32 Count, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
+void USlimeCombatVfxComponent::SpawnCrystalSpike(const FVector& Origin, const FVector& Direction, float LengthCm, float WidthCm,
+    float DurationSeconds, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
 {
-    EnsureComponents();
-    if (!DropletISM || !DropletMID || Count <= 0) return;
+    SyncFluidColors(GelColor, CoreGlowColor);
+    const FVector Dir = Direction.GetSafeNormal2D();
+    if (Dir.IsNearlyZero() || LengthCm <= 1.f) return;
 
-    DropletMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
-    DropletMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
+    if (Spikes.Num() >= 24)
+    {
+        Spikes.RemoveAt(0);
+    }
+    FSpikeVfx S;
+    S.Origin = Origin;
+    S.Direction = Dir;
+    S.LengthCm = LengthCm;
+    S.WidthCm = FMath::Max(8.f, WidthCm);
+    S.Age = 0.f;
+    S.Lifetime = FMath::Max(0.08f, DurationSeconds);
+    Spikes.Add(S);
+}
+
+void USlimeCombatVfxComponent::SpawnImpactSplash(const FVector& Origin, const FVector& Direction, float RadiusCm, int32 Count,
+    bool bCrown360, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
+{
+    SyncFluidColors(GelColor, CoreGlowColor);
+    if (!DropletISM || Count <= 0) return;
 
     const FVector Dir = Direction.GetSafeNormal2D();
-    const float BaseYaw = Dir.IsNearlyZero() ? 0.f : Dir.Rotation().Yaw;
-    const float HalfA = FMath::Clamp(HalfAngleDeg, 20.f, 150.f);
-    const float ScaleRatio = FMath::Clamp(RadiusCm / 115.f, 0.65f, 1.75f);
+    const float BaseYaw = Dir.IsNearlyZero() ? 0.f : static_cast<float>(Dir.Rotation().Yaw);
+    const float ScaleRatio = FMath::Clamp(RadiusCm / 100.f, 0.65f, 1.85f);
 
     for (int32 I = 0; I < Count; ++I)
     {
-        if (Droplets.Num() >= 64)
+        if (Droplets.Num() >= 84)
         {
             Droplets.RemoveAt(0);
         }
-        const float T = Count > 1 ? static_cast<float>(I) / (Count - 1) : 0.5f;
-        const float AngleOffset = FMath::Lerp(-HalfA, HalfA, T) + Rng.FRandRange(-8.f, 8.f);
-        const FVector OutDir = FRotator(0.f, BaseYaw + AngleOffset, 0.f).Vector();
-        const FVector Tangential = FVector(-OutDir.Y, OutDir.X, 0.0) * (FMath::Abs(SweepSide) > 0.25f ? SweepSide * 180.f : 0.f);
+
+        const float T = Count > 1 ? static_cast<float>(I) / static_cast<float>(Count - 1) : 0.5f;
+        const float YawDeg = bCrown360
+            ? (360.f * T + Rng.FRandRange(-12.f, 12.f))
+            : (BaseYaw + FMath::Lerp(-55.f, 55.f, T) + Rng.FRandRange(-10.f, 10.f));
+        const FVector OutDir = FRotator(0.f, YawDeg, 0.f).Vector();
 
         FDroplet D;
-        D.FloorZ = Origin.Z;
-        D.Pos = Origin + OutDir * (RadiusCm * Rng.FRandRange(0.28f, 0.68f)) + FVector(0.0, 0.0, Rng.FRandRange(10.f, 26.f) * ScaleRatio);
-        const float Speed = Rng.FRandRange(340.f, 760.f) * ScaleRatio;
-        const float UpSpeed = Rng.FRandRange(120.f, 290.f) * ScaleRatio;
-        D.Vel = OutDir * Speed + Tangential + FVector(0.0, 0.0, UpSpeed);
+        D.FloorZ = static_cast<float>(Origin.Z);
+        D.Pos = Origin + OutDir * Rng.FRandRange(6.f, 22.f) + FVector(0.0, 0.0, Rng.FRandRange(8.f, 24.f));
+        const float Speed = Rng.FRandRange(240.f, 640.f) * ScaleRatio;
+        const float UpSpeed = Rng.FRandRange(bCrown360 ? 180.f : 110.f, bCrown360 ? 360.f : 260.f) * ScaleRatio;
+        D.Vel = OutDir * Speed + FVector(0.0, 0.0, UpSpeed);
         D.Age = 0.f;
-        D.Lifetime = Rng.FRandRange(0.55f, 0.88f);
-        D.BaseScale = Rng.FRandRange(0.065f, 0.145f) * ScaleRatio;
+        D.Lifetime = Rng.FRandRange(0.42f, 0.72f);
+        D.BaseScale = Rng.FRandRange(0.06f, 0.135f) * ScaleRatio;
         D.bSplat = false;
         D.bInwardRecall = false;
         Droplets.Add(D);
@@ -170,30 +209,27 @@ void USlimeCombatVfxComponent::SpawnSlapSplash(const FVector& Origin, const FVec
 void USlimeCombatVfxComponent::SpawnRecallDroplets(const FVector& Origin, float RadiusCm, int32 Count,
     const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
 {
-    EnsureComponents();
-    if (!DropletISM || !DropletMID || Count <= 0) return;
-
-    DropletMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
-    DropletMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
+    SyncFluidColors(GelColor, CoreGlowColor);
+    if (!DropletISM || Count <= 0) return;
 
     for (int32 I = 0; I < Count; ++I)
     {
-        if (Droplets.Num() >= 64)
+        if (Droplets.Num() >= 84)
         {
             Droplets.RemoveAt(0);
         }
-        const float Angle = (2.f * PI * I) / FMath::Max(1, Count) + Rng.FRandRange(-0.15f, 0.15f);
+        const float Angle = (2.f * PI * static_cast<float>(I)) / static_cast<float>(FMath::Max(1, Count)) + Rng.FRandRange(-0.15f, 0.15f);
         const FVector Dir(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
-        const float Dist = RadiusCm * Rng.FRandRange(0.70f, 1.05f);
+        const float Dist = RadiusCm * Rng.FRandRange(0.65f, 1.05f);
 
         FDroplet D;
-        D.FloorZ = Origin.Z;
-        D.Pos = Origin + Dir * Dist + FVector(0.0, 0.0, 8.0);
+        D.FloorZ = static_cast<float>(Origin.Z);
+        D.Pos = Origin + Dir * Dist + FVector(0.0, 0.0, 10.0);
         D.TargetPos = Origin + FVector(0.0, 0.0, 18.0);
-        D.Vel = -Dir * Rng.FRandRange(480.f, 740.f) + FVector(-Dir.Y, Dir.X, 0.0) * 140.f + FVector(0.0, 0.0, 90.f);
+        D.Vel = -Dir * Rng.FRandRange(520.f, 820.f) + FVector(-Dir.Y, Dir.X, 0.0) * 120.0 + FVector(0.0, 0.0, 80.0);
         D.Age = 0.f;
-        D.Lifetime = 0.34f;
-        D.BaseScale = Rng.FRandRange(0.08f, 0.14f);
+        D.Lifetime = 0.32f;
+        D.BaseScale = Rng.FRandRange(0.075f, 0.13f);
         D.bSplat = false;
         D.bInwardRecall = true;
         Droplets.Add(D);
@@ -204,22 +240,50 @@ void USlimeCombatVfxComponent::TickComponent(float Dt, ELevelTick TickType, FAct
 {
     Super::TickComponent(Dt, TickType, TickFunction);
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
-    UpdateArc(SafeDt);
     UpdateDroplets(SafeDt);
+    UpdateSpikes(SafeDt);
 }
 
-void USlimeCombatVfxComponent::UpdateArc(float Dt)
+void USlimeCombatVfxComponent::UpdateSpikes(float Dt)
 {
-    if (!bArcActive || !ArcMesh || !ArcMID) return;
-
-    ArcElapsed += Dt;
-    const float Progress = FMath::Clamp(ArcElapsed / ArcDuration, 0.f, 1.f);
-    ArcMID->SetScalarParameterValue(TEXT("Progress"), Progress);
-
-    if (ArcElapsed >= ArcDuration)
+    if (!SpikeISM) return;
+    if (Spikes.IsEmpty())
     {
-        bArcActive = false;
-        ArcMesh->SetVisibility(false);
+        if (SpikeISM->GetInstanceCount() > 0)
+        {
+            SpikeISM->ClearInstances();
+        }
+        return;
+    }
+
+    TArray<FTransform> Transforms;
+    Transforms.Reserve(Spikes.Num());
+
+    for (int32 I = Spikes.Num() - 1; I >= 0; --I)
+    {
+        FSpikeVfx& S = Spikes[I];
+        S.Age += Dt;
+        if (S.Age >= S.Lifetime)
+        {
+            Spikes.RemoveAtSwap(I);
+            continue;
+        }
+        const float T = FMath::Clamp(S.Age / S.Lifetime, 0.f, 1.f);
+        // Fast pierce out -> taper thin as it dissolves.
+        const float ReachFrac = FMath::Sin(FMath::Min(1.f, T * 2.8f) * (PI * 0.5f));
+        const float WidthFrac = 1.f - FMath::Square(T);
+        const float CurLen = FMath::Max(10.f, S.LengthCm * ReachFrac);
+        const float CurWidth = FMath::Max(2.f, S.WidthCm * WidthFrac);
+
+        const FQuat Rot = FRotationMatrix::MakeFromZ(S.Direction).ToQuat();
+        const FVector Center = S.Origin + S.Direction * (static_cast<double>(CurLen) * 0.5) + FVector(0.0, 0.0, 18.0);
+        Transforms.Add(FTransform(Rot, Center, FVector(CurWidth / 100.f, CurWidth / 100.f, CurLen / 100.f)));
+    }
+
+    SpikeISM->ClearInstances();
+    if (!Transforms.IsEmpty())
+    {
+        SpikeISM->AddInstances(Transforms, false, true);
     }
 }
 
@@ -235,7 +299,7 @@ void USlimeCombatVfxComponent::UpdateDroplets(float Dt)
         return;
     }
 
-    const FVector OwnerFoot = GetOwner() ? GetOwner()->GetActorLocation() : FVector::ZeroVector;
+    const FVector OwnerCenter = GetOwner() ? GetOwner()->GetActorLocation() : FVector::ZeroVector;
     TArray<FTransform> Transforms;
     Transforms.Reserve(Droplets.Num());
 
@@ -255,34 +319,34 @@ void USlimeCombatVfxComponent::UpdateDroplets(float Dt)
 
         if (D.bInwardRecall)
         {
-            const FVector ToCenter = (OwnerFoot - D.Pos);
-            const float Dist = ToCenter.Size();
-            if (Dist < 28.f)
+            const FVector ToCenter = (OwnerCenter - D.Pos);
+            const double Dist = ToCenter.Size();
+            if (Dist < 30.0)
             {
                 Droplets.RemoveAtSwap(I);
                 continue;
             }
-            D.Vel = FMath::VInterpTo(D.Vel, ToCenter.GetSafeNormal() * 980.f, Dt, 12.f);
+            D.Vel = FMath::VInterpTo(D.Vel, ToCenter.GetSafeNormal() * 1100.0, Dt, 13.f);
             D.Pos += D.Vel * Dt;
             Rot = D.Vel.ToOrientationQuat();
             const float Fade = 1.f - FMath::Clamp((LifeAlpha - 0.65f) / 0.35f, 0.f, 1.f);
-            Scale = FVector(D.BaseScale * 2.1f, D.BaseScale * 0.65f, D.BaseScale * 0.65f) * Fade;
+            Scale = FVector(D.BaseScale * 2.2f, D.BaseScale * 0.62f, D.BaseScale * 0.62f) * Fade;
         }
         else if (!D.bSplat)
         {
-            D.Vel.Z -= 1480.f * Dt;
+            D.Vel.Z -= 1480.0 * static_cast<double>(Dt);
             D.Pos += D.Vel * Dt;
-            if (D.Pos.Z <= D.FloorZ + 2.5f)
+            if (D.Pos.Z <= static_cast<double>(D.FloorZ) + 2.5)
             {
-                D.Pos.Z = D.FloorZ + 2.0f;
+                D.Pos.Z = static_cast<double>(D.FloorZ) + 2.0;
                 D.Vel = FVector::ZeroVector;
                 D.bSplat = true;
             }
             else
             {
-                const float Spd = D.Vel.Size();
+                const float Spd = static_cast<float>(D.Vel.Size());
                 Rot = D.Vel.ToOrientationQuat();
-                const float Stretch = FMath::Clamp(1.f + Spd / 460.f, 1.f, 2.6f);
+                const float Stretch = FMath::Clamp(1.f + Spd / 440.f, 1.f, 2.8f);
                 const float Thin = FMath::InvSqrt(Stretch);
                 Scale = FVector(D.BaseScale * Stretch, D.BaseScale * Thin, D.BaseScale * Thin);
             }

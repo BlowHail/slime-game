@@ -44,6 +44,14 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category="Input")
     TObjectPtr<UInputAction> RecallAction;
 
+    /** Optional Enhanced Input action for Hydro-Lunge (Q and RightMouseButton also work automatically). */
+    UPROPERTY(EditDefaultsOnly, Category="Input")
+    TObjectPtr<UInputAction> LungeAction;
+
+    /** Allow Right Mouse Button to trigger Hydro-Lunge alongside Q. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input")
+    bool bEnableRightMouseLunge = true;
+
     /** Free look pitch for the development camera. */
     UPROPERTY(EditDefaultsOnly, Category="Camera")
     float InitialPitch = -13.f;
@@ -59,8 +67,12 @@ private:
     void ApplyCameraMode();
     void ToggleFreeLook(FKey Key, FInputActionValue Value);
     bool bFreeLook = false;
+    bool bAttackHeldFromAction = false;
+    bool bLungeHeldFromKey = false;
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
+
+    FVector ResolveAimDirection(const class AZMPlayerCharacter* Slime) const;
 
     void Move(const FInputActionValue& Value);
     void StopMove();
@@ -70,6 +82,9 @@ private:
     void StartPuddle();
     void StopPuddle();
     void StartAttack();
+    void StopAttack();
+    void StartLunge();
+    void StopLunge();
     void StartRecall();
     void TogglePause();
 };

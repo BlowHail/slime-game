@@ -28,17 +28,39 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
     // Enhanced Input has settled for this frame, and character movement hasn't run yet.
-    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()); Slime && Slime->IsPuddleSliding())
+    AZMPlayerCharacter* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    if (Slime && Slime->IsPuddleSliding())
     {
         Slime->PreparePuddleMovement(DeltaTime);
     }
-    if (!IsLocalPlayerController() || bFreeLook) return;
-    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    if (!IsLocalPlayerController() || !Slime) return;
+
+    if (!bFreeLook)
     {
         FVector AimDir;
         if (GetCursorGroundDirection(AimDir))
         {
             Slime->SetAimDirection(AimDir);
+        }
+    }
+
+    // Keep LMB hold-to-auto-fire responsive even when IA_Attack uses a Pressed-only trigger.
+    const bool bLmbHeld = IsInputKeyDown(EKeys::LeftMouseButton);
+    Slime->SetAttackHeld(bAttackHeldFromAction || bLmbHeld);
+
+    // Zero-asset fallback for Hydro-Lunge charge/release (Q key + optional Right Mouse Button).
+    if (!UGameplayStatics::IsGamePaused(this))
+    {
+        const bool bKeyDown = IsInputKeyDown(EKeys::Q) || (bEnableRightMouseLunge && IsInputKeyDown(EKeys::RightMouseButton));
+        if (bKeyDown && !bLungeHeldFromKey)
+        {
+            bLungeHeldFromKey = true;
+            Slime->BeginLungeCharge();
+        }
+        else if (!bKeyDown && bLungeHeldFromKey)
+        {
+            bLungeHeldFromKey = false;
+            Slime->ReleaseLungeCharge(ResolveAimDirection(Slime));
         }
     }
 }
@@ -72,12 +94,39 @@ void AZMPlayerController::SetupInputComponent()
         Input->BindAction(PuddleAction, ETriggerEvent::Completed, this, &ThisClass::StopPuddle);
         Input->BindAction(PuddleAction, ETriggerEvent::Canceled, this, &ThisClass::StopPuddle);
     }
-    if (AttackAction) Input->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::StartAttack);
+    if (AttackAction)
+    {
+        Input->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::StartAttack);
+        Input->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::StopAttack);
+        Input->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::StopAttack);
+    }
+    if (LungeAction)
+    {
+        Input->BindAction(LungeAction, ETriggerEvent::Started, this, &ThisClass::StartLunge);
+        Input->BindAction(LungeAction, ETriggerEvent::Completed, this, &ThisClass::StopLunge);
+        Input->BindAction(LungeAction, ETriggerEvent::Canceled, this, &ThisClass::StopLunge);
+    }
     if (RecallAction) Input->BindAction(RecallAction, ETriggerEvent::Started, this, &ThisClass::StartRecall);
 #if !UE_BUILD_SHIPPING
     // F4 is reserved by the engine for Detail Lighting.
     Input->BindDebugKey(FInputChord(EKeys::V), IE_Pressed, this, &ThisClass::ToggleFreeLook, false);
 #endif
+}
+
+FVector AZMPlayerController::ResolveAimDirection(const AZMPlayerCharacter* Slime) const
+{
+    FVector AimDir;
+    if (GetCursorGroundDirection(AimDir))
+    {
+        return AimDir;
+    }
+    if (Slime)
+    {
+        AimDir = Slime->GetAimDirection();
+        if (AimDir.SizeSquared2D() >= 0.04) return AimDir;
+    }
+    if (LastMoveInput.SizeSquared2D() >= 0.04) return LastMoveInput.GetSafeNormal2D();
+    return Slime ? Slime->GetActorForwardVector().GetSafeNormal2D() : FVector::ForwardVector;
 }
 
 bool AZMPlayerController::GetCursorGroundDirection(FVector& OutDirection) const
@@ -145,7 +194,7 @@ void AZMPlayerController::Move(const FInputActionValue& Value)
         if (auto* Slime = Cast<AZMPlayerCharacter>(Controlled))
         {
             Slime->SetMoveInputVector(MoveVector);
-            if (Slime->IsInPassage() || Slime->IsPuddleSliding()) return;
+            if (Slime->IsInPassage() || Slime->IsPuddleSliding() || Slime->IsHydroLunging()) return;
             if (Slime->TryEnterPassage(MoveVector, false)) return;
             const float Scale = Slime->GetMoveInputScale();
             if (Scale <= 0.f) return;
@@ -175,7 +224,11 @@ void AZMPlayerController::Look(const FInputActionValue& Value)
 
 void AZMPlayerController::StartJump()
 {
-    if (const auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()); Slime && (Slime->IsInPassage() || Slime->IsPuddleSliding())) return;
+    if (const auto* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+        Slime && (Slime->IsInPassage() || Slime->IsPuddleSliding() || Slime->IsHydroLunging()))
+    {
+        return;
+    }
     if (ACharacter* PlayerCharacter = GetCharacter()) PlayerCharacter->Jump();
 }
 
@@ -229,15 +282,36 @@ void AZMPlayerController::StopPuddle()
 
 void AZMPlayerController::StartAttack()
 {
+    bAttackHeldFromAction = true;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
-        FVector AimDir;
-        if (!GetCursorGroundDirection(AimDir))
-        {
-            AimDir = Slime->GetAimDirection();
-            if (AimDir.SizeSquared2D() < 0.04) AimDir = LastMoveInput;
-        }
-        Slime->RequestAttack(AimDir);
+        Slime->SetAttackHeld(true);
+        Slime->RequestAttack(ResolveAimDirection(Slime));
+    }
+}
+
+void AZMPlayerController::StopAttack()
+{
+    bAttackHeldFromAction = false;
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->SetAttackHeld(false);
+    }
+}
+
+void AZMPlayerController::StartLunge()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->BeginLungeCharge();
+    }
+}
+
+void AZMPlayerController::StopLunge()
+{
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->ReleaseLungeCharge(ResolveAimDirection(Slime));
     }
 }
 
@@ -253,5 +327,11 @@ void AZMPlayerController::TogglePause()
 {
     EndJump();
     StopPuddle();
+    StopAttack();
+    bLungeHeldFromKey = false;
+    if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
+    {
+        Slime->CancelLungeCharge();
+    }
     SetPause(!UGameplayStatics::IsGamePaused(this));
 }

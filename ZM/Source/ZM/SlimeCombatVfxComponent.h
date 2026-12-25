@@ -8,9 +8,29 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
-class UStaticMeshComponent;
 
-/** Lightweight color-matched liquid slap arc, recall ripple, and ballistic splash droplet pool. */
+/** Single 3D fluid glob/puddle instance submitted by USlimeCombatComponent each tick. */
+struct FSlimeVisualBlob
+{
+    FVector Location = FVector::ZeroVector;
+    FQuat Rotation = FQuat::Identity;
+    FVector Scale3D = FVector(0.2f);
+};
+
+/** Single 3D stretched liquid tether/recall thread connecting two world points. */
+struct FSlimeVisualThread
+{
+    FVector Start = FVector::ZeroVector;
+    FVector End = FVector::ZeroVector;
+    float ThicknessCm = 8.f;
+};
+
+/**
+ * Pure 3D volumetric fluid combat VFX pool (zero 2D ground fan planes).
+ * Renders flying slime globs, grounded puddles, enemy-attached globs, taut recall
+ * threads, puddle-break crystal spears, urchin spines, and ballistic splash droplets
+ * using color-synced instanced 3D meshes.
+ */
 UCLASS(ClassGroup=(Slime), meta=(BlueprintSpawnableComponent))
 class ZM_API USlimeCombatVfxComponent : public UActorComponent
 {
@@ -19,7 +39,8 @@ class ZM_API USlimeCombatVfxComponent : public UActorComponent
 public:
     USlimeCombatVfxComponent();
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX")
+    /** Kept only for Blueprint asset serialization compatibility (no longer rendered). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Legacy")
     TObjectPtr<UMaterialInterface> SlapArcMaterial;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX")
@@ -31,15 +52,28 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX")
     TObjectPtr<UStaticMesh> SphereMesh;
 
-    void PlaySlapArc(const FVector& Origin, const FVector& Direction, float RadiusCm, float SweepSide,
-        float HalfAngleDeg, float DurationSeconds, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX")
+    TObjectPtr<UStaticMesh> CylinderMesh;
 
-    void PlayRecallPulse(const FVector& Origin, float RadiusCm, float DurationSeconds,
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX")
+    TObjectPtr<UStaticMesh> ConeMesh;
+
+    /** Syncs fluid optical colors across all instanced combat VFX pools. */
+    void SyncFluidColors(const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
+
+    /** Updates active 3D glob/puddle and elastic thread instances for the current frame. */
+    void UpdateFieldVisuals(const TArray<FSlimeVisualBlob>& InBlobs, const TArray<FSlimeVisualThread>& InThreads,
         const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
 
-    void SpawnSlapSplash(const FVector& Origin, const FVector& Direction, float RadiusCm, float SweepSide,
-        float HalfAngleDeg, int32 Count, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
+    /** Spawns a piercing 3D crystal fluid spear (puddle-break thrust or urchin spine burst). */
+    void SpawnCrystalSpike(const FVector& Origin, const FVector& Direction, float LengthCm, float WidthCm,
+        float DurationSeconds, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
 
+    /** Spawns directional ballistic splash droplets or a 360-degree impact crown splash. */
+    void SpawnImpactSplash(const FVector& Origin, const FVector& Direction, float RadiusCm, int32 Count,
+        bool bCrown360, const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
+
+    /** Spawns inward-converging droplets during violent recall. */
     void SpawnRecallDroplets(const FVector& Origin, float RadiusCm, int32 Count,
         const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
 
@@ -62,19 +96,31 @@ private:
         bool bInwardRecall = false;
     };
 
-    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> ArcMesh;
-    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> ArcMID;
-    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DropletISM;
-    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> DropletMID;
+    struct FSpikeVfx
+    {
+        FVector Origin = FVector::ZeroVector;
+        FVector Direction = FVector::ForwardVector;
+        float LengthCm = 180.f;
+        float WidthCm = 34.f;
+        float Age = 0.f;
+        float Lifetime = 0.22f;
+    };
 
-    bool bArcActive = false;
-    float ArcElapsed = 0.f;
-    float ArcDuration = 0.22f;
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DropletISM;
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> BlobISM;
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> ThreadISM;
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> SpikeISM;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SharedFluidMID;
+
+    FLinearColor LastGelColor = FLinearColor::Transparent;
+    FLinearColor LastCoreGlowColor = FLinearColor::Transparent;
+    bool bColorsSynced = false;
 
     TArray<FDroplet> Droplets;
+    TArray<FSpikeVfx> Spikes;
     FRandomStream Rng;
 
     void EnsureComponents();
-    void UpdateArc(float Dt);
     void UpdateDroplets(float Dt);
+    void UpdateSpikes(float Dt);
 };

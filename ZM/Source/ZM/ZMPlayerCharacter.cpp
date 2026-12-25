@@ -3,15 +3,19 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
-#include "DrawDebugHelpers.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 #include "NiagaraComponent.h"
+#include "SlimeCombatComponent.h"
 #include "SlimeCombatVfxComponent.h"
-#include "SlimeVolumeComponent.h"
 #include "SlimePassage.h"
+#include "SlimeVolumeComponent.h"
 
 AZMPlayerCharacter::AZMPlayerCharacter()
 {
@@ -39,6 +43,7 @@ AZMPlayerCharacter::AZMPlayerCharacter()
     SlimeBody->SetRelativeLocation(FVector(0, 0, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()));
     SlimeBody->SetAutoActivate(true);
     SlimeVolumeControl = CreateDefaultSubobject<USlimeVolumeComponent>(TEXT("SlimeVolumeControl"));
+    CombatSystem = CreateDefaultSubobject<USlimeCombatComponent>(TEXT("CombatSystem"));
     CombatVfx = CreateDefaultSubobject<USlimeCombatVfxComponent>(TEXT("CombatVfx"));
 
     CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -65,11 +70,22 @@ void AZMPlayerCharacter::BeginPlay()
 {
     Super::BeginPlay();
     SetFreeCamera(false);
+    CurrentHealth = GetMaxHealth();
     SlimeVolumeControl->AddTickPrerequisiteActor(this);
     SlimeBody->SetVariableBool(TEXT("User.Airborne"), GetCharacterMovement()->IsFalling());
     CameraHeight = GroundHeight = GetActorLocation().Z;
     BaseOffsetZ = CameraBoom->TargetOffset.Z;
     OnCharacterMovementUpdated.AddDynamic(this, &AZMPlayerCharacter::UpdateCameraHeight);
+}
+
+void AZMPlayerCharacter::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (HitstopRemaining > 0.f && GetWorld())
+    {
+        UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.f);
+        HitstopRemaining = 0.f;
+    }
+    Super::EndPlay(Reason);
 }
 
 void AZMPlayerCharacter::SetFreeCamera(bool bEnabled)
@@ -110,7 +126,9 @@ void AZMPlayerCharacter::SetActionState(ESlimeActionState NewState)
 
 bool AZMPlayerCharacter::IsInvulnerable() const
 {
-    return (IsPuddleSliding() || bCrossingFromPuddle) && PuddleElapsedSeconds < PuddleInvulnerableSeconds;
+    const bool bPuddleIFrame = (IsPuddleSliding() || bCrossingFromPuddle) && PuddleElapsedSeconds < PuddleInvulnerableSeconds;
+    const bool bLungeIFrame = (ActionState == ESlimeActionState::HydroLunge);
+    return bPuddleIFrame || bLungeIFrame || PostHitInvulnRemaining > 0.f;
 }
 
 bool AZMPlayerCharacter::IsPuddleSustained() const
@@ -121,6 +139,50 @@ bool AZMPlayerCharacter::IsPuddleSustained() const
 void AZMPlayerCharacter::SetPuddleHeld(bool bHeld)
 {
     bPuddleHeld = bHeld;
+}
+
+void AZMPlayerCharacter::SetAttackHeld(bool bHeld)
+{
+    bAttackHeld = bHeld;
+}
+
+float AZMPlayerCharacter::GetMaxHealth() const
+{
+    const float Mult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MaxHealthMultiplier, 0.3f, 3.f) : 1.f;
+    return FMath::Max(20.f, BaseMaxHealth * Mult);
+}
+
+void AZMPlayerCharacter::HealPlayer(float Amount)
+{
+    if (Amount <= 0.f) return;
+    CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, GetMaxHealth());
+}
+
+float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector& KnockbackImpulse)
+{
+    if (RawDamage <= 0.f || IsInvulnerable()) return 0.f;
+    const float TakenMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.DamageTakenMultiplier, 0.5f, 2.5f) : 1.f;
+    const float Applied = RawDamage * TakenMult;
+    CurrentHealth = FMath::Max(0.f, CurrentHealth - Applied);
+    PostHitInvulnRemaining = FMath::Max(0.f, PostHitInvulnSeconds);
+    if (!KnockbackImpulse.IsNearlyZero())
+    {
+        LaunchCharacter(FVector(KnockbackImpulse.X, KnockbackImpulse.Y, 80.0), false, false);
+    }
+    AddCameraPunch(-KnockbackImpulse.GetSafeNormal2D() * 14.0 + FVector(0.0, 0.0, -5.0));
+    return Applied;
+}
+
+void AZMPlayerCharacter::TriggerHitstop(float DurationSeconds)
+{
+    if (DurationSeconds <= 0.f || !GetWorld()) return;
+    HitstopRemaining = FMath::Max(HitstopRemaining, FMath::Clamp(DurationSeconds, 0.01f, 0.09f));
+    UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 0.08f);
+}
+
+void AZMPlayerCharacter::AddCameraPunch(const FVector& PunchOffset)
+{
+    CameraPunchOffset = (CameraPunchOffset + PunchOffset).GetClampedToMaxSize(36.0);
 }
 
 float AZMPlayerCharacter::GetSlapRadiusCm() const
@@ -146,17 +208,19 @@ float AZMPlayerCharacter::GetDevourRadiusCm() const
 
 float AZMPlayerCharacter::GetMoveInputScale() const
 {
+    const float BuildMoveMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MoveSpeedMultiplier, 0.5f, 1.6f) : 1.f;
     switch (ActionState)
     {
     case ESlimeActionState::PuddleSlide:
     case ESlimeActionState::PassageCrossing:
+    case ESlimeActionState::HydroLunge:
         return 0.f;
     case ESlimeActionState::Attacking:
-        return FMath::Clamp(AttackMoveSpeedScale, 0.f, 1.f);
+        return 0.85f * BuildMoveMult;
     case ESlimeActionState::Recalling:
-        return 0.5f;
+        return 0.65f * BuildMoveMult;
     default:
-        return 1.f;
+        return (bLungeCharging ? 0.48f : (bAttackHeld ? 0.88f : 1.f)) * BuildMoveMult;
     }
 }
 
@@ -182,7 +246,12 @@ bool AZMPlayerCharacter::RequestPuddleSlide(const FVector& PreferredDirection)
         return false;
     }
 
-    // Hades-style responsive dodge cancel out of attack or recall.
+    // Hades-style responsive dodge cancel out of attack, recall, or lunge charge.
+    CancelLungeCharge();
+    if (ActionState == ESlimeActionState::HydroLunge)
+    {
+        return false;
+    }
     if (ActionState == ESlimeActionState::Attacking)
     {
         EndAttack(true);
@@ -225,6 +294,10 @@ void AZMPlayerCharacter::StartPuddleSlide(const FVector& Direction)
     if (SlimeVolumeControl)
     {
         SlimeVolumeControl->SetPuddleTarget(1.f);
+    }
+    if (CombatSystem)
+    {
+        CombatSystem->TickPuddleCombat(0.f, PuddleDirection, true);
     }
 
     SetActionState(ESlimeActionState::PuddleSlide);
@@ -281,6 +354,12 @@ void AZMPlayerCharacter::UpdatePuddleSlide(float DeltaSeconds)
         return;
     }
     if (TryEnterPassage(PuddleDirection, true)) return;
+
+    if (CombatSystem)
+    {
+        CombatSystem->TickPuddleCombat(DeltaSeconds, PuddleDirection, false);
+    }
+
     const bool bReachedMinDuration = PuddleElapsedSeconds + UE_SMALL_NUMBER >= PuddleDurationSeconds;
     const bool bReachedMaxDuration = PuddleMaxHoldDurationSeconds > 0.f && PuddleElapsedSeconds >= PuddleMaxHoldDurationSeconds;
     if (bReachedMaxDuration || (bReachedMinDuration && !bPuddleHeld))
@@ -310,7 +389,8 @@ void AZMPlayerCharacter::EndPuddleSlide()
         Movement->Velocity.Y = Horiz.Y;
     }
 
-    PuddleCooldownRemaining = PuddleCooldownSeconds;
+    const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.25f, 2.f) : 1.f;
+    PuddleCooldownRemaining = PuddleCooldownSeconds * CdMult;
     if (SlimeVolumeControl)
     {
         SlimeVolumeControl->SetPuddleTarget(0.f);
@@ -322,8 +402,8 @@ void AZMPlayerCharacter::EndPuddleSlide()
 
 bool AZMPlayerCharacter::RequestAttack(const FVector& AimDir)
 {
-    if ((ActionState != ESlimeActionState::Normal && ActionState != ESlimeActionState::Attacking) ||
-        !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
+    if (bCrossing || ActionState == ESlimeActionState::HydroLunge || bLungeCharging ||
+        !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || !CombatSystem)
     {
         return false;
     }
@@ -331,38 +411,74 @@ bool AZMPlayerCharacter::RequestAttack(const FVector& AimDir)
     FVector Dir = AimDir.GetSafeNormal2D();
     if (Dir.IsNearlyZero()) Dir = AimDirection.GetSafeNormal2D();
     if (Dir.IsNearlyZero()) Dir = GetActorForwardVector().GetSafeNormal2D();
+    AimDirection = Dir;
 
-    if (ActionState == ESlimeActionState::Attacking || AttackCooldownRemaining > 0.f)
+    // Puddle-Break Special: attacking during Puddle Slide cancels into a piercing 3D crystal spear!
+    if (ActionState == ESlimeActionState::PuddleSlide)
     {
-        const float UntilReady = ActionState == ESlimeActionState::Attacking
-            ? CurrentAttackWindup + CurrentAttackActive + CurrentAttackRecovery - AttackElapsedSeconds + AttackCooldownSeconds
-            : AttackCooldownRemaining;
-        if (AttackInputBufferSeconds <= 0.f || UntilReady > AttackInputBufferSeconds + UE_SMALL_NUMBER) return false;
-        BufferedAttackDir = Dir;
-        AttackBufferRemaining = AttackInputBufferSeconds;
+        EndPuddleSlide();
+        SetActorRotation(FRotator(0.f, Dir.Rotation().Yaw, 0.f));
+        const bool bHitAny = CombatSystem->ExecutePuddleBreakSpike(Dir);
+
+        AttackDirection = Dir;
+        AttackElapsedSeconds = 0.f;
+        CurrentAttackComboIndex = 2;
+        CurrentAttackRecovery = 0.18f;
+        bSavedOrientToMovementForAttack = GetCharacterMovement()->bOrientRotationToMovement;
+        GetCharacterMovement()->bOrientRotationToMovement = false;
+        GetCharacterMovement()->Velocity.X = Dir.X * 420.0;
+        GetCharacterMovement()->Velocity.Y = Dir.Y * 420.0;
+        if (bHitAny)
+        {
+            TriggerHitstop(0.042f);
+        }
+        AddCameraPunch(Dir * (CameraPunchMagnitudeCm * 1.45) + FVector(0.0, 0.0, -7.0));
+        OnSlapTriggered.Broadcast(GetActorLocation(), Dir, CombatSystem->PuddleBreakSpikeLengthCm);
+        SetActionState(ESlimeActionState::Attacking);
         return true;
     }
-    AttackBufferRemaining = 0.f;
-    AimDirection = Dir;
+
+    if (ActionState != ESlimeActionState::Normal && ActionState != ESlimeActionState::Attacking)
+    {
+        return false;
+    }
+
+    // Plan A: Zero-latency axial viscous cast (no 2D fan, no waiting for release).
+    int32 ComboFired = 0;
+    bool bHeavy = false;
+    if (!CombatSystem->TryFireViscousCast(Dir, ComboFired, bHeavy))
+    {
+        return false;
+    }
+
     AttackDirection = Dir;
     AttackElapsedSeconds = 0.f;
-    bAttackHitFired = false;
-    bAttackSquashActive = false;
+    CurrentAttackComboIndex = ComboFired;
+    NextComboIndex = (ComboFired + 1) % 3;
+    CurrentAttackRecovery = bHeavy ? 0.18f : 0.12f;
+    bAttackHitFired = true;
 
-    CurrentAttackComboIndex = ComboResetRemaining > 0.f ? NextComboIndex : 0;
-    // Hit 0: L->R whip (-1), Hit 1: R->L whip (+1), Hit 2: Heavy center broad wave slam (0)
-    CurrentAttackSweepSide = CurrentAttackComboIndex == 0 ? -1.f : (CurrentAttackComboIndex == 1 ? 1.f : 0.f);
-    const bool bHeavy = CurrentAttackComboIndex == 2;
-    CurrentAttackWindup = bHeavy ? AttackWindupSeconds * 1.35f : AttackWindupSeconds;
-    CurrentAttackActive = bHeavy ? AttackActiveSeconds * 1.15f : AttackActiveSeconds;
-    CurrentAttackRecovery = bHeavy ? AttackRecoverySeconds * 1.25f : AttackRecoverySeconds;
+    if (ActionState != ESlimeActionState::Attacking)
+    {
+        bSavedOrientToMovementForAttack = GetCharacterMovement()->bOrientRotationToMovement;
+        GetCharacterMovement()->bOrientRotationToMovement = false;
+        SetActionState(ESlimeActionState::Attacking);
+    }
+    SetActorRotation(FRotator(0.f, Dir.Rotation().Yaw, 0.f));
 
-    UCharacterMovementComponent* Movement = GetCharacterMovement();
-    bSavedOrientToMovementForAttack = Movement->bOrientRotationToMovement;
-    Movement->bOrientRotationToMovement = false;
-    SetActorRotation(FRotator(0.f, AttackDirection.Rotation().Yaw, 0.f));
-
-    SetActionState(ESlimeActionState::Attacking);
+    // Gentle backward fluid recoil on body + micro camera punch.
+    if (GetCharacterMovement()->IsMovingOnGround())
+    {
+        const double Recoil = bHeavy ? 140.0 : 65.0;
+        GetCharacterMovement()->Velocity.X -= Dir.X * Recoil;
+        GetCharacterMovement()->Velocity.Y -= Dir.Y * Recoil;
+    }
+    if (CameraPunchMagnitudeCm > 0.1f)
+    {
+        const float Punch = CameraPunchMagnitudeCm * (bHeavy ? 0.95f : 0.45f);
+        AddCameraPunch(Dir * Punch + FVector(0.0, 0.0, bHeavy ? -5.0 : -2.0));
+    }
+    OnSlapTriggered.Broadcast(GetActorLocation(), Dir, bHeavy ? CombatSystem->HeavyCastRangeCm : CombatSystem->BaseCastRangeCm);
     return true;
 }
 
@@ -371,106 +487,18 @@ void AZMPlayerCharacter::UpdateAttack(float DeltaSeconds)
     AttackElapsedSeconds += DeltaSeconds;
     SetActorRotation(FRotator(0.f, AttackDirection.Rotation().Yaw, 0.f));
 
-    const bool bHeavy = CurrentAttackComboIndex == 2;
-    const float ActiveEnd = CurrentAttackWindup + CurrentAttackActive;
-    const float TotalDuration = ActiveEnd + CurrentAttackRecovery;
-    const float EffectiveRadius = GetSlapRadiusCm();
-    const float PseudopodReach = FMath::Clamp(EffectiveRadius * SlapPseudopodReachScale, 40.f, 155.f);
-
-    // Compute smooth 3D Niagara pseudopod deformation phase: coil back (-1) -> whip strike (+1) -> viscous retract (0)
-    float Phase = 0.f;
-    float Sweep = -1.f;
-    if (AttackElapsedSeconds < CurrentAttackWindup)
-    {
-        const float W = FMath::Clamp(AttackElapsedSeconds / FMath::Max(0.01f, CurrentAttackWindup), 0.f, 1.f);
-        Phase = -FMath::Sin(W * (PI * 0.5f));
-        Sweep = -1.f;
-    }
-    else if (AttackElapsedSeconds < ActiveEnd)
-    {
-        const float T = FMath::Clamp((AttackElapsedSeconds - CurrentAttackWindup) / FMath::Max(0.01f, CurrentAttackActive), 0.f, 1.f);
-        Phase = FMath::Clamp(FMath::Lerp(0.15f, 1.0f, FMath::Clamp(T / 0.18f, 0.f, 1.f)), 0.f, 1.f);
-        Sweep = FMath::Lerp(-1.f, 1.f, FMath::InterpEaseOut(0.f, 1.f, T, 1.6f));
-    }
-    else
-    {
-        const float R = FMath::Clamp((AttackElapsedSeconds - ActiveEnd) / FMath::Max(0.01f, CurrentAttackRecovery), 0.f, 1.f);
-        Phase = FMath::InterpEaseInOut(1.f, 0.f, R, 1.8f);
-        Sweep = 1.f;
-    }
-
+    // Subtle in-voxel-box fluid recoil/projection pulse (never clips the voxel box boundary).
+    const float PulseDur = FMath::Max(0.06f, CurrentAttackRecovery);
+    const float T = FMath::Clamp(AttackElapsedSeconds / PulseDur, 0.f, 1.f);
+    const float Phase = FMath::Sin((1.f - T) * PI) * (CurrentAttackComboIndex == 2 ? 0.65f : 0.42f);
     if (SlimeVolumeControl)
     {
-        SlimeVolumeControl->SetSlapDeform(AttackDirection, CurrentAttackSweepSide, Phase, Sweep, PseudopodReach);
+        SlimeVolumeControl->SetSlapDeform(AttackDirection, 0.f, Phase, 0.f, CurrentAttackComboIndex == 2 ? 62.f : 44.f);
     }
 
-    if (!bAttackHitFired && AttackElapsedSeconds >= CurrentAttackWindup)
-    {
-        bAttackHitFired = true;
-        NextComboIndex = (CurrentAttackComboIndex + 1) % 3;
-        const float HalfA = GetSlapHalfAngleDeg();
-        OnSlapTriggered.Broadcast(GetActorLocation(), AttackDirection, EffectiveRadius);
-
-        const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-        const FVector FootOrigin = GetActorLocation() - FVector(0.0, 0.0, HalfH);
-        if (CombatVfx && SlimeVolumeControl)
-        {
-            const float ArcDur = bHeavy ? 0.28f : 0.22f;
-            CombatVfx->PlaySlapArc(FootOrigin, AttackDirection, EffectiveRadius, CurrentAttackSweepSide,
-                HalfA, ArcDur, SlimeVolumeControl->GelColor, SlimeVolumeControl->CoreGlowColor);
-            CombatVfx->SpawnSlapSplash(FootOrigin, AttackDirection, EffectiveRadius, CurrentAttackSweepSide,
-                HalfA, bHeavy ? 28 : 18, SlimeVolumeControl->GelColor, SlimeVolumeControl->CoreGlowColor);
-        }
-
-        if (CameraPunchMagnitudeCm > 0.1f)
-        {
-            const float Punch = CameraPunchMagnitudeCm * (bHeavy ? 1.55f : 1.0f);
-            CameraPunchOffset = AttackDirection * Punch + FVector(0.0, 0.0, bHeavy ? -9.0 : -4.5);
-        }
-
-        // Subtle anchored step-in on strike frame (keeps the rear body planted while pseudopod whips out).
-        if (AttackLungeSpeed > 0.f && GetCharacterMovement()->IsMovingOnGround())
-        {
-            const float StepSpd = AttackLungeSpeed * (bHeavy ? 1.25f : 1.0f);
-            FVector& Vel = GetCharacterMovement()->Velocity;
-            Vel.X = AttackDirection.X * StepSpd;
-            Vel.Y = AttackDirection.Y * StepSpd;
-        }
-
-#if !UE_BUILD_SHIPPING
-        if (bDrawCombatDebug && GetWorld() && EffectiveRadius > 1.f)
-        {
-            const FVector Origin = FootOrigin + FVector(0.0, 0.0, 5.0);
-            const FColor ArcColor(255, 195, 55);
-            const float BaseYaw = AttackDirection.Rotation().Yaw;
-            const float HalfArc = HalfA;
-            constexpr int32 Segments = 14;
-            FVector PrevPt = Origin;
-            for (int32 I = 0; I <= Segments; ++I)
-            {
-                const float Alpha = static_cast<float>(I) / Segments;
-                const float Yaw = BaseYaw - HalfArc + (2.f * HalfArc * Alpha);
-                const FVector Dir = FRotator(0.f, Yaw, 0.f).Vector();
-                const FVector Pt = Origin + Dir * EffectiveRadius;
-                if (I == 0 || I == Segments)
-                {
-                    DrawDebugLine(GetWorld(), Origin, Pt, ArcColor, false, 0.24f, 0, 3.0f);
-                }
-                if (I > 0)
-                {
-                    DrawDebugLine(GetWorld(), PrevPt, Pt, ArcColor, false, 0.24f, 0, 3.5f);
-                }
-                PrevPt = Pt;
-            }
-            DrawDebugDirectionalArrow(GetWorld(), Origin, Origin + AttackDirection * EffectiveRadius, 28.f, FColor(255, 240, 140), false, 0.24f, 0, 3.0f);
-        }
-#endif
-    }
-
-    if (AttackElapsedSeconds >= TotalDuration)
+    if (AttackElapsedSeconds >= PulseDur)
     {
         EndAttack(true);
-        AttackCooldownRemaining = FMath::Max(0.f, AttackCooldownRemaining - (AttackElapsedSeconds - TotalDuration));
     }
 }
 
@@ -482,21 +510,157 @@ void AZMPlayerCharacter::EndAttack(bool bStartCooldown)
         SlimeVolumeControl->ClearSlapDeform();
     }
     GetCharacterMovement()->bOrientRotationToMovement = bSavedOrientToMovementForAttack;
-    if (bStartCooldown)
+    SetActionState(ESlimeActionState::Normal);
+}
+
+bool AZMPlayerCharacter::BeginLungeCharge()
+{
+    if (bCrossing || ActionState == ESlimeActionState::HydroLunge || LungeCooldownRemaining > 0.f ||
+        !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
     {
-        AttackCooldownRemaining = AttackCooldownSeconds;
-        if (bAttackHitFired) ComboResetRemaining = ComboResetSeconds;
+        return false;
     }
+    if (ActionState == ESlimeActionState::PuddleSlide) EndPuddleSlide();
+    if (ActionState == ESlimeActionState::Attacking) EndAttack(false);
+
+    bLungeCharging = true;
+    LungeChargeAlpha = 0.08f;
+    return true;
+}
+
+void AZMPlayerCharacter::CancelLungeCharge()
+{
+    if (!bLungeCharging) return;
+    bLungeCharging = false;
+    LungeChargeAlpha = 0.f;
+    if (SlimeVolumeControl && ActionState != ESlimeActionState::Attacking)
+    {
+        SlimeVolumeControl->ClearSlapDeform();
+    }
+}
+
+bool AZMPlayerCharacter::ReleaseLungeCharge(const FVector& AimDir)
+{
+    if (!bLungeCharging) return false;
+    const float Power = FMath::Clamp(LungeChargeAlpha, 0.f, 1.f);
+    bLungeCharging = false;
+    LungeChargeAlpha = 0.f;
+
+    if (bCrossing || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
+    {
+        if (SlimeVolumeControl) SlimeVolumeControl->ClearSlapDeform();
+        return false;
+    }
+
+    FVector Dir = AimDir.GetSafeNormal2D();
+    if (Dir.IsNearlyZero()) Dir = AimDirection.GetSafeNormal2D();
+    if (Dir.IsNearlyZero()) Dir = GetActorForwardVector().GetSafeNormal2D();
+
+    LungeDirection = Dir;
+    LungeActivePower = Power;
+    LungeElapsedSeconds = 0.f;
+    LungeActiveDuration = FMath::Lerp(LungeMinDurationSeconds, LungeMaxDurationSeconds, Power);
+
+    UCharacterMovementComponent* Movement = GetCharacterMovement();
+    UCapsuleComponent* Cap = GetCapsuleComponent();
+    bSavedOrientToMovementForLunge = Movement->bOrientRotationToMovement;
+    SavedPawnResponseForLunge = Cap->GetCollisionResponseToChannel(ECC_Pawn);
+    Movement->bOrientRotationToMovement = false;
+    Cap->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+
+    SetActorRotation(FRotator(0.f, Dir.Rotation().Yaw, 0.f));
+    const float Speed = FMath::Lerp(LungeMinSpeed, LungeMaxSpeed, Power);
+    Movement->Velocity = Dir * Speed + FVector(0.0, 0.0, FMath::Lerp(180.0, 320.0, Power));
+
+    if (SlimeVolumeControl)
+    {
+        SlimeVolumeControl->SetSlapDeform(Dir, 0.f, 0.85f, 0.f, 56.f);
+    }
+
+    SetActionState(ESlimeActionState::HydroLunge);
+    return true;
+}
+
+void AZMPlayerCharacter::UpdateHydroLunge(float DeltaSeconds)
+{
+    LungeElapsedSeconds += DeltaSeconds;
+    const float Speed = FMath::Lerp(LungeMinSpeed, LungeMaxSpeed, LungeActivePower);
+    UCharacterMovementComponent* Movement = GetCharacterMovement();
+    Movement->Velocity.X = LungeDirection.X * Speed;
+    Movement->Velocity.Y = LungeDirection.Y * Speed;
+    SetActorRotation(FRotator(0.f, LungeDirection.Rotation().Yaw, 0.f));
+
+    // Early impact if slamming directly into a combat target.
+    bool bCollidedTarget = false;
+    if (LungeElapsedSeconds > 0.04f && GetWorld())
+    {
+        TArray<FOverlapResult> Overlaps;
+        FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeLungeContact), false, this);
+        FCollisionObjectQueryParams ObjParams;
+        ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+        if (GetWorld()->OverlapMultiByObjectType(Overlaps, GetActorLocation(), FQuat::Identity, ObjParams, FCollisionShape::MakeSphere(64.f), Params))
+        {
+            for (const FOverlapResult& Ov : Overlaps)
+            {
+                if (IsValid(Ov.GetActor()) && Ov.GetActor() != this)
+                {
+                    bCollidedTarget = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (bCollidedTarget || LungeElapsedSeconds >= LungeActiveDuration)
+    {
+        FinishHydroLunge(true);
+    }
+}
+
+void AZMPlayerCharacter::FinishHydroLunge(bool bTriggerImpact)
+{
+    if (ActionState != ESlimeActionState::HydroLunge) return;
+
+    UCharacterMovementComponent* Movement = GetCharacterMovement();
+    UCapsuleComponent* Cap = GetCapsuleComponent();
+    Cap->SetCollisionResponseToChannel(ECC_Pawn, SavedPawnResponseForLunge);
+    Movement->bOrientRotationToMovement = bSavedOrientToMovementForLunge;
+    Movement->Velocity.X *= 0.28;
+    Movement->Velocity.Y *= 0.28;
+
+    if (SlimeVolumeControl)
+    {
+        SlimeVolumeControl->ClearSlapDeform();
+    }
+
+    if (bTriggerImpact && CombatSystem)
+    {
+        float GainedVol = 0.f;
+        float GainedHeal = 0.f;
+        const bool bDevoured = CombatSystem->ExecuteHydroLungeImpact(LungeActivePower, GainedVol, GainedHeal);
+        if (GainedHeal > 0.f) HealPlayer(GainedHeal);
+        AddCameraPunch(LungeDirection * FMath::Lerp(14.0, 24.0, LungeActivePower) + FVector(0.0, 0.0, -10.0));
+        if (bDevoured)
+        {
+            TriggerHitstop(0.048f);
+        }
+    }
+
+    const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.LungeCooldownMultiplier, 0.25f, 2.f) : 1.f;
+    LungeCooldownRemaining = LungeCooldownSeconds * CdMult;
     SetActionState(ESlimeActionState::Normal);
 }
 
 bool AZMPlayerCharacter::RequestRecall()
 {
-    if (ActionState != ESlimeActionState::Normal || RecallCooldownRemaining > 0.f ||
+    if (bCrossing || ActionState == ESlimeActionState::HydroLunge || RecallCooldownRemaining > 0.f ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
     {
         return false;
     }
+
+    CancelLungeCharge();
+    if (ActionState == ESlimeActionState::Attacking) EndAttack(false);
 
     AttackBufferRemaining = 0.f;
     RecallElapsedSeconds = 0.f;
@@ -504,22 +668,17 @@ bool AZMPlayerCharacter::RequestRecall()
     const float Vol = SlimeVolumeControl->GetCurrentVolume();
     OnRecallRequested.Broadcast(GetActorLocation(), Vol);
 
-    const float HalfH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    const FVector FootOrigin = GetActorLocation() - FVector(0.0, 0.0, HalfH);
-    const float OuterR = FMath::Max(180.f, GetSlapRadiusCm() * 1.75f);
-    if (CombatVfx)
+    int32 RecalledBlobs = 0;
+    if (CombatSystem)
     {
-        CombatVfx->PlayRecallPulse(FootOrigin, OuterR, 0.34f, SlimeVolumeControl->GelColor, SlimeVolumeControl->CoreGlowColor);
-        CombatVfx->SpawnRecallDroplets(FootOrigin, OuterR, 18, SlimeVolumeControl->GelColor, SlimeVolumeControl->CoreGlowColor);
+        RecalledBlobs = CombatSystem->TriggerViolentRecall();
     }
-#if !UE_BUILD_SHIPPING
-    if (bDrawCombatDebug && GetWorld())
+
+    if (RecalledBlobs > 0)
     {
-        const FVector Origin = FootOrigin + FVector(0.0, 0.0, 5.0);
-        DrawDebugCircle(GetWorld(), Origin, OuterR, 32, FColor(60, 235, 175), false, 0.28f, 0, 3.0f, FVector(1,0,0), FVector(0,1,0), false);
-        DrawDebugCircle(GetWorld(), Origin, OuterR * 0.55f, 24, FColor(255, 210, 80), false, 0.22f, 0, 2.5f, FVector(1,0,0), FVector(0,1,0), false);
+        AddCameraPunch(FVector(0.0, 0.0, -7.5));
+        TriggerHitstop(0.026f);
     }
-#endif
     return true;
 }
 
@@ -537,7 +696,8 @@ void AZMPlayerCharacter::EndRecall(bool bStartCooldown)
     if (ActionState != ESlimeActionState::Recalling) return;
     if (bStartCooldown)
     {
-        RecallCooldownRemaining = RecallCooldownSeconds;
+        const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.RecallCooldownMultiplier, 0.25f, 2.f) : 1.f;
+        RecallCooldownRemaining = RecallCooldownSeconds * CdMult;
     }
     SetActionState(ESlimeActionState::Normal);
 }
@@ -565,7 +725,8 @@ bool AZMPlayerCharacter::CanStandAt(const FVector& Location) const
 
 bool AZMPlayerCharacter::TryEnterPassage(const FVector& Input, bool bFromPuddle)
 {
-    if (bCrossing || !GetCharacterMovement()->IsMovingOnGround() || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
+    if (bCrossing || ActionState == ESlimeActionState::HydroLunge ||
+        !GetCharacterMovement()->IsMovingOnGround() || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
         return false;
 
     const bool bPuddleActive = bFromPuddle || ActionState == ESlimeActionState::PuddleSlide;
@@ -597,6 +758,7 @@ bool AZMPlayerCharacter::TryEnterPassage(const FVector& Input, bool bFromPuddle)
             Shape, Query, FCollisionResponseParams(SweepContainer))) continue;
 
         AttackBufferRemaining = 0.f;
+        CancelLungeCharge();
         if (ActionState == ESlimeActionState::PuddleSlide)
         {
             // Restore pawn blocking for transit. Preserve the original slide clock and saved settings.
@@ -643,11 +805,24 @@ bool AZMPlayerCharacter::TryEnterPassage(const FVector& Input, bool bFromPuddle)
 void AZMPlayerCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+
+    // Recover global hitstop using real unscaled frame time so dilation never stalls.
+    if (HitstopRemaining > 0.f)
+    {
+        HitstopRemaining = FMath::Max(0.f, HitstopRemaining - static_cast<float>(FApp::GetDeltaTime()));
+        if (HitstopRemaining <= 0.f && GetWorld())
+        {
+            UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.f);
+        }
+    }
+
     // Cooldowns and action windows follow game time even when a frame takes over 50 ms.
     const float SafeDt = FMath::Max(0.f, DeltaSeconds);
     if (PuddleCooldownRemaining > 0.f) PuddleCooldownRemaining = FMath::Max(0.f, PuddleCooldownRemaining - SafeDt);
     if (AttackCooldownRemaining > 0.f) AttackCooldownRemaining = FMath::Max(0.f, AttackCooldownRemaining - SafeDt);
+    if (LungeCooldownRemaining > 0.f) LungeCooldownRemaining = FMath::Max(0.f, LungeCooldownRemaining - SafeDt);
     if (RecallCooldownRemaining > 0.f) RecallCooldownRemaining = FMath::Max(0.f, RecallCooldownRemaining - SafeDt);
+    if (PostHitInvulnRemaining > 0.f) PostHitInvulnRemaining = FMath::Max(0.f, PostHitInvulnRemaining - SafeDt);
     if (ComboResetRemaining > 0.f && ActionState != ESlimeActionState::Attacking)
     {
         ComboResetRemaining = FMath::Max(0.f, ComboResetRemaining - SafeDt);
@@ -663,6 +838,10 @@ void AZMPlayerCharacter::Tick(float DeltaSeconds)
         if (bCrossingFromPuddle) PuddleElapsedSeconds += SafeDt;
         UpdatePassage(SafeDt);
     }
+    else if (ActionState == ESlimeActionState::HydroLunge)
+    {
+        UpdateHydroLunge(SafeDt);
+    }
     else if (IsPuddleSliding())
     {
         UpdatePuddleSlide(SafeDt);
@@ -676,28 +855,39 @@ void AZMPlayerCharacter::Tick(float DeltaSeconds)
         UpdateRecall(SafeDt);
     }
 
-    if (PuddleBufferRemaining > 0.f)
+    // Hydro-Lunge compression charge (coils the 3D fluid body backward inside the voxel box).
+    if (bLungeCharging && !bCrossing && ActionState == ESlimeActionState::Normal)
     {
-        PuddleBufferRemaining = FMath::Max(0.f, PuddleBufferRemaining - SafeDt);
-        if (!bCrossing && ActionState != ESlimeActionState::PuddleSlide && PuddleCooldownRemaining <= 0.f &&
-            GetCharacterMovement()->IsMovingOnGround() && SlimeVolumeControl && SlimeVolumeControl->ActiveCount > 0)
+        const float ChargeSpeed = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.LungeChargeSpeedMultiplier, 0.5f, 3.f) : 1.f;
+        const float ChargeDur = FMath::Max(0.08f, LungeChargeDurationSeconds);
+        LungeChargeAlpha = FMath::Clamp(LungeChargeAlpha + (SafeDt * ChargeSpeed) / ChargeDur, 0.f, 1.f);
+        if (!AimDirection.IsNearlyZero())
         {
-            const FVector Dir = CachedMoveInput.SizeSquared2D() > 0.04 ? CachedMoveInput : BufferedPuddleDir;
-            RequestPuddleSlide(Dir);
+            SetActorRotation(FRotator(0.f, AimDirection.Rotation().Yaw, 0.f));
+        }
+        if (SlimeVolumeControl)
+        {
+            SlimeVolumeControl->SetSlapDeform(AimDirection, 0.f, -LungeChargeAlpha, 0.f, 36.f);
         }
     }
 
-    if (AttackBufferRemaining > 0.f)
+    // Continuous zero-latency auto-fire while Attack (LMB) is held.
+    if (bAttackHeld && !bCrossing && !bLungeCharging &&
+        (ActionState == ESlimeActionState::Normal || ActionState == ESlimeActionState::Attacking) &&
+        CombatSystem && CombatSystem->GetCastCooldownRemaining() <= 0.f)
     {
-        if (ActionState == ESlimeActionState::Normal && AttackCooldownRemaining <= UE_SMALL_NUMBER)
+        RequestAttack(AimDirection);
+    }
+
+    if (PuddleBufferRemaining > 0.f)
+    {
+        PuddleBufferRemaining = FMath::Max(0.f, PuddleBufferRemaining - SafeDt);
+        if (!bCrossing && ActionState != ESlimeActionState::PuddleSlide && ActionState != ESlimeActionState::HydroLunge &&
+            PuddleCooldownRemaining <= 0.f && GetCharacterMovement()->IsMovingOnGround() &&
+            SlimeVolumeControl && SlimeVolumeControl->ActiveCount > 0)
         {
-            AttackCooldownRemaining = 0.f;
-            AttackBufferRemaining = 0.f;
-            RequestAttack(BufferedAttackDir);
-        }
-        else
-        {
-            AttackBufferRemaining = FMath::Max(0.f, AttackBufferRemaining - SafeDt);
+            const FVector Dir = CachedMoveInput.SizeSquared2D() > 0.04 ? CachedMoveInput : BufferedPuddleDir;
+            RequestPuddleSlide(Dir);
         }
     }
 
