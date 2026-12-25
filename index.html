@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V6</title>
+  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V7（数值重构）</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffe69a'/%3E%3Cstop offset='55%25' stop-color='%23f97316'/%3E%3Cstop offset='100%25' stop-color='%239a3412'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cellipse cx='32' cy='38' rx='26' ry='20' fill='url(%23g)' stroke='%23fff2c6' stroke-width='3'/%3E%3Cellipse cx='23' cy='30' rx='7' ry='3.5' fill='%23ffffff' fill-opacity='0.8' transform='rotate(-22 23 30)'/%3E%3C/svg%3E" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -983,8 +983,8 @@
     <!-- Header -->
     <div class="header">
       <div>
-        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V6</h1>
-        <p class="subtitle">轻量化半透明战斗 HUD（鼠标 / 史莱姆 / 怪物靠近自动渐隐且全穿透点击） · 简洁/详细三选一 · 回抽防抽搐</p>
+        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V7</h1>
+        <p class="subtitle">数值与成长体系重构（同乘区加算+软硬上限 · 新增子弹直伤/暴击流派 · 怪物曲线同步成长 · 金币付费刷新）</p>
       </div>
       <div class="toolbar">
         <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
@@ -1220,11 +1220,15 @@
           </div>
           <div class="stat-grid">
             <div class="stat-box">
-              <span class="stat-k">甩胶射速</span>
+              <span class="stat-k">子弹直伤 / 暴击</span>
+              <span id="stCastDmg" class="stat-v c-amber">18~34 / 5%</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">甩胶射速 (上限3.2x)</span>
               <span id="stFireRate" class="stat-v c-amber">1.00x</span>
             </div>
             <div class="stat-box">
-              <span class="stat-k">最大黏液上限</span>
+              <span class="stat-k">黏液上限 (上限24)</span>
               <span id="stMaxBlobs" class="stat-v c-cyan">8 团</span>
             </div>
             <div class="stat-box">
@@ -1236,12 +1240,8 @@
               <span id="stRecallStat" class="stat-v c-rose">1.00x / ≥3条</span>
             </div>
             <div class="stat-box">
-              <span class="stat-k">全局伤害倍率</span>
-              <span id="stDmgMult" class="stat-v c-green">1.00x</span>
-            </div>
-            <div class="stat-box">
-              <span class="stat-k">排异词条数</span>
-              <span id="stCurseCount" class="stat-v c-purple">0 个</span>
+              <span class="stat-k">全局增伤 / 排异</span>
+              <span id="stDmgMult" class="stat-v c-green">1.00x · 0排</span>
             </div>
           </div>
           <div id="ownedChips" class="chip-wrap">
@@ -1430,40 +1430,79 @@
         hudAutoFade: true
       };
 
-      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG ---
+      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V7: Additive Buckets + Hard/Soft Caps) ---
+      const STAT_CAPS = {
+        fireRateMult: 3.20,
+        projSpeedMult: 2.20,
+        projRangeMult: 1.90,
+        maxBlobs: 24,
+        heavySplitCount: 7,
+        projBounces: 3,
+        recallSpeedMult: 2.20,
+        critChance: 0.65,
+        critDmgMult: 2.80,
+        minCdMult: 0.50,
+        maxGlobalVolBonus: 2.20
+      };
+
       function createBaseBuild() {
         return {
+          // 1. Direct Cast / Bullet DPS Bucket (additive!)
+          castFlatDmg: 0,
+          castDmgPct: 0.0,
+          heavyDmgPct: 0.0,
+          bounceDmgPct: 0.0,
+          critChance: 0.05,
+          critDmgMult: 1.65,
+
+          // 2. Fire Rate & Kinematics Bucket (additive + capped; overflow converts to castDmgPct)
+          fireRateBonus: 0.0,
           fireRateMult: 1.0,
+          projSpeedBonus: 0.0,
           projSpeedMult: 1.0,
+          projRangeBonus: 0.0,
           projRangeMult: 1.0,
           maxBlobs: 8,
           heavySplitCount: 1,
           projBounces: 0,
           massCostMult: 1.0,
 
+          // 3. Recall / Garrote Bucket (additive + per-hit diminishing returns)
+          recallSpeedBonus: 0.0,
           recallSpeedMult: 1.0,
+          recallDmgPct: 0.0,
           recallDmgMult: 1.0,
           shredThreshold: 3,
-          shredBonusMult: 1.6,
+          shredBonusMult: 1.50,
           recallStunSec: 0.0,
           recallHealPerBlob: 0,
+          recallCdReduction: 0.0,
           recallCdMult: 1.0,
           ripExplodeRadius: 0,
           recallBurnDps: 0,
 
+          // 4. Lunge / Devour / Puddle Bucket
+          lungeChargeBonus: 0.0,
           lungeChargeMult: 1.0,
+          lungeCdReduction: 0.0,
           lungeCdMult: 1.0,
+          lungeRadiusBonus: 0.0,
           lungeRadiusMult: 1.0,
+          lungeDmgPct: 0.0,
           devourThresholdBonus: 0,
           devourCanEatGolem: false,
           devourHealBonus: 0,
+          devourVolBonus: 0.0,
           devourVolMult: 1.0,
           lungeRingBlobs: 0,
 
+          puddleCdReduction: 0.0,
           puddleCdMult: 1.0,
+          puddleDmgBonus: 0.0,
           puddleDmgMult: 1.0,
           puddleDoubleCoat: false,
 
+          // 5. Global & Curse Trade-offs
           volumeDmgPerUnit: 0.0,
           moveSpeedMult: 1.0,
           maxHpMult: 1.0,
@@ -1473,173 +1512,283 @@
         };
       }
 
+      function recomputeBuildDerived(b) {
+        const rawFire = 1.0 + b.fireRateBonus;
+        if (rawFire > STAT_CAPS.fireRateMult) {
+          b.fireRateMult = STAT_CAPS.fireRateMult;
+        } else {
+          b.fireRateMult = Math.max(0.5, rawFire);
+        }
+        b.projSpeedMult = Math.min(STAT_CAPS.projSpeedMult, 1.0 + b.projSpeedBonus);
+        b.projRangeMult = Math.min(STAT_CAPS.projRangeMult, 1.0 + b.projRangeBonus);
+        b.maxBlobs = Math.min(STAT_CAPS.maxBlobs, b.maxBlobs);
+        b.heavySplitCount = Math.min(STAT_CAPS.heavySplitCount, b.heavySplitCount);
+        b.projBounces = Math.min(STAT_CAPS.projBounces, b.projBounces);
+
+        b.critChance = Math.min(STAT_CAPS.critChance, b.critChance);
+        b.critDmgMult = Math.min(STAT_CAPS.critDmgMult, b.critDmgMult);
+
+        b.recallSpeedMult = Math.min(STAT_CAPS.recallSpeedMult, 1.0 + b.recallSpeedBonus);
+        b.recallDmgMult = 1.0 + b.recallDmgPct;
+        b.recallCdMult = Math.max(STAT_CAPS.minCdMult, 1.0 - b.recallCdReduction);
+
+        b.lungeChargeMult = 1.0 + b.lungeChargeBonus;
+        b.lungeCdMult = Math.max(STAT_CAPS.minCdMult, 1.0 - b.lungeCdReduction);
+        b.lungeRadiusMult = Math.min(1.75, 1.0 + b.lungeRadiusBonus);
+        b.devourVolMult = Math.min(2.2, 1.0 + b.devourVolBonus);
+
+        b.puddleCdMult = Math.max(STAT_CAPS.minCdMult, 1.0 - b.puddleCdReduction);
+        b.puddleDmgMult = 1.0 + b.puddleDmgBonus;
+      }
+
+      function addFireRateWithOverflow(b, delta) {
+        const before = 1.0 + b.fireRateBonus;
+        b.fireRateBonus += delta;
+        const after = 1.0 + b.fireRateBonus;
+        if (after > STAT_CAPS.fireRateMult) {
+          const overflow = after - Math.max(before, STAT_CAPS.fireRateMult);
+          if (overflow > 0) b.castDmgPct += overflow * 0.85;
+        }
+      }
+
       let build = createBaseBuild();
 
       const UPGRADE_POOL = [
-        // 1. 射速与上限类
+        // 1. 子弹直伤 / 暴击 / 射流类（全新补齐子弹直伤流派）
         {
-          id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '高压喷腺',
-          short: '射速 +28%',
-          pos: '甩胶射速 +28%，按住左键连射的轻→轻→重循环节奏大幅提速。',
-          synergyWith: ['heavy_split', 'curse_overdrive', 'ricochet_glob'],
-          apply(b) { b.fireRateMult *= 1.28; }
+          id: 'dense_gel', cat: 'cast', catLabel: '子弹直伤', tier: 'common', name: '致密酸胶',
+          short: '子弹基础伤 +6 · 子弹伤 +20%',
+          pos: '甩胶子弹基础伤害 +6，且所有甩胶直伤 +20%（同乘区加算，稳定放大连射 DPS）。',
+          synergyWith: ['rapid_gland', 'crystal_crit', 'heavy_split', 'curse_acid_core'],
+          maxStacks: 5,
+          apply(b) { b.castFlatDmg += 6; b.castDmgPct += 0.20; }
         },
         {
-          id: 'blob_capacity', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '扩容质囊',
-          short: '黏液上限 +4',
-          pos: '场上最大外放黏液数 +4 团，可铺设更密集的地面回抽丝网。',
+          id: 'hyper_pressure', cat: 'cast', catLabel: '子弹直伤', tier: 'rare', name: '超压喷射',
+          short: '子弹伤 +38% · 弹速 +22% · 射程 +16%',
+          pos: '甩胶子弹伤害 +38%（加算），同时提升 22% 弹速与 16% 射程，中远距高压狙杀核心。',
+          synergyWith: ['dense_gel', 'crystal_crit', 'ricochet_glob'],
+          maxStacks: 3,
+          apply(b) { b.castDmgPct += 0.38; b.projSpeedBonus += 0.22; b.projRangeBonus += 0.16; }
+        },
+        {
+          id: 'crystal_crit', cat: 'cast', catLabel: '暴击专精', tier: 'rare', name: '晶核穿刺',
+          short: '暴击率 +16% · 暴击伤 +30%',
+          pos: '所有甩胶子弹与回抽切割获得 +16% 暴击率（上限 65%）与 +30% 暴击伤害倍率。',
+          synergyWith: ['dense_gel', 'hyper_pressure', 'rapid_gland', 'curse_acid_core'],
+          maxStacks: 4,
+          apply(b) { b.critChance += 0.16; b.critDmgMult += 0.30; }
+        },
+        {
+          id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'common', name: '高压喷腺',
+          short: '射速 +25%（上限 3.2x）',
+          pos: '甩胶射速 +25%（加算，最高 3.2x；溢出部分自动转为子弹增伤），手感丝滑不鬼畜。',
+          synergyWith: ['dense_gel', 'heavy_split', 'curse_overdrive', 'ricochet_glob'],
+          maxStacks: 4,
+          apply(b) { addFireRateWithOverflow(b, 0.25); }
+        },
+        {
+          id: 'heavy_split', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'rare', name: '三段裂变',
+          short: '第3段 +2 分裂弹 · 重甩伤 +18%',
+          pos: '连射第 3 段重甩额外分裂出 +2 团黏液（上限 7 团）且重甩伤害 +18%，爆发与铺胶兼得。',
+          synergyWith: ['dense_gel', 'blob_capacity', 'rapid_gland', 'garrote_master'],
+          maxStacks: 3,
+          apply(b) { b.heavySplitCount += 2; b.heavyDmgPct += 0.18; }
+        },
+        {
+          id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'rare', name: '弹射胶核',
+          short: '命中弹跳 +1 次 · 弹跳伤 +18%',
+          pos: '子弹命中敌人后向附近目标弹跳 +1 次（上限 3 跳），且每次弹跳后伤害提升 +18%。',
+          synergyWith: ['dense_gel', 'hyper_pressure', 'rip_nova', 'rapid_gland'],
+          maxStacks: 3,
+          apply(b) { b.projBounces += 1; b.bounceDmgPct += 0.18; }
+        },
+
+        // 2. 回抽收割类（加算 + 多线递减，保留高爆手感但告别亿级溢出）
+        {
+          id: 'blob_capacity', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '扩容质囊',
+          short: '黏液上限 +4（最高 24）',
+          pos: '场上最大外放黏液数 +4 团（上限 24 团），可铺设更密集的地面回抽丝网。',
           synergyWith: ['heavy_split', 'garrote_master', 'siphon_recall', 'aftershock_blobs'],
+          maxStacks: 4,
           apply(b) { b.maxBlobs += 4; }
         },
         {
-          id: 'heavy_split', cat: 'cast', catLabel: '射速 / 上限', tier: 'rare', name: '三段裂变',
-          short: '第3段 +2 分裂弹',
-          pos: '连射第 3 段重甩额外分裂出 +2 团黏液，每团皆可独立粘敌并参与 E 键回抽。',
-          synergyWith: ['blob_capacity', 'rapid_gland', 'garrote_master', 'curse_overdrive'],
-          apply(b) { b.heavySplitCount += 2; }
-        },
-        {
-          id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 上限', tier: 'rare', name: '弹射胶核',
-          short: '命中弹跳 +1 次',
-          pos: '甩出的黏液命中敌人后会向附近目标额外弹跳 +1 次，同时挂上两处黏液。',
-          synergyWith: ['rip_nova', 'garrote_master', 'rapid_gland'],
-          apply(b) { b.projBounces += 1; }
-        },
-        {
-          id: 'jet_stream', cat: 'cast', catLabel: '射速 / 上限', tier: 'common', name: '高速射流',
-          short: '弹速 +35% · 射程 +22%',
-          pos: '甩胶弹道速度 +35%、射程 +22%，更容易在安全距离拉扯风筝并铺胶。',
-          synergyWith: ['heavy_split', 'ricochet_glob'],
-          apply(b) { b.projSpeedMult *= 1.35; b.projRangeMult *= 1.22; }
-        },
-
-        // 2. 回抽收割类
-        {
           id: 'garrote_master', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '绝命绞丝',
           short: '绞杀 3→2 条 · 爆发 +35%',
-          pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发伤害倍率 +35%。',
+          pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发倍率 +35%。',
           synergyWith: ['heavy_split', 'blob_capacity', 'curse_parasite', 'violent_snap', 'mimic:pickaxe'],
           maxStacks: 2,
           apply(b) { b.shredThreshold = Math.max(2, b.shredThreshold - 1); b.shredBonusMult += 0.35; }
         },
         {
           id: 'violent_snap', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '暴力抽吸',
-          short: '回抽速 +35% · 伤 +32%',
-          pos: 'E 键回抽速度 +35%，所有穿体切割与撕脱伤害 +32%。',
+          short: '回抽伤 +30% · 回抽速 +22%',
+          pos: '所有回抽穿体切割与撕脱伤害 +30%（加算），回抽速度 +22%（上限 2.2x）。',
           synergyWith: ['garrote_master', 'curse_dragonblood', 'mimic:pickaxe', 'mimic:spines'],
-          apply(b) { b.recallSpeedMult *= 1.35; b.recallDmgMult *= 1.32; }
+          maxStacks: 4,
+          apply(b) { b.recallDmgPct += 0.30; b.recallSpeedBonus += 0.22; }
         },
         {
           id: 'sticky_stun', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '黏滞冻锁',
-          short: '回抽眩晕 +0.75s',
-          pos: '被回抽丝线穿透的敌人眩晕 0.75 秒（可叠加），可直接打断魔像蓄力冲撞。',
+          short: '回抽眩晕 +0.65s',
+          pos: '被回抽丝线穿透的敌人眩晕 0.65 秒（最多叠 2 层），可直接打断魔像蓄力冲撞。',
           synergyWith: ['siphon_recall', 'garrote_master', 'aftershock_blobs'],
-          apply(b) { b.recallStunSec += 0.75; }
+          maxStacks: 2,
+          apply(b) { b.recallStunSec += 0.65; }
         },
         {
           id: 'siphon_recall', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '回流虹吸',
-          short: '每团 +2 血 · 回抽 CD-25%',
-          pos: '每次按 E 抽回每团黏液额外回复 2 点生命，且回抽冷却缩短 25%。',
+          short: '每团 +2 血 · 回抽 CD -15%',
+          pos: '每次按 E 抽回每团黏液额外回复 2 点生命，且回抽冷却 -15%（上限 -50%）。',
           synergyWith: ['blob_capacity', 'curse_overdrive', 'curse_dragonblood', 'mimic:spines'],
-          apply(b) { b.recallHealPerBlob += 2; b.recallCdMult *= 0.75; }
+          maxStacks: 3,
+          apply(b) { b.recallHealPerBlob += 2; b.recallCdReduction += 0.15; }
         },
         {
           id: 'rip_nova', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '过载丝爆',
           short: '撕脱触发范围液爆',
-          pos: '从敌人身上硬撕下黏液时，在目标位置触发一次高伤范围液爆，清群极快。',
+          pos: '从敌人身上硬撕下黏液时，在目标位置触发范围液爆（伤害随回抽倍率成长）。',
           synergyWith: ['curse_parasite', 'ricochet_glob', 'curse_dragonblood'],
-          apply(b) { b.ripExplodeRadius = b.ripExplodeRadius === 0 ? 78 : b.ripExplodeRadius + 28; }
+          maxStacks: 3,
+          apply(b) { b.ripExplodeRadius = b.ripExplodeRadius === 0 ? 78 : b.ripExplodeRadius + 24; }
         },
 
         // 3. 扑砸与吞噬类
         {
           id: 'spring_coil', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'common', name: '瞬压弹簧',
-          short: '蓄力 +65% · 扑砸 CD-30%',
-          pos: 'Q/右键扑砸蓄力速度 +65%、冷却时间 -30%，高频贴脸重砸与位移。',
+          short: '蓄力 +45% · 扑砸伤 +28% · CD -16%',
+          pos: 'Q/右键扑砸蓄力速度 +45%、砸地伤害 +28%、冷却 -16%，高频贴脸重砸与位移。',
           synergyWith: ['abyss_maw', 'aftershock_blobs', 'curse_titan'],
-          apply(b) { b.lungeChargeMult *= 1.65; b.lungeCdMult *= 0.70; }
+          maxStacks: 3,
+          apply(b) { b.lungeChargeBonus += 0.45; b.lungeDmgPct += 0.28; b.lungeCdReduction += 0.16; }
         },
         {
           id: 'abyss_maw', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'rare', name: '巨口吞噬',
-          short: '范围 +35% · 可吞魔像',
-          pos: '扑砸范围 +35%、直接吞噬斩杀线 +35 血量，且可直接一口吞噬残血重甲魔像！',
+          short: '范围 +25% · 斩杀线 +30 · 可吞魔像',
+          pos: '扑砸范围 +25%、直接吞噬斩杀线 +30 血量，且可直接一口吞噬残血重甲魔像！',
           synergyWith: ['digest_regen', 'curse_titan', 'spring_coil'],
-          apply(b) { b.lungeRadiusMult *= 1.35; b.devourThresholdBonus += 35; b.devourCanEatGolem = true; }
+          maxStacks: 2,
+          apply(b) { b.lungeRadiusBonus += 0.25; b.devourThresholdBonus += 30; b.devourCanEatGolem = true; }
         },
         {
           id: 'digest_regen', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'common', name: '消化再生',
-          short: '吞噬 +10 血 · 成长 +55%',
-          pos: '每次吞噬敌人或晶核额外回复 +10 生命，且体积成长幅度提升 55%。',
+          short: '吞噬 +8 血 · 成长 +35%',
+          pos: '每次吞噬敌人或晶核额外回复 +8 生命，且体积成长幅度提升 35%（加算）。',
           synergyWith: ['abyss_maw', 'curse_titan'],
-          apply(b) { b.devourHealBonus += 10; b.devourVolMult *= 1.55; }
+          maxStacks: 3,
+          apply(b) { b.devourHealBonus += 8; b.devourVolBonus += 0.35; }
         },
         {
           id: 'aftershock_blobs', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'rare', name: '余震液环',
           short: '落地炸出 4 团黏液',
           pos: '扑砸落地瞬间向四周震出 4 团地面黏液，落地秒按 E 直接全场爆抽！',
           synergyWith: ['blob_capacity', 'garrote_master', 'spring_coil', 'mimic:spines'],
+          maxStacks: 2,
           apply(b) { b.lungeRingBlobs += 4; }
         },
 
-        // 4. 体积与排异代价类（史诗核爆）
+        // 4. 体积与排异代价类（高收益高风险，全部有 maxStacks: 2 上限！）
+        {
+          id: 'curse_acid_core', cat: 'reject', catLabel: '直伤 · 排异', tier: 'epic', name: '强酸蚀核', curse: true,
+          short: '子弹基础伤 +12 · 暴击率 +16%',
+          shortNeg: '代价：受伤 +18%',
+          pos: '甩胶子弹获得强酸腐蚀质核：基础伤害 +12、暴击率 +16%，直伤射流终极质变！',
+          neg: '排异代价：凝胶外壳变脆，受到敌人攻击时承受伤害 +18%。',
+          synergyWith: ['dense_gel', 'crystal_crit', 'hyper_pressure', 'rapid_gland'],
+          maxStacks: 2,
+          apply(b) {
+            b.castFlatDmg += 12;
+            b.critChance += 0.16;
+            b.dmgTakenMult += 0.18;
+            b.curseCount += 1;
+          }
+        },
         {
           id: 'curse_titan', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '巨兽质核', curse: true,
-          short: '每1体积 +38% 伤 · 体积 +0.35',
-          shortNeg: '代价：移速 -14%',
-          pos: '当前每 1.0 活跃体积提供 +38% 全局伤害，且立刻获得 +0.35 体积。',
-          neg: '排异代价：基础移动速度 -14%，更依赖 Shift 化滩与 Q 键扑砸走位。',
+          short: '每1体积 +28% 全局伤 · 体积 +0.35',
+          shortNeg: '代价：移速 -10%',
+          pos: '当前每 1.0 活跃体积提供 +28% 全局伤害（软上限 +220%），且立刻获得 +0.35 体积。',
+          neg: '排异代价：基础移动速度 -10%，更依赖 Shift 化滩与 Q 键扑砸走位。',
           synergyWith: ['digest_regen', 'abyss_maw', 'spring_coil'],
+          maxStacks: 2,
           apply(b) {
-            b.volumeDmgPerUnit += 0.38;
-            b.moveSpeedMult *= 0.86;
+            b.volumeDmgPerUnit += 0.28;
+            b.moveSpeedMult = Math.max(0.72, b.moveSpeedMult - 0.10);
             b.curseCount += 1;
             player.extraVolume = Math.min(2.6, player.extraVolume + 0.35);
           }
         },
         {
-          id: 'curse_overdrive', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '狂暴分泌', curse: true,
-          short: '射速 +55% · 上限 +6',
-          shortNeg: '代价：外放耗质 ×1.75',
-          pos: '甩胶射速 +55%、最大外放黏液数 +6 团，瞬间铺满全场黏液弹幕！',
-          neg: '排异代价：外放质量消耗提高 75%，狂甩时本体会迅速缩水，必须勤按 E 回抽。',
-          synergyWith: ['heavy_split', 'siphon_recall', 'rapid_gland'],
+          id: 'curse_overdrive', cat: 'reject', catLabel: '弹幕 · 排异', tier: 'epic', name: '狂暴分泌', curse: true,
+          short: '射速 +45% · 子弹伤 +25% · 上限 +4',
+          shortNeg: '代价：外放耗质 +45%',
+          pos: '甩胶射速 +45%（溢出转子弹伤）、子弹直伤 +25%、黏液上限 +4 团！',
+          neg: '排异代价：外放质量消耗提高 45%，狂甩时本体会迅速缩水，必须勤按 E 回抽。',
+          synergyWith: ['dense_gel', 'heavy_split', 'siphon_recall', 'rapid_gland'],
+          maxStacks: 2,
           apply(b) {
-            b.fireRateMult *= 1.55;
-            b.maxBlobs += 6;
-            b.massCostMult *= 1.75;
+            addFireRateWithOverflow(b, 0.45);
+            b.castDmgPct += 0.25;
+            b.maxBlobs += 4;
+            b.massCostMult += 0.45;
             b.curseCount += 1;
           }
         },
         {
-          id: 'curse_dragonblood', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '龙血沸核', curse: true,
-          short: '回抽 +65% 伤 · 附加灼烧',
-          shortNeg: '代价：血上限 -25%',
-          pos: '所有回抽伤害 +65%，且回抽命中的敌人会被龙血灼烧（每秒 18 伤，持续 3 秒）。',
-          neg: '排异代价：最大生命上限 -25%，极致高爆玻璃大炮构筑。',
+          id: 'curse_dragonblood', cat: 'reject', catLabel: '回抽 · 排异', tier: 'epic', name: '龙血沸核', curse: true,
+          short: '回抽 +50% 伤 · 附加 22/秒灼烧',
+          shortNeg: '代价：血上限 -18%',
+          pos: '所有回抽伤害 +50%（加算），且回抽命中的敌人会被龙血灼烧（每秒 22 伤，持续 3 秒）。',
+          neg: '排异代价：最大生命上限 -18%，高风险玻璃大炮构筑。',
           synergyWith: ['violent_snap', 'garrote_master', 'rip_nova', 'siphon_recall'],
+          maxStacks: 2,
           apply(b) {
-            b.recallDmgMult *= 1.65;
-            b.recallBurnDps += 18;
-            b.maxHpMult *= 0.75;
+            b.recallDmgPct += 0.50;
+            b.recallBurnDps += 22;
+            b.maxHpMult = Math.max(0.55, b.maxHpMult - 0.18);
             b.curseCount += 1;
-            player.maxHp = Math.max(40, Math.round(100 * b.maxHpMult));
+            player.maxHp = Math.max(45, Math.round(100 * b.maxHpMult));
             player.hp = Math.min(player.hp, player.maxHp);
           }
         },
         {
-          id: 'curse_parasite', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '寄生晶壳', curse: true,
-          short: '化滩 CD-45% · 穿敌3倍伤+双胶',
-          shortNeg: '代价：受伤 +20%',
-          pos: 'Shift 化滩冷却 -45%、穿敌伤害 ×3 且一次穿过直接挂上 2 团黏液！',
-          neg: '排异代价：受到敌人攻击时承受伤害 +20%。',
+          id: 'curse_parasite', cat: 'reject', catLabel: '化滩 · 排异', tier: 'epic', name: '寄生晶壳', curse: true,
+          short: '化滩 CD -25% · 穿敌伤 +120% + 双胶',
+          shortNeg: '代价：受伤 +15%',
+          pos: 'Shift 化滩冷却 -25%、穿敌伤害 +120% 且一次穿过直接挂上 2 团黏液！',
+          neg: '排异代价：受到敌人攻击时承受伤害 +15%。',
           synergyWith: ['rip_nova', 'garrote_master', 'blob_capacity'],
+          maxStacks: 2,
           apply(b) {
-            b.puddleCdMult *= 0.55;
-            b.puddleDmgMult *= 3.0;
+            b.puddleCdReduction += 0.25;
+            b.puddleDmgBonus += 1.20;
             b.puddleDoubleCoat = true;
-            b.dmgTakenMult *= 1.20;
+            b.dmgTakenMult += 0.15;
             b.curseCount += 1;
           }
+        }
+      ];
+
+      // Endless late-game fallback cards when most capped upgrades are maxed out
+      const FALLBACK_UPGRADES = [
+        {
+          id: 'endless_gel_dmg', cat: 'cast', catLabel: '无尽精炼', tier: 'common', name: '浓缩凝胶',
+          short: '子弹基础伤 +5 · 子弹伤 +15%',
+          pos: '基础池已满时的无尽成长：稳定提升甩胶子弹基础伤害 +5 与 +15% 直伤。',
+          apply(b) { b.castFlatDmg += 5; b.castDmgPct += 0.15; }
+        },
+        {
+          id: 'endless_recall_dmg', cat: 'recall', catLabel: '无尽精炼', tier: 'common', name: '高频抽丝',
+          short: '回抽伤 +25% · 回复 25 生命',
+          pos: '基础池已满时的无尽成长：回抽伤害 +25% 并立刻回复 25 点生命。',
+          apply(b) { b.recallDmgPct += 0.25; player.hp = Math.min(player.maxHp, player.hp + 25); }
+        },
+        {
+          id: 'endless_vitality', cat: 'lunge', catLabel: '无尽精炼', tier: 'common', name: '韧性扩核',
+          short: '生命上限 +18 · 立刻回血 35',
+          pos: '基础池已满时的无尽成长：永久提高最大生命 +18 并立刻回复 35 生命。',
+          apply(b) { player.maxHp += 18; player.hp = Math.min(player.maxHp, player.hp + 35); }
         }
       ];
 
@@ -1795,8 +1944,9 @@
       const floatTexts = [];
 
       function spawnCoins(enemy) {
+        const roomGoldBonus = Math.floor((currentRoom - 1) / 3);
         const dropCount = enemy.type === 'golem' ? 4 : 2;
-        const coinVal = enemy.type === 'crawler' ? 2 : 3;
+        const coinVal = (enemy.type === 'crawler' ? 2 : 3) + roomGoldBonus;
         for (let k = 0; k < dropCount; k++) {
           const ang = (k / dropCount) * Math.PI * 2 + Math.random() * 1.2;
           const spd = 95 + Math.random() * 110;
@@ -1840,13 +1990,35 @@
         return 22 * Math.cbrt(getActiveBodyVolume());
       }
       function getGlobalDamageMult() {
-        return 1.0 + getActiveBodyVolume() * build.volumeDmgPerUnit;
+        const rawBonus = Math.max(0, getActiveBodyVolume() * build.volumeDmgPerUnit);
+        const softCapped = rawBonus <= 1.2
+          ? rawBonus
+          : 1.2 + (rawBonus - 1.2) / (1.0 + 0.55 * (rawBonus - 1.2));
+        return 1.0 + Math.min(STAT_CAPS.maxGlobalVolBonus, softCapped);
+      }
+      function getBulletDamage(isHeavy, isSplit = false, bounceCount = 0) {
+        const base = isHeavy ? (isSplit ? 29 : 34) : 18;
+        const flatScaled = base + build.castFlatDmg * (isHeavy ? 1.35 : 1.0);
+        const pctMult = 1.0 + build.castDmgPct + (isHeavy ? build.heavyDmgPct : 0) + (bounceCount > 0 ? bounceCount * build.bounceDmgPct : 0);
+        return Math.max(1, Math.round(flatScaled * pctMult));
+      }
+      function getRecallHitScale(hitIndex) {
+        if (hitIndex <= 3) return 1.0;
+        if (hitIndex <= 6) return 0.70;
+        return Math.max(0.35, 0.48 - (hitIndex - 7) * 0.02);
+      }
+      function rollCrit() {
+        const isCrit = Math.random() < build.critChance;
+        return { isCrit, mult: isCrit ? build.critDmgMult : 1.0 };
+      }
+      function getEnemyDamageScale() {
+        return Math.min(2.5, 1.0 + (currentRoom - 1) * 0.08);
       }
 
       // --- ROOM & WAVE SYSTEM ---
       function spawnEnemy(type, x, y, hpScale = 1) {
         if (type === 'golem') {
-          const hp = Math.round(250 * hpScale);
+          const hp = Math.round(260 * hpScale);
           enemies.push({
             id: Math.random(), type: 'golem',
             x, y, vx: 0, vy: 0, r: 30,
@@ -1868,7 +2040,7 @@
             recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0
           });
         } else {
-          const hp = Math.round(80 * hpScale);
+          const hp = Math.round(85 * hpScale);
           enemies.push({
             id: Math.random(), type: 'crawler',
             x, y, vx: 0, vy: 0, r: 17,
@@ -1885,10 +2057,11 @@
         enemies.length = 0;
         enemyShots.length = 0;
         roomClearDelay = 0;
-        const hpScale = 1 + (roomNum - 1) * 0.22;
-        const crawlers = Math.min(9, 3 + roomNum);
-        const spitters = roomNum >= 2 ? Math.min(4, Math.floor(roomNum * 0.7)) : 1;
-        const golems = roomNum >= 2 ? Math.min(3, Math.floor((roomNum + 1) / 2)) : 1;
+        const r = Math.max(0, roomNum - 1);
+        const hpScale = 1.0 + r * 0.30 + r * r * 0.045;
+        const crawlers = Math.min(10, 3 + roomNum);
+        const spitters = roomNum >= 2 ? Math.min(5, Math.floor(roomNum * 0.7)) : 1;
+        const golems = roomNum >= 2 ? Math.min(4, Math.floor((roomNum + 1) / 2)) : 1;
 
         function randSafePos() {
           for (let tries = 0; tries < 20; tries++) {
@@ -1934,6 +2107,10 @@
         while (picks.length < count && shuffled.length > picks.length) {
           const cand = shuffled.find(x => !picks.includes(x));
           if (cand) picks.push(cand); else break;
+        }
+        for (const fb of FALLBACK_UPGRADES) {
+          if (picks.length >= count) break;
+          if (!picks.includes(fb)) picks.push(fb);
         }
         return picks;
       }
@@ -2090,6 +2267,7 @@
         if (!entry) return;
         const { u, isRoomClear } = entry;
         u.apply(build);
+        recomputeBuildDerived(build);
         const existing = build.owned.find(o => o.id === u.id);
         if (existing) existing.stacks += 1;
         else build.owned.push({ id: u.id, name: u.name, curse: !!u.curse, stacks: 1 });
@@ -2109,12 +2287,17 @@
       }
 
       function syncBuildPanel() {
-        document.getElementById('stFireRate').textContent = `${build.fireRateMult.toFixed(2)}x`;
+        recomputeBuildDerived(build);
+        const lightDmg = getBulletDamage(false, false, 0);
+        const heavyDmg = getBulletDamage(true, build.heavySplitCount > 1, 0);
+        const critPct = Math.round(build.critChance * 100);
+        document.getElementById('stCastDmg').textContent = `${lightDmg}~${heavyDmg} / ${critPct}%`;
+        const fireCapTag = build.fireRateMult >= STAT_CAPS.fireRateMult - 0.001 ? ' MAX' : '';
+        document.getElementById('stFireRate').textContent = `${build.fireRateMult.toFixed(2)}x${fireCapTag}`;
         document.getElementById('stMaxBlobs').textContent = `${build.maxBlobs} 团`;
         document.getElementById('stSplitBounce').textContent = `${build.heavySplitCount} 团 / ${build.projBounces} 跳`;
         document.getElementById('stRecallStat').textContent = `${build.recallDmgMult.toFixed(2)}x / ≥${build.shredThreshold}条`;
-        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x`;
-        document.getElementById('stCurseCount').textContent = `${build.curseCount} 个`;
+        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x · ${build.curseCount}排`;
 
         const wrap = document.getElementById('ownedChips');
         if (build.owned.length === 0) {
@@ -2396,14 +2579,16 @@
             vy: Math.sin(ang) * spd,
             r: count > 1 ? projRadius * 0.88 : projRadius,
             mass: mass / Math.sqrt(count),
-            dmg: isHeavy ? (count > 1 ? 23 : 28) : 16,
+            dmg: getBulletDamage(isHeavy, count > 1, 0),
             isHeavy,
+            isSplit: count > 1,
             hasPickaxe: launchPickaxe,
             spin: 0,
             traveled: 0,
             maxRange: range,
             tetherAlive: isCenter,
             bouncesLeft: build.projBounces,
+            bouncesDone: 0,
             hitIds: new Set()
           });
         }
@@ -2419,7 +2604,7 @@
 
         player.comboStep = (step + 1) % 3;
         player.comboResetTimer = 0.78;
-        player.attackCooldown = (isHeavy ? 0.30 : 0.175) / build.fireRateMult;
+        player.attackCooldown = (isHeavy ? 0.32 : 0.21) / build.fireRateMult;
       }
 
       function performPuddleBreakSpike() {
@@ -2431,13 +2616,15 @@
         spikes.push({ x: player.x, y: player.y, dx, dy, len, width: 32, age: 0, life: 0.24 });
 
         let hitAny = false;
+        const spikeBase = Math.round(getBulletDamage(true, false, 0) * 1.25);
         for (const e of enemies) {
           if (e.hp <= 0) continue;
           const relX = e.x - player.x, relY = e.y - player.y;
           const along = relX * dx + relY * dy;
           const across = Math.abs(relX * (-dy) + relY * dx);
           if (along > -10 && along < len + e.r && across < 26 + e.r) {
-            damageEnemy(e, 38, dx, dy, 460, '#67e8f9', true);
+            const cr = rollCrit();
+            damageEnemy(e, Math.round(spikeBase * cr.mult), dx, dy, 460, cr.isCrit ? '#fde047' : '#67e8f9', true);
             createBlob(e.x, e.y, 13, 0.08 * build.massCostMult, e, false);
             spawnSplash(e.x, e.y, dx, dy, 10, 1.05, false);
             hitAny = true;
@@ -2483,7 +2670,7 @@
         const volScale = Math.cbrt(getActiveBodyVolume());
         const power = player.lungePower;
         const slamR = lerp(74, 108, power) * build.lungeRadiusMult * (0.85 + 0.30 * volScale);
-        const dmgBase = lerp(24, 44, power);
+        const dmgBase = (lerp(28, 52, power) + build.castFlatDmg * 0.75) * (1.0 + build.lungeDmgPct);
         const devourThreshold = lerp(32, 50, power) + build.devourThresholdBonus;
 
         shockwaves.push({ x: player.x, y: player.y, r: 12, maxR: slamR * 1.16, age: 0, life: 0.30, thick: lerp(6, 10, power) });
@@ -2507,6 +2694,7 @@
         }
 
         let devoured = false;
+        const roomGoldBonus = Math.floor((currentRoom - 1) / 3);
         for (const e of enemies) {
           if (e.hp <= 0) continue;
           if (dist(player.x, player.y, e.x, e.y) < slamR + e.r) {
@@ -2515,7 +2703,8 @@
             if (canEat) {
               e.hp = 0;
               runKills += 1;
-              const goldGain = e.type === 'golem' ? 12 : (e.type === 'spitter' ? 6 : 4);
+              const dropCount = e.type === 'golem' ? 4 : 2;
+              const goldGain = dropCount * ((e.type === 'crawler' ? 2 : 3) + roomGoldBonus);
               player.gold += goldGain;
               const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
               const healGain = 8 + build.devourHealBonus;
@@ -2524,7 +2713,8 @@
               addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积 · +${goldGain}金!`, '#4ade80', 1.28);
               devoured = true;
             } else {
-              damageEnemy(e, Math.round(dmgBase * volScale), kx, ky, lerp(320, 480, power), '#fde047', power > 0.45);
+              const cr = rollCrit();
+              damageEnemy(e, Math.round(dmgBase * volScale * cr.mult), kx, ky, lerp(320, 480, power), cr.isCrit ? '#fb923c' : '#fde047', cr.isCrit || power > 0.45);
               createBlob(e.x, e.y, 13, 0.075 * build.massCostMult, e, false);
             }
           }
@@ -2604,7 +2794,9 @@
             e.recallHitsThisCast += 1;
             const [toP_x, toP_y] = norm(player.x - e.x, player.y - e.y);
             const isShred = e.recallHitsThisCast >= build.shredThreshold;
-            const ripBase = (b.hasPickaxe ? 44 : 26) * build.recallDmgMult;
+            const hitScale = getRecallHitScale(e.recallHitsThisCast);
+            const cr = rollCrit();
+            const ripBase = (b.hasPickaxe ? 44 : 26) * build.recallDmgMult * hitScale * cr.mult;
             const ripDmg = isShred ? Math.round(ripBase * build.shredBonusMult) : Math.round(ripBase);
 
             if (isShred) {
@@ -2623,7 +2815,7 @@
               e.burnDps = build.recallBurnDps;
             }
 
-            damageEnemy(e, ripDmg, toP_x, toP_y, 290, '#fda4af', true);
+            damageEnemy(e, ripDmg, toP_x, toP_y, 290, cr.isCrit ? '#fde047' : '#fda4af', cr.isCrit || isShred);
             currentRecallDmg += ripDmg;
             spawnSplash(e.x, e.y, toP_x, toP_y, 9, 1.0, false);
 
@@ -2633,7 +2825,7 @@
               for (const other of enemies) {
                 if (other !== e && other.hp > 0 && dist(e.x, e.y, other.x, other.y) < build.ripExplodeRadius + other.r) {
                   const [ox, oy] = norm(other.x - e.x, other.y - e.y);
-                  damageEnemy(other, Math.round(20 * build.recallDmgMult), ox, oy, 160, '#fb923c', false);
+                  damageEnemy(other, Math.round(20 * build.recallDmgMult * hitScale), ox, oy, 160, '#fb923c', false);
                 }
               }
             }
@@ -2927,7 +3119,9 @@
             p.prevX = hitX; p.prevY = hitY;
             p.hitIds.add(e.id);
             const [dx, dy] = norm(p.vx, p.vy);
-            damageEnemy(e, p.dmg, dx, dy, p.isHeavy ? 250 : 120, '#fde68a', p.isHeavy);
+            const cr = rollCrit();
+            const hitDmg = Math.max(1, Math.round(p.dmg * cr.mult));
+            damageEnemy(e, hitDmg, dx, dy, p.isHeavy ? 250 : 120, cr.isCrit ? '#fde047' : '#fef3c7', cr.isCrit || p.isHeavy);
             spawnSplash(hitX, hitY, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
             pushMist(hitX, hitY, 90, dx * 280, dy * 280, 90, 0.35);
             if (p.isHeavy) {
@@ -2952,6 +3146,8 @@
               }
               if (nearest) {
                 p.bouncesLeft -= 1;
+                p.bouncesDone = (p.bouncesDone || 0) + 1;
+                p.dmg = getBulletDamage(p.isHeavy, p.isSplit, p.bouncesDone);
                 const spd = Math.hypot(p.vx, p.vy);
                 const [bx, by] = norm(nearest.x - hitX, nearest.y - hitY);
                 p.vx = bx * spd; p.vy = by * spd;
@@ -2988,7 +3184,7 @@
           }
           if (player.z < 14 && dist(s.x, s.y, player.x, player.y) < s.r + getBodyRadius() - 3) {
             const [kx, ky] = norm(s.vx, s.vy);
-            hurtPlayer(10, kx, ky);
+            hurtPlayer(Math.round(10 * getEnemyDamageScale()), kx, ky);
             enemyShots.splice(i, 1);
           }
         }
@@ -3006,7 +3202,7 @@
             const dxP = player.x - b.x, dyP = player.y - b.y;
             const dToPlayer = Math.hypot(dxP, dyP);
             const [tx, ty] = dToPlayer > 1e-5 ? [dxP / dToPlayer, dyP / dToPlayer] : [1, 0];
-            const spd = 1480 * Math.min(3.2, build.recallSpeedMult) * (b.hasPickaxe ? 1.12 : 1.0);
+            const spd = 1480 * Math.min(STAT_CAPS.recallSpeedMult, build.recallSpeedMult) * (b.hasPickaxe ? 1.12 : 1.0);
             const prevX = b.x, prevY = b.y;
             const absorbDist = getBodyRadius() + 18;
             const stepDist = spd * dt;
@@ -3035,7 +3231,9 @@
                 b.hitEnemies.add(e.id);
                 e.recallHitsThisCast += 1;
                 const isShred = e.recallHitsThisCast >= build.shredThreshold;
-                const baseDmg = (b.hasPickaxe ? 42 : 24) * build.recallDmgMult;
+                const hitScale = getRecallHitScale(e.recallHitsThisCast);
+                const cr = rollCrit();
+                const baseDmg = (b.hasPickaxe ? 42 : 24) * build.recallDmgMult * hitScale * cr.mult;
                 const dmg = isShred ? Math.round(baseDmg * build.shredBonusMult) : Math.round(baseDmg);
                 if (isShred) {
                   e.shredTimer = 3.2;
@@ -3060,7 +3258,7 @@
                   e.burnTimer = 3.0;
                   e.burnDps = build.recallBurnDps;
                 }
-                damageEnemy(e, dmg, tx, ty, 240, isShred ? '#fb7185' : '#fda4af', isShred || b.hasPickaxe);
+                damageEnemy(e, dmg, tx, ty, 240, cr.isCrit ? '#fde047' : (isShred ? '#fb7185' : '#fda4af'), cr.isCrit || isShred || b.hasPickaxe);
                 currentRecallDmg += dmg;
                 spawnSplash(e.x, e.y, tx, ty, b.hasPickaxe ? 9 : 5, 0.9, false);
               }
@@ -3193,7 +3391,8 @@
 
           if (player.z < 12 && dist(e.x, e.y, player.x, player.y) < e.r + getBodyRadius() - 2) {
             const [kx, ky] = norm(player.x - e.x, player.y - e.y);
-            hurtPlayer(e.type === 'golem' ? 14 : 7, kx, ky);
+            const baseContact = e.type === 'golem' ? 14 : 7;
+            hurtPlayer(Math.round(baseContact * getEnemyDamageScale()), kx, ky);
           }
         }
 
@@ -3811,7 +4010,7 @@
 
         document.getElementById('hudBestRecall').textContent = `最高回流: ${bestRecallDmg}`;
         document.getElementById('hudFps').textContent = `${displayedFps} FPS`;
-        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x`;
+        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x · ${build.curseCount}排`;
 
         // Skill Slot 1: Viscous Cast (LMB) + 3-step combo pips + Puddle-Break morph
         const slotCast = document.getElementById('slotCast');
@@ -3823,7 +4022,7 @@
         document.getElementById('pip0').classList.toggle('lit', nextStep >= 0);
         document.getElementById('pip1').classList.toggle('lit', nextStep >= 1);
         document.getElementById('pip2').classList.toggle('lit', nextStep === 2);
-        const castMaxCd = (nextStep === 0 ? 0.30 : 0.175) / build.fireRateMult;
+        const castMaxCd = (nextStep === 0 ? 0.32 : 0.21) / build.fireRateMult;
         document.getElementById('cdCastVeil').style.height = `${clamp((player.attackCooldown / Math.max(0.05, castMaxCd)) * 100, 0, 100).toFixed(0)}%`;
 
         // Skill Slot 2: Hydro-Lunge (Q / RMB) + Charge Bar + Cooldown
