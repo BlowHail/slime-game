@@ -766,6 +766,55 @@
       font-size: 12px;
       color: var(--sk-muted);
     }
+    .death-card {
+      width: 100%;
+      max-width: 420px;
+      padding: 20px 22px;
+      border-radius: 16px;
+      background: linear-gradient(160deg, rgba(36, 16, 24, 0.94), rgba(14, 15, 22, 0.96));
+      border: 1px solid rgba(251, 113, 133, 0.36);
+      box-shadow: 0 14px 44px rgba(0, 0, 0, 0.65), 0 0 32px rgba(244, 63, 94, 0.18);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .death-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      color: #fda4af;
+      letter-spacing: 0.02em;
+    }
+    .death-sub {
+      margin: -6px 0 0;
+      font-size: 12.5px;
+      color: var(--sk-muted);
+    }
+    .death-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      text-align: left;
+    }
+    .death-stat {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .death-stat-k { font-size: 11.5px; color: var(--sk-muted); }
+    .death-stat-v { font-size: 15px; font-weight: 700; color: #fff; }
+    .death-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 9px;
+      margin-top: 2px;
+    }
 
     /* Controls Strip */
     .card {
@@ -1109,6 +1158,36 @@
             <div class="modal-footer">
               <button id="btnReroll" class="btn">刷新词条</button>
               <button id="btnSkipDraft" class="btn">跳过并恢复 18 生命</button>
+            </div>
+          </div>
+
+          <!-- Death / Game Over Modal -->
+          <div id="deathModal" class="modal-overlay hidden">
+            <div class="death-card">
+              <h2 class="death-title">凝胶溃散 · 挑战结束</h2>
+              <p class="death-sub">按 Enter / R 快速重新开局，或保留当前构筑复活重打本房</p>
+              <div class="death-stats">
+                <div class="death-stat">
+                  <span class="death-stat-k">抵达房间</span>
+                  <span id="deathRoom" class="death-stat-v c-purple mono">第 1 房</span>
+                </div>
+                <div class="death-stat">
+                  <span class="death-stat-k">击杀 / 吞噬敌数</span>
+                  <span id="deathKills" class="death-stat-v c-green mono">0</span>
+                </div>
+                <div class="death-stat">
+                  <span class="death-stat-k">最高单次回流</span>
+                  <span id="deathBestRecall" class="death-stat-v c-rose mono">0</span>
+                </div>
+                <div class="death-stat">
+                  <span class="death-stat-k">已构筑词条 / 体积</span>
+                  <span id="deathBuildVol" class="death-stat-v c-cyan mono">0 词条 · 1.10</span>
+                </div>
+              </div>
+              <div class="death-actions">
+                <button id="btnDeathRestart" class="btn btn-primary" type="button">重新开局 (R)</button>
+                <button id="btnDeathRevive" class="btn btn-accent" type="button">保留 Build 复活重打本房</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1630,7 +1709,12 @@
 
       let time = 0;
       let hitstop = 0;
+      let hitstopCooldown = 0;
+      let recallShredHitstopDone = false;
       let pausedForDraft = false;
+      let deathModalShown = false;
+      let deathOverlayTimer = 0;
+      let runKills = 0;
       let currentRoom = 1;
       let roomClearDelay = 0;
       let currentChoices = [];
@@ -1639,6 +1723,12 @@
       let currentRecallDmg = 0;
       let recallBannerTimer = 0;
 
+      function triggerHitstop(dur, cd = 0.24, bypassCd = false) {
+        if (!bypassCd && hitstopCooldown > 0) return;
+        hitstop = Math.max(hitstop, Math.min(0.046, dur));
+        hitstopCooldown = Math.max(hitstopCooldown, cd);
+      }
+
       let fpsFrames = 0, fpsAccum = 0, displayedFps = 60;
 
       const player = {
@@ -1646,6 +1736,7 @@
         vx: 0, vy: 0, vz: 0,
         aimX: 1, aimY: 0,
         hp: 100, maxHp: 100,
+        dead: false,
         baseVolume: 1.1,
         extraVolume: 0,
         squashX: 1, squashY: 1,
@@ -1968,17 +2059,74 @@
         }
       }
 
+      function openDeathModal() {
+        deathModalShown = true;
+        document.getElementById('deathRoom').textContent = `第 ${currentRoom} 房`;
+        document.getElementById('deathKills').textContent = `${runKills}`;
+        document.getElementById('deathBestRecall').textContent = `${bestRecallDmg}`;
+        const totalStacks = build.owned.reduce((acc, o) => acc + o.stacks, 0);
+        document.getElementById('deathBuildVol').textContent = `${totalStacks} 词条 · ${getBaseTotalVolume().toFixed(2)}`;
+        document.getElementById('deathModal').classList.remove('hidden');
+      }
+
+      function reviveCurrentRoom() {
+        player.dead = false;
+        deathModalShown = false;
+        deathOverlayTimer = 0;
+        pausedForDraft = false;
+        document.getElementById('deathModal').classList.add('hidden');
+        document.getElementById('upgradeModal').classList.add('hidden');
+        player.x = WORLD_W * 0.36;
+        player.y = WORLD_H * 0.5;
+        player.z = 0;
+        player.vx = player.vy = player.vz = 0;
+        player.hp = player.maxHp;
+        player.invulnTimer = 1.2;
+        player.state = 'Normal';
+        player.comboStep = 0;
+        player.puddleCooldown = 0;
+        player.attackCooldown = 0;
+        player.lungeCooldown = 0;
+        player.recallCooldown = 0;
+        player.coil = 0;
+        player.pickaxeOut = false;
+        mouse.leftDown = false;
+        mouse.rightDown = false;
+        lungeCharging = false;
+        lungeHoldTime = 0;
+        hitstop = 0;
+        hitstopCooldown = 0;
+        projectiles.length = 0;
+        enemyShots.length = 0;
+        blobs.length = 0;
+        spikes.length = 0;
+        droplets.length = 0;
+        shockwaves.length = 0;
+        cores.length = 0;
+        floatTexts.length = 0;
+        spawnRoomWave(currentRoom);
+        addText(player.x, player.y - 36, '凝胶重组!', '#6ee7b7', 1.25);
+      }
+
       function resetAll() {
         build = createBaseBuild();
         currentRoom = 1;
+        runKills = 0;
         pausedForDraft = false;
+        player.dead = false;
+        deathModalShown = false;
+        deathOverlayTimer = 0;
+        hitstop = 0;
+        hitstopCooldown = 0;
         document.getElementById('upgradeModal').classList.add('hidden');
+        document.getElementById('deathModal').classList.add('hidden');
         player.x = WORLD_W * 0.36;
         player.y = WORLD_H * 0.5;
         player.z = 0;
         player.vx = player.vy = player.vz = 0;
         player.maxHp = 100;
         player.hp = 100;
+        player.invulnTimer = 0;
         player.extraVolume = 0;
         player.state = 'Normal';
         player.comboStep = 0;
@@ -2079,6 +2227,7 @@
         );
 
         if (enemy.hp <= 0) {
+          runKills += 1;
           cores.push({
             x: enemy.x, y: enemy.y,
             vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 120,
@@ -2099,19 +2248,36 @@
       }
 
       function hurtPlayer(rawDmg, knockX, knockY) {
-        if (player.invulnTimer > 0 || player.state === 'Puddle' || player.state === 'Lunge') return;
+        if (player.dead || player.invulnTimer > 0 || player.state === 'Puddle' || player.state === 'Lunge') return;
         const dmg = Math.max(1, Math.round(rawDmg * build.dmgTakenMult));
-        player.hp = Math.max(1, player.hp - dmg);
+        player.hp = Math.max(0, player.hp - dmg);
         player.invulnTimer = 0.62;
         player.vx += knockX * 320;
         player.vy += knockY * 320;
         addText(player.x, player.y - 32, `-${dmg}`, '#f87171', 1.12);
         addShake(6.5);
+
+        if (player.hp <= 0) {
+          player.dead = true;
+          deathOverlayTimer = 0.55;
+          mouse.leftDown = false;
+          mouse.rightDown = false;
+          lungeCharging = false;
+          lungeHoldTime = 0;
+          player.puddleHeld = false;
+          player.state = 'Normal';
+          spawnSplash(player.x, player.y, 0, -1, 28, 1.35, true);
+          shockwaves.push({ x: player.x, y: player.y, r: 10, maxR: 135, age: 0, life: 0.38, thick: 7 });
+          pushMist(player.x, player.y, 260, 0, 0, 520, 0.72);
+          addText(player.x, player.y - 44, '凝胶溃散!', '#fb7185', 1.45);
+          addShake(14);
+          triggerHitstop(0.045, 0.4, true);
+        }
       }
 
       // --- COMBAT ACTIONS ---
       function performSlimeCast() {
-        if (pausedForDraft || player.attackCooldown > 0 || player.state === 'Lunge' || lungeCharging) return;
+        if (pausedForDraft || player.dead || player.attackCooldown > 0 || player.state === 'Lunge' || lungeCharging) return;
 
         if (player.state === 'Puddle') {
           performPuddleBreakSpike();
@@ -2212,7 +2378,7 @@
         player.wobble = 0.55;
         player.attackCooldown = 0.28 / build.fireRateMult;
         if (hitAny) {
-          hitstop = 0.046;
+          triggerHitstop(0.042, 0.24);
           addShake(7.5);
           addText(player.x, player.y - 38, '破滩突刺!', '#67e8f9', 1.15);
         }
@@ -2220,7 +2386,7 @@
       }
 
       function performHydroLunge(chargePower) {
-        if (pausedForDraft || player.state === 'Lunge' || player.lungeCooldown > 0) return;
+        if (pausedForDraft || player.dead || player.state === 'Lunge' || player.lungeCooldown > 0) return;
         if (player.state === 'Puddle') endPuddle();
 
         const power = clamp(chargePower, 0, 1);
@@ -2274,6 +2440,7 @@
             const canEat = (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= devourThreshold;
             if (canEat) {
               e.hp = 0;
+              runKills += 1;
               const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
               const healGain = 8 + build.devourHealBonus;
               player.extraVolume = Math.min(2.6, player.extraVolume + volGain);
@@ -2297,14 +2464,14 @@
             devoured = true;
           }
         }
-        if (devoured) { hitstop = 0.052; syncBuildPanel(); }
+        if (devoured) { triggerHitstop(0.044, 0.26); syncBuildPanel(); }
         player.state = 'Normal';
         player.lungeCooldown = 0.52 * build.lungeCdMult;
         player.attackCooldown = 0.14;
       }
 
       function performJump() {
-        if (pausedForDraft || player.z > 0.5 || player.state === 'Lunge') return;
+        if (pausedForDraft || player.dead || player.z > 0.5 || player.state === 'Lunge') return;
         if (player.state === 'Puddle') endPuddle();
         player.vz = 360;
         player.squashX = 0.78;
@@ -2313,7 +2480,7 @@
       }
 
       function startPuddle() {
-        if (pausedForDraft || player.state === 'Puddle' || player.state === 'Lunge' || player.puddleCooldown > 0 || player.z > 4) return;
+        if (pausedForDraft || player.dead || player.state === 'Puddle' || player.state === 'Lunge' || player.puddleCooldown > 0 || player.z > 4) return;
         let dx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
         let dy = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
         if (dx === 0 && dy === 0) [dx, dy] = norm(mouse.x - player.x, mouse.y - player.y);
@@ -2337,7 +2504,7 @@
       }
 
       function triggerRecall() {
-        if (pausedForDraft || player.recallCooldown > 0) return;
+        if (pausedForDraft || player.dead || player.recallCooldown > 0) return;
         const recallable = blobs.filter(b => !b.recalling);
         if (recallable.length === 0) {
           shockwaves.push({ x: player.x, y: player.y, r: 90, maxR: 12, age: 0, life: 0.22, thick: 4, inward: true });
@@ -2348,7 +2515,11 @@
 
         player.recallCooldown = 0.42 * build.recallCdMult;
         currentRecallDmg = 0;
-        for (const e of enemies) e.recallHitsThisCast = 0;
+        recallShredHitstopDone = false;
+        for (const e of enemies) {
+          e.recallHitsThisCast = 0;
+          e.shredAnnouncedThisCast = false;
+        }
 
         for (const b of recallable) {
           if (b.attachedEnemy && b.attachedEnemy.hp > 0) {
@@ -2362,7 +2533,10 @@
 
             if (isShred) {
               e.shredTimer = 3.2;
-              addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
+              if (!e.shredAnnouncedThisCast) {
+                e.shredAnnouncedThisCast = true;
+                addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
+              }
             }
             if (build.recallStunSec > 0) {
               e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
@@ -2398,7 +2572,9 @@
         shockwaves.push({ x: player.x, y: player.y, r: 160, maxR: 16, age: 0, life: 0.28, thick: 5, inward: true });
         pushMist(player.x, player.y, 320, 0, 0, -480, 0.20);
         addShake(5.0);
-        hitstop = Math.max(hitstop, 0.030);
+        // Scale down pull hitstop on huge blob counts so late-game recalls stay buttery smooth
+        const pullHitstop = recallable.length > 14 ? 0.016 : 0.026;
+        triggerHitstop(pullHitstop, 0.30);
       }
 
       function fireSpineBurst() {
@@ -2421,8 +2597,9 @@
 
       // --- UPDATE LOOP ---
       function update(dt) {
-        if (pausedForDraft) return;
+        if (pausedForDraft || deathModalShown) return;
         time += dt;
+        if (hitstopCooldown > 0) hitstopCooldown = Math.max(0, hitstopCooldown - dt);
         if (hitstop > 0) {
           hitstop = Math.max(0, hitstop - dt);
           return;
@@ -2434,6 +2611,27 @@
           shake.mag *= Math.exp(-dt * 24);
         } else {
           shake.x = shake.y = shake.mag = 0;
+        }
+
+        // Death dissolution animation -> pop Game Over modal after brief splatter
+        if (player.dead) {
+          for (let i = spikes.length - 1; i >= 0; i--) { spikes[i].age += dt; if (spikes[i].age >= spikes[i].life) spikes.splice(i, 1); }
+          for (let i = shockwaves.length - 1; i >= 0; i--) { shockwaves[i].age += dt; if (shockwaves[i].age >= shockwaves[i].life) shockwaves.splice(i, 1); }
+          for (let i = droplets.length - 1; i >= 0; i--) {
+            const d = droplets[i]; d.age += dt;
+            if (d.age >= d.life) { droplets.splice(i, 1); continue; }
+            d.vx *= Math.exp(-dt * 6.5); d.vy *= Math.exp(-dt * 6.5);
+            d.x += d.vx * dt; d.y += d.vy * dt;
+          }
+          for (let i = floatTexts.length - 1; i >= 0; i--) {
+            const ft = floatTexts[i]; ft.age += dt;
+            ft.y += ft.vy * dt; ft.vy *= Math.exp(-dt * 3.5);
+            if (ft.age >= ft.life) floatTexts.splice(i, 1);
+          }
+          updateMist(dt, time);
+          deathOverlayTimer -= dt;
+          if (deathOverlayTimer <= 0 && !deathModalShown) openDeathModal();
+          return;
         }
 
         player.puddleCooldown = Math.max(0, player.puddleCooldown - dt);
@@ -2611,7 +2809,11 @@
               damageEnemy(e, p.dmg, dx, dy, p.isHeavy ? 250 : 120, '#fde68a', p.isHeavy);
               spawnSplash(p.x, p.y, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
               pushMist(p.x, p.y, 90, dx * 280, dy * 280, 90, 0.35);
-              hitstop = Math.max(hitstop, p.isHeavy ? 0.030 : 0.014);
+              if (p.isHeavy) {
+                triggerHitstop(0.022, 0.24);
+              } else if (build.fireRateMult <= 1.35 && blobs.length <= 8) {
+                triggerHitstop(0.012, 0.24);
+              }
               addShake(p.isHeavy ? 4.8 : 2.1);
 
               // Stick a blob on hit enemy
@@ -2717,9 +2919,18 @@
                 const dmg = isShred ? Math.round(baseDmg * build.shredBonusMult) : Math.round(baseDmg);
                 if (isShred) {
                   e.shredTimer = 3.2;
-                  addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
-                  hitstop = Math.max(hitstop, 0.040);
-                  addShake(8.0);
+                  if (!e.shredAnnouncedThisCast) {
+                    e.shredAnnouncedThisCast = true;
+                    addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
+                  }
+                  if (!recallShredHitstopDone) {
+                    recallShredHitstopDone = true;
+                    // Keep early-game shred punchy; avoid choppy freeze-frames when 18+ blobs swarm back
+                    if (blobs.length <= 18) {
+                      triggerHitstop(0.030, 0.30);
+                    }
+                    addShake(7.5);
+                  }
                 }
                 if (build.recallStunSec > 0) {
                   e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
@@ -2998,6 +3209,7 @@
       }
 
       function drawPlayer(preset) {
+        if (player.dead) return;
         const baseR = getBodyRadius();
         const isPuddle = player.state === 'Puddle';
         const spd = Math.hypot(player.vx, player.vy);
@@ -3533,7 +3745,8 @@
           }
         }
 
-        const stateLabel = pausedForDraft ? '三选一构筑'
+        const stateLabel = player.dead ? '凝胶溃散'
+          : pausedForDraft ? '三选一构筑'
           : player.state === 'Puddle' ? '化滩无敌'
           : player.state === 'Lunge' ? '蓄压扑砸'
           : player.z > 2 ? '滞空跳跃'
@@ -3607,7 +3820,7 @@
           if (!z.el) continue;
           let target = 1.0;
 
-          if (pausedForDraft) {
+          if (pausedForDraft || deathModalShown) {
             target = 0.20;
           } else if (config.hudAutoFade && z.rect) {
             const r = z.rect;
@@ -3655,7 +3868,7 @@
       viewportBox.addEventListener('pointerenter', () => { mouse.inside = true; });
       viewportBox.addEventListener('pointerleave', () => { mouse.inside = false; });
       canvas.addEventListener('pointerdown', (e) => {
-        if (pausedForDraft) return;
+        if (pausedForDraft || player.dead) return;
         updateMousePos(e);
         if (e.button === 0) {
           mouse.leftDown = true;
@@ -3697,6 +3910,11 @@
       });
 
       window.addEventListener('keydown', (e) => {
+        if (deathModalShown) {
+          if (e.code === 'KeyR' || e.code === 'Enter') resetAll();
+          return;
+        }
+        if (player.dead) return;
         if (pausedForDraft) {
           if (e.code === 'Digit1') selectDraftChoice(0);
           else if (e.code === 'Digit2') selectDraftChoice(1);
@@ -3749,12 +3967,17 @@
         btn.addEventListener('click', () => { config.mimic = btn.dataset.mimic; player.pickaxeOut = false; syncButtonStates(); });
       });
 
-      document.getElementById('btnDraftNow').addEventListener('click', () => openDraftModal(false));
+      document.getElementById('btnDraftNow').addEventListener('click', () => {
+        if (!player.dead) openDraftModal(false);
+      });
       document.getElementById('btnNextWave').addEventListener('click', () => {
+        if (player.dead) { reviveCurrentRoom(); return; }
         if (pausedForDraft) closeDraftModal(false);
         currentRoom += 1;
         spawnRoomWave(currentRoom);
       });
+      document.getElementById('btnDeathRestart').addEventListener('click', resetAll);
+      document.getElementById('btnDeathRevive').addEventListener('click', reviveCurrentRoom);
       document.getElementById('btnToggleAI').addEventListener('click', (e) => {
         config.aiEnabled = !config.aiEnabled;
         e.target.textContent = `敌人AI: ${config.aiEnabled ? '开启' : '木桩'}`;
