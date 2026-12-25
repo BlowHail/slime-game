@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V7.1（上限上调 + 本局结算）</title>
+  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V8.0（数值重平衡 + 每 5 房 Boss 机制战）</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffe69a'/%3E%3Cstop offset='55%25' stop-color='%23f97316'/%3E%3Cstop offset='100%25' stop-color='%239a3412'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cellipse cx='32' cy='38' rx='26' ry='20' fill='url(%23g)' stroke='%23fff2c6' stroke-width='3'/%3E%3Cellipse cx='23' cy='30' rx='7' ry='3.5' fill='%23ffffff' fill-opacity='0.8' transform='rotate(-22 23 30)'/%3E%3C/svg%3E" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -211,6 +211,187 @@
       text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
       font-variant-numeric: tabular-nums;
     }
+    .bar-shield {
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      background: linear-gradient(90deg, rgba(56, 189, 248, 0.72), rgba(186, 230, 253, 0.92));
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+      z-index: 1;
+      transition: width 0.12s ease;
+    }
+    .btn-boss {
+      border-color: rgba(244, 63, 94, 0.55) !important;
+      background: linear-gradient(135deg, rgba(190, 18, 60, 0.34), rgba(127, 29, 29, 0.44)) !important;
+      color: #fecdd3 !important;
+    }
+    .btn-boss:hover {
+      border-color: rgba(251, 113, 133, 0.88) !important;
+      box-shadow: 0 0 16px rgba(244, 63, 94, 0.35);
+    }
+    /* Top-Center Permanent Boss Health Bar HUD */
+    .boss-hud {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(470px, calc(100% - 340px));
+      min-width: 260px;
+      padding: 7px 12px 8px;
+      border-radius: 13px;
+      background: linear-gradient(180deg, rgba(24, 10, 18, 0.82), rgba(10, 8, 16, 0.90));
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(244, 63, 94, 0.45);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 22px rgba(244, 63, 94, 0.22);
+      pointer-events: none;
+      z-index: 9;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .boss-hud.hidden {
+      display: none !important;
+    }
+    .boss-hud.phase-2 {
+      border-color: rgba(251, 146, 60, 0.78);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.6), 0 0 26px rgba(249, 115, 22, 0.32);
+    }
+    .boss-hud.exec-ready {
+      border-color: rgba(74, 222, 128, 0.88);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.6), 0 0 26px rgba(74, 222, 128, 0.40);
+    }
+    .boss-hud-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+    .boss-hud-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .boss-badge {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      padding: 2px 6px;
+      border-radius: 99px;
+      background: rgba(244, 63, 94, 0.25);
+      border: 1px solid rgba(251, 113, 133, 0.55);
+      color: #fda4af;
+      flex-shrink: 0;
+    }
+    .boss-hud.phase-2 .boss-badge {
+      background: rgba(249, 115, 22, 0.28);
+      border-color: rgba(251, 146, 60, 0.72);
+      color: #fed7aa;
+    }
+    .boss-name {
+      font-size: 13px;
+      font-weight: 800;
+      color: #fff1f2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .boss-hp-num {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fecdd3;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .boss-hp-track {
+      position: relative;
+      height: 12px;
+      border-radius: 99px;
+      background: rgba(0, 0, 0, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .boss-hp-trail {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      background: linear-gradient(90deg, #fdba74, #fde047);
+      opacity: 0.85;
+      transition: width 0.28s ease-out;
+    }
+    .boss-hp-fill {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      background: linear-gradient(90deg, #be123c, #f43f5e, #fb7185);
+      transition: width 0.07s linear;
+    }
+    .boss-hud.phase-2 .boss-hp-fill {
+      background: linear-gradient(90deg, #c2410c, #f97316, #fbbf24);
+    }
+    .boss-hud.exec-ready .boss-hp-fill {
+      background: linear-gradient(90deg, #15803d, #22c55e, #86efac);
+    }
+    .boss-phase-tick {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.65);
+      z-index: 3;
+    }
+    .boss-exec-tick {
+      position: absolute;
+      left: 10%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(74, 222, 128, 0.72);
+      z-index: 3;
+    }
+    .boss-sub-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 5px;
+      font-size: 11px;
+    }
+    .boss-status-text {
+      color: #fde68a;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .boss-sub-track {
+      width: 110px;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .boss-sub-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+      transition: width 0.08s linear;
+    }
+    .boss-next-warn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fecdd3;
+      background: rgba(190, 18, 60, 0.30);
+      border: 1px solid rgba(251, 113, 133, 0.55);
+    }
+    .boss-next-warn.hidden { display: none !important; }
     .sub-bars-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1083,11 +1264,12 @@
     <!-- Header -->
     <div class="header">
       <div>
-        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V7.1</h1>
-        <p class="subtitle">上限全面上调（射速4.5x / 黏液36 / 分裂11 / 弹跳5 / 暴击85%）· 主动/死亡共用本局结算总览</p>
+        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V8.0</h1>
+        <p class="subtitle">全流派数值重平衡（百分比吞噬 / 护盾生存 / 贴脸分裂递减）· 每 5 房专属 Boss 机制战与终结吞噬</p>
       </div>
       <div class="toolbar">
         <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
+        <button id="btnJumpBoss" class="btn btn-boss">☠ 挑战 Boss 房</button>
         <button id="btnNextWave" class="btn btn-primary">下一波敌群</button>
         <button id="btnToggleAI" class="btn">敌人AI: 开启</button>
         <button id="btnSettleNow" class="btn">本局结算 (Esc)</button>
@@ -1107,9 +1289,10 @@
             <div class="status-panel">
               <div class="hp-bar-wrap">
                 <div id="barHpFill" class="bar-fill bar-hp" style="width:100%"></div>
+                <div id="barShieldFill" class="bar-shield" style="width:0%"></div>
                 <div class="hp-bar-overlay mono">
                   <span>HP</span>
-                  <span><span id="hudHp">100</span> / <span id="hudMaxHp">100</span></span>
+                  <span><span id="hudHp">100</span> / <span id="hudMaxHp">100</span><span id="hudShieldTag" style="color:#7dd3fc"></span></span>
                 </div>
               </div>
               <div class="sub-bars-grid">
@@ -1136,6 +1319,27 @@
               <span id="hudRoomStatus">剩余 <span id="hudEnemies" class="c-rose">0</span> 敌</span>
               <span class="sep">·</span>
               <span>金币 <span id="hudGold" class="c-amber">0</span></span>
+            </div>
+          </div>
+
+          <!-- Top-Center: Permanent Boss Health & Mechanic Bar -->
+          <div id="bossHud" class="boss-hud hidden" aria-label="Boss 血条">
+            <div class="boss-hud-head">
+              <div class="boss-hud-title-wrap">
+                <span id="bossBadge" class="boss-badge mono">BOSS · 5F</span>
+                <span id="bossName" class="boss-name">晶甲掘岩者</span>
+              </div>
+              <span id="bossHpNum" class="boss-hp-num mono">0 / 0</span>
+            </div>
+            <div class="boss-hp-track">
+              <div id="bossHpTrail" class="boss-hp-trail" style="width:100%"></div>
+              <div id="bossHpFill" class="boss-hp-fill" style="width:100%"></div>
+              <div class="boss-phase-tick" title="50% 二阶段狂暴"></div>
+              <div class="boss-exec-tick" title="10% 核心裸露 · Q 扑砸终结吞噬"></div>
+            </div>
+            <div class="boss-sub-row">
+              <span id="bossStatusText" class="boss-status-text">晶壳护盾激活 · 挂黏液按 E 绞杀破甲</span>
+              <div class="boss-sub-track"><div id="bossSubFill" class="boss-sub-fill"></div></div>
             </div>
           </div>
 
@@ -1253,6 +1457,7 @@
           <div id="upgradeModal" class="modal-overlay hidden">
             <div class="modal-head">
               <h2 class="modal-title" id="modalTitle">房间清空 · 选择吞噬进化晶核</h2>
+              <div id="bossNextWarn" class="boss-next-warn hidden">⚠ 下一房为领主 BOSS 战 · 请优先补强破甲或生存词条</div>
               <div class="modal-sub-row">
                 <span id="modalSub">点击卡片或按 1 / 2 / 3 快选（发光边框 = 强力质变 / 构筑协同）</span>
                 <div class="mode-switch" role="group" aria-label="描述模式">
@@ -1546,7 +1751,7 @@
         hudAutoFade: true
       };
 
-      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V7.1: Additive Buckets + Raised Ceilings) ---
+      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V8.0: Rebalanced Multipliers + Boss Rooms) ---
       const STAT_CAPS = {
         fireRateMult: 4.50,
         projSpeedMult: 2.80,
@@ -1556,9 +1761,9 @@
         projBounces: 5,
         recallSpeedMult: 2.80,
         critChance: 0.85,
-        critDmgMult: 3.80,
+        critDmgMult: 3.40,
         minCdMult: 0.35,
-        maxGlobalVolBonus: 3.50
+        maxGlobalVolBonus: 2.60
       };
 
       function createBaseBuild() {
@@ -1606,6 +1811,7 @@
           lungeRadiusMult: 1.0,
           lungeDmgPct: 0.0,
           devourThresholdBonus: 0,
+          devourPctBonus: 0.0,
           devourCanEatGolem: false,
           devourHealBonus: 0,
           devourVolBonus: 0.0,
@@ -1618,7 +1824,10 @@
           puddleDmgMult: 1.0,
           puddleDoubleCoat: false,
 
-          // 5. Global & Curse Trade-offs
+          // 5. Defense / Sustain & Global Trade-offs
+          bonusMaxHp: 0,
+          invulnBonus: 0.0,
+          shieldPerTrigger: 0,
           volumeDmgPerUnit: 0.0,
           moveSpeedMult: 1.0,
           maxHpMult: 1.0,
@@ -1663,7 +1872,7 @@
         const after = 1.0 + b.fireRateBonus;
         if (after > STAT_CAPS.fireRateMult) {
           const overflow = after - Math.max(before, STAT_CAPS.fireRateMult);
-          if (overflow > 0) b.castDmgPct += overflow * 0.85;
+          if (overflow > 0) b.castDmgPct += overflow * 0.45;
         }
       }
 
@@ -1673,11 +1882,11 @@
         // 1. 子弹直伤 / 暴击 / 射流类（全新补齐子弹直伤流派）
         {
           id: 'dense_gel', cat: 'cast', catLabel: '子弹直伤', tier: 'common', name: '致密酸胶',
-          short: '子弹基础伤 +6 · 子弹伤 +20%',
-          pos: '甩胶子弹基础伤害 +6，且所有甩胶直伤 +20%（同乘区加算，稳定放大连射 DPS）。',
+          short: '子弹基础伤 +5 · 子弹伤 +16%',
+          pos: '甩胶子弹基础伤害 +5，且所有甩胶直伤 +16%（同步惠及扑砸与化滩基础伤）。',
           synergyWith: ['rapid_gland', 'crystal_crit', 'heavy_split', 'curse_acid_core'],
           maxStacks: 7,
-          apply(b) { b.castFlatDmg += 6; b.castDmgPct += 0.20; }
+          apply(b) { b.castFlatDmg += 5; b.castDmgPct += 0.16; }
         },
         {
           id: 'hyper_pressure', cat: 'cast', catLabel: '子弹直伤', tier: 'rare', name: '超压喷射',
@@ -1781,11 +1990,11 @@
         },
         {
           id: 'abyss_maw', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'rare', name: '巨口吞噬',
-          short: '范围 +25% · 斩杀线 +30 · 可吞魔像',
-          pos: '扑砸范围 +25%、直接吞噬斩杀线 +30 血量，且可直接一口吞噬残血重甲魔像！',
+          short: '范围 +25% · 吞噬线 +8%最大血 · 可吞魔像',
+          pos: '扑砸范围 +25%、直接吞噬斩杀线额外 +8% 目标最大生命（+25 固定值），可吞重甲魔像，后期依然强力！',
           synergyWith: ['digest_regen', 'curse_titan', 'spring_coil'],
           maxStacks: 3,
-          apply(b) { b.lungeRadiusBonus += 0.25; b.devourThresholdBonus += 30; b.devourCanEatGolem = true; }
+          apply(b) { b.lungeRadiusBonus += 0.25; b.devourPctBonus += 0.08; b.devourThresholdBonus += 25; b.devourCanEatGolem = true; }
         },
         {
           id: 'digest_regen', cat: 'lunge', catLabel: '扑砸 / 吞噬', tier: 'common', name: '消化再生',
@@ -1803,19 +2012,43 @@
           maxStacks: 3,
           apply(b) { b.lungeRingBlobs += 4; }
         },
+        {
+          id: 'gel_carapace', cat: 'lunge', catLabel: '生存 / 韧性', tier: 'common', name: '弹韧胶甲',
+          short: '生命上限 +25 · 立刻回 25 血 · 无敌帧 +0.18s',
+          pos: '凝胶外壳增厚：最大生命 +25 并立刻回复 25 生命，受击无敌时间延长 0.18 秒，对抗 Boss 高压连招核心生存卡。',
+          synergyWith: ['viscous_barrier', 'curse_dragonblood', 'curse_acid_core'],
+          maxStacks: 5,
+          apply(b) {
+            b.bonusMaxHp += 25;
+            b.invulnBonus += 0.18;
+            player.maxHp = Math.max(45, Math.round((100 + b.bonusMaxHp) * b.maxHpMult));
+            player.hp = Math.min(player.maxHp, player.hp + 25);
+          }
+        },
+        {
+          id: 'viscous_barrier', cat: 'recall', catLabel: '生存 / 护盾', tier: 'rare', name: '粘性护膜',
+          short: '开房与回抽≥5团获得 +18 护盾',
+          pos: '进入新房或单次 E 键回抽至少 5 团黏液时，生成 18 点凝胶护盾（上限 50% 最大生命），优先抵消致命伤害。',
+          synergyWith: ['gel_carapace', 'blob_capacity', 'siphon_recall', 'curse_dragonblood'],
+          maxStacks: 3,
+          apply(b) {
+            b.shieldPerTrigger += 18;
+            player.shield = Math.min(Math.round(player.maxHp * 0.5), player.shield + 18);
+          }
+        },
 
         // 4. 体积与排异代价类（高收益高风险，最高叠 3 层）
         {
           id: 'curse_acid_core', cat: 'reject', catLabel: '直伤 · 排异', tier: 'epic', name: '强酸蚀核', curse: true,
-          short: '子弹基础伤 +12 · 暴击率 +16%',
+          short: '子弹基础伤 +10 · 暴击率 +14%',
           shortNeg: '代价：受伤 +18%',
-          pos: '甩胶子弹获得强酸腐蚀质核：基础伤害 +12、暴击率 +16%，直伤射流终极质变！',
+          pos: '甩胶子弹获得强酸腐蚀质核：基础伤害 +10、暴击率 +14%，直伤射流终极质变！',
           neg: '排异代价：凝胶外壳变脆，受到敌人攻击时承受伤害 +18%。',
           synergyWith: ['dense_gel', 'crystal_crit', 'hyper_pressure', 'rapid_gland'],
           maxStacks: 3,
           apply(b) {
-            b.castFlatDmg += 12;
-            b.critChance += 0.16;
+            b.castFlatDmg += 10;
+            b.critChance += 0.14;
             b.dmgTakenMult += 0.18;
             b.curseCount += 1;
           }
@@ -1832,7 +2065,7 @@
             b.volumeDmgPerUnit += 0.28;
             b.moveSpeedMult = Math.max(0.72, b.moveSpeedMult - 0.10);
             b.curseCount += 1;
-            player.extraVolume = Math.min(3.2, player.extraVolume + 0.35);
+            player.extraVolume = Math.min(2.9, player.extraVolume + 0.35);
           }
         },
         {
@@ -1864,7 +2097,7 @@
             b.recallBurnDps += 22;
             b.maxHpMult = Math.max(0.55, b.maxHpMult - 0.18);
             b.curseCount += 1;
-            player.maxHp = Math.max(45, Math.round(100 * b.maxHpMult));
+            player.maxHp = Math.max(45, Math.round((100 + b.bonusMaxHp) * b.maxHpMult));
             player.hp = Math.min(player.hp, player.maxHp);
           }
         },
@@ -1999,7 +2232,19 @@
       let recallBannerTimer = 0;
 
       function getRerollCost() {
-        return 8 + draftRerollsUsed * 4;
+        const base = 10 + (currentRoom - 1) * 3;
+        const step = 6 + Math.floor(currentRoom * 0.8);
+        return Math.round(base + draftRerollsUsed * step);
+      }
+
+      const bossHazards = [];
+      let bossHpTrailPct = 100;
+      let lastClearedWasBoss = false;
+      function isBossRoom(roomNum) {
+        return roomNum > 0 && roomNum % 5 === 0;
+      }
+      function getActiveBoss() {
+        return enemies.find(e => e.isBoss && e.hp > 0) || null;
       }
 
       function triggerHitstop(dur, cd = 0.24, bypassCd = false) {
@@ -2015,6 +2260,7 @@
         vx: 0, vy: 0, vz: 0,
         aimX: 1, aimY: 0,
         hp: 100, maxHp: 100,
+        shield: 0,
         gold: 0,
         dead: false,
         baseVolume: 1.1,
@@ -2061,9 +2307,10 @@
       const floatTexts = [];
 
       function spawnCoins(enemy) {
+        if (enemy.type === 'boss_egg' || enemy.type === 'boss_clone') return;
         const roomGoldBonus = Math.floor((currentRoom - 1) / 3);
-        const dropCount = enemy.type === 'golem' ? 4 : 2;
-        const coinVal = (enemy.type === 'crawler' ? 2 : 3) + roomGoldBonus;
+        const dropCount = enemy.isBoss ? 14 : (enemy.type === 'golem' ? 4 : 2);
+        const coinVal = enemy.isBoss ? (8 + roomGoldBonus * 2) : ((enemy.type === 'crawler' ? 2 : 3) + roomGoldBonus);
         for (let k = 0; k < dropCount; k++) {
           const ang = (k / dropCount) * Math.PI * 2 + Math.random() * 1.2;
           const spd = 95 + Math.random() * 110;
@@ -2129,7 +2376,15 @@
         return { isCrit, mult: isCrit ? build.critDmgMult : 1.0 };
       }
       function getEnemyDamageScale() {
-        return Math.min(2.5, 1.0 + (currentRoom - 1) * 0.08);
+        return Math.min(2.4, 1.0 + (currentRoom - 1) * 0.075);
+      }
+      function getDevourThreshold(enemy, power = 0.5) {
+        if (enemy.type === 'boss_egg') return enemy.maxHp + 9999;
+        if (enemy.isBoss) return Math.round(enemy.maxHp * 0.10);
+        if (enemy.type === 'boss_clone') return 0;
+        const pct = 0.20 + build.devourPctBonus;
+        const flat = lerp(28, 46, power) + build.devourThresholdBonus;
+        return Math.round(enemy.maxHp * pct + flat);
       }
 
       // --- ROOM & WAVE SYSTEM ---
@@ -2170,10 +2425,110 @@
         }
       }
 
+      function spawnBoss(roomNum) {
+        const tier = Math.max(1, Math.floor(roomNum / 5));
+        const kindIndex = (tier - 1) % 3;
+        const kinds = ['juggernaut', 'prism_queen', 'dragon_core'];
+        const bossKind = kinds[kindIndex];
+        const r = Math.max(0, roomNum - 1);
+        const hpScale = 1.0 + r * 0.30 + r * r * 0.045;
+        const baseHpMap = { juggernaut: 1650, prism_queen: 1850, dragon_core: 2100 };
+        const nameMap = {
+          juggernaut: '晶甲掘岩者 · 巴尔克',
+          prism_queen: '母巢织晶者 · 赛拉',
+          dragon_core: '深渊龙血噬核 · 尼德'
+        };
+        const hp = Math.round(baseHpMap[bossKind] * hpScale * (tier > 3 ? (1 + (tier - 3) * 0.22) : 1));
+        bossHpTrailPct = 100;
+        const boss = {
+          id: Math.random(),
+          type: 'boss',
+          isBoss: true,
+          bossKind,
+          bossName: nameMap[bossKind],
+          bossTier: tier,
+          phase: 1,
+          phaseInvuln: 0,
+          x: WORLD_W * 0.72,
+          y: WORLD_H * 0.5,
+          vx: 0, vy: 0,
+          r: bossKind === 'juggernaut' ? 46 : (bossKind === 'prism_queen' ? 42 : 44),
+          hp, maxHp: hp,
+          speed: bossKind === 'juggernaut' ? 98 : (bossKind === 'prism_queen' ? 88 : 108),
+          flash: 0, coatCount: 0,
+          aiTimer: 1.5,
+          windup: 0, chargeDirX: -1, chargeDirY: 0, charging: 0,
+          recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0,
+          splitHitWindow: 0, splitHitsRecent: 0,
+          bossStunImmune: 0,
+          bossShield: bossKind === 'juggernaut' ? 100 : 0,
+          bossShieldMax: 100,
+          bossAction: 'idle',
+          bossActionStep: 0,
+          bossSubTimer: 0,
+          bossCastLabel: '',
+          spiralAng: 0,
+          vortexTimer: 0,
+          dashLeft: 0,
+          slamLeft: 0,
+          cloneSpawned: false
+        };
+        enemies.push(boss);
+        shockwaves.push({ x: boss.x, y: boss.y, r: 18, maxR: 220, age: 0, life: 0.45, thick: 8 });
+        addShake(10);
+        addText(WORLD_W * 0.5, 92, `☠ BOSS 房 · ${boss.bossName}`, '#fb7185', 1.55);
+      }
+
+      function spawnBossEgg(x, y, boss) {
+        const hp = Math.max(90, Math.round(boss.maxHp * 0.055));
+        enemies.push({
+          id: Math.random(),
+          type: 'boss_egg',
+          isBoss: false,
+          ownerBossId: boss.id,
+          x: clamp(x, 70, WORLD_W - 70),
+          y: clamp(y, 70, WORLD_H - 70),
+          vx: 0, vy: 0, r: 22,
+          hp, maxHp: hp, speed: 0,
+          hatchTimer: 7.2,
+          flash: 0, coatCount: 0,
+          aiTimer: 0, windup: 0, chargeDirX: 0, chargeDirY: 0, charging: 0,
+          recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0,
+          splitHitWindow: 0, splitHitsRecent: 0
+        });
+      }
+
+      function spawnBossClone(boss) {
+        const hp = Math.max(250, Math.round(boss.maxHp * 0.28));
+        enemies.push({
+          id: Math.random(),
+          type: 'boss_clone',
+          isBoss: false,
+          ownerBossId: boss.id,
+          x: clamp(WORLD_W - boss.x, 100, WORLD_W - 100),
+          y: clamp(WORLD_H - boss.y, 100, WORLD_H - 100),
+          vx: 0, vy: 0, r: 30,
+          hp, maxHp: hp, speed: 125,
+          flash: 0, coatCount: 0,
+          aiTimer: 1.4, windup: 0, chargeDirX: -1, chargeDirY: 0, charging: 0,
+          recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0,
+          splitHitWindow: 0, splitHitsRecent: 0
+        });
+      }
+
       function spawnRoomWave(roomNum) {
         enemies.length = 0;
         enemyShots.length = 0;
+        bossHazards.length = 0;
         roomClearDelay = 0;
+        lastClearedWasBoss = isBossRoom(roomNum);
+        if (build.shieldPerTrigger > 0) {
+          player.shield = Math.min(Math.round(player.maxHp * 0.5), player.shield + build.shieldPerTrigger);
+        }
+        if (isBossRoom(roomNum)) {
+          spawnBoss(roomNum);
+          return;
+        }
         const r = Math.max(0, roomNum - 1);
         const hpScale = 1.0 + r * 0.30 + r * r * 0.045;
         const crawlers = Math.min(10, 3 + roomNum);
@@ -2205,25 +2560,52 @@
       }
 
       // --- ROGUELITE 3-CHOICE DRAFT UI ---
-      function rollUpgrades(count = 3) {
+      function rollUpgrades(count = 3, isBossReward = false) {
         const eligible = UPGRADE_POOL.filter(u => {
           if (!u.maxStacks) return true;
           const found = build.owned.find(o => o.id === u.id);
           return !found || found.stacks < u.maxStacks;
         });
-        const shuffled = eligible.slice().sort(() => Math.random() - 0.5);
-        // Ensure nice variety: try to include at most 1 curse unless pool is tiny
+        // Weighted sampling by room progress & boss reward prestige
+        const pool = eligible.map(u => {
+          let w = 1.0;
+          const hasSyn = !!getSynergySource(u);
+          if (isBossReward) {
+            if (u.tier === 'epic') w = 2.6;
+            else if (u.tier === 'rare') w = 2.2;
+            else w = 0.35;
+            if (hasSyn) w *= 1.6;
+          } else {
+            if (currentRoom <= 2 && u.tier === 'epic') w = 0.32;
+            else if (currentRoom <= 2 && u.tier === 'common') w = 1.45;
+            if (hasSyn) w *= 1.35;
+          }
+          return { u, w };
+        });
+
         const picks = [];
         let curses = 0;
-        for (const u of shuffled) {
-          if (picks.length >= count) break;
-          if (u.curse && curses >= 1 && shuffled.length > count + 2) continue;
-          picks.push(u);
-          if (u.curse) curses++;
-        }
-        while (picks.length < count && shuffled.length > picks.length) {
-          const cand = shuffled.find(x => !picks.includes(x));
-          if (cand) picks.push(cand); else break;
+        const maxCurses = isBossReward ? 2 : 1;
+        while (picks.length < count && pool.length > 0) {
+          let totalW = 0;
+          for (const item of pool) {
+            if (item.u.curse && curses >= maxCurses && pool.length > count - picks.length + 1) continue;
+            totalW += item.w;
+          }
+          if (totalW <= 0) {
+            for (const item of pool) totalW += item.w;
+          }
+          let r = Math.random() * totalW;
+          let chosenIdx = 0;
+          for (let i = 0; i < pool.length; i++) {
+            const item = pool[i];
+            if (item.u.curse && curses >= maxCurses && pool.length > count - picks.length + 1 && totalW > 0) continue;
+            r -= item.w;
+            if (r <= 0) { chosenIdx = i; break; }
+          }
+          const [picked] = pool.splice(chosenIdx, 1);
+          picks.push(picked.u);
+          if (picked.u.curse) curses++;
         }
         for (const fb of FALLBACK_UPGRADES) {
           if (picks.length >= count) break;
@@ -2287,6 +2669,12 @@
 
       function openDraftModal(isRoomClear = true) {
         if (isRoomClear) collectAllGroundCoins();
+        const isBossReward = isRoomClear && lastClearedWasBoss;
+        if (isBossReward) {
+          const bossHeal = Math.round(player.maxHp * 0.35);
+          player.hp = Math.min(player.maxHp, player.hp + bossHeal);
+          addText(player.x, player.y - 46, `Boss 战利品 · 回复 ${bossHeal} 生命!`, '#4ade80', 1.3);
+        }
         pausedForDraft = true;
         draftRerollsUsed = 0;
         mouse.leftDown = false;
@@ -2295,14 +2683,25 @@
         lungeHoldTime = 0;
         player.puddleHeld = false;
 
-        document.getElementById('modalTitle').textContent = isRoomClear
-          ? `第 ${currentRoom} 房清空 · 选择吞噬进化晶核`
-          : '测试抽卡 · 选择肉鸽 Build 词条';
-        document.getElementById('modalSub').textContent = '按 1 / 2 / 3 或点击卡片选择（光圈 = 强力质变 / 构筑协同）';
+        document.getElementById('modalTitle').textContent = isBossReward
+          ? `☠ 第 ${currentRoom} 房 BOSS 击破 · 领主遗物三选一`
+          : (isRoomClear ? `第 ${currentRoom} 房清空 · 选择吞噬进化晶核` : '测试抽卡 · 选择肉鸽 Build 词条');
+        document.getElementById('modalSub').textContent = isBossReward
+          ? '已自动回复 35% 生命 · 本次高概率出现稀有 / 史诗 / 构筑协同词条'
+          : '按 1 / 2 / 3 或点击卡片选择（光圈 = 强力质变 / 构筑协同）';
+
+        const warnEl = document.getElementById('bossNextWarn');
+        if (warnEl) {
+          const nextIsBoss = isRoomClear && isBossRoom(currentRoom + 1);
+          warnEl.classList.toggle('hidden', !nextIsBoss);
+          if (nextIsBoss) {
+            warnEl.textContent = `⚠ 警告：下一房（第 ${currentRoom + 1} 房）为领主 BOSS 战 · 建议优先选择破甲 / 生存强化`;
+          }
+        }
 
         syncDetailModeUI();
         syncRerollButton();
-        renderDraftChoices(rollUpgrades(3), isRoomClear);
+        renderDraftChoices(rollUpgrades(3, isBossReward), isRoomClear);
         document.getElementById('upgradeModal').classList.remove('hidden');
       }
 
@@ -2554,8 +2953,10 @@
         lungeHoldTime = 0;
         hitstop = 0;
         hitstopCooldown = 0;
+        player.shield = 0;
         projectiles.length = 0;
         enemyShots.length = 0;
+        bossHazards.length = 0;
         blobs.length = 0;
         spikes.length = 0;
         droplets.length = 0;
@@ -2586,6 +2987,7 @@
         player.vx = player.vy = player.vz = 0;
         player.maxHp = 100;
         player.hp = 100;
+        player.shield = 0;
         player.gold = 0;
         player.invulnTimer = 0;
         player.extraVolume = 0;
@@ -2603,6 +3005,7 @@
         lungeHoldTime = 0;
         projectiles.length = 0;
         enemyShots.length = 0;
+        bossHazards.length = 0;
         blobs.length = 0;
         spikes.length = 0;
         droplets.length = 0;
@@ -2673,11 +3076,81 @@
 
       function damageEnemy(enemy, rawDmg, knockX, knockY, knockForce, labelColor = '#ffffff', isCrit = false) {
         if (enemy.hp <= 0) return;
+        if (enemy.isBoss && enemy.phaseInvuln > 0) {
+          addText(enemy.x, enemy.y - enemy.r - 10, '霸体免疫', '#fdba74', 0.95);
+          return;
+        }
         const shredMult = enemy.shredTimer > 0 ? 1.32 : 1.0;
-        const finalDmg = Math.max(1, Math.round(rawDmg * getGlobalDamageMult() * shredMult));
-        enemy.hp -= finalDmg;
+        let drMult = 1.0;
+        if (enemy.isBoss) {
+          if (enemy.bossKind === 'juggernaut' && enemy.bossShield > 0) {
+            drMult *= 0.45;
+            enemy.bossShield = Math.max(0, enemy.bossShield - Math.max(1.2, rawDmg * 0.045));
+            if (enemy.bossShield <= 0) {
+              enemy.shredTimer = Math.max(enemy.shredTimer, 4.5);
+              addText(enemy.x, enemy.y - enemy.r - 36, '晶壳崩碎 · 虚弱 4.5s!', '#38bdf8', 1.35);
+              addShake(11);
+            }
+          }
+          if (enemy.bossKind === 'prism_queen') {
+            const eggCount = enemies.filter(o => o.type === 'boss_egg' && o.hp > 0).length;
+            if (eggCount > 0) drMult *= Math.max(0.40, 1 - eggCount * 0.20);
+          }
+        }
+
+        let finalDmg = Math.max(1, Math.round(rawDmg * getGlobalDamageMult() * shredMult * drMult));
+        // Boss phase 2 transition gate at 50% HP so high-burst builds cannot 1-frame skip phase mechanics
+        if (enemy.isBoss && enemy.phase === 1 && enemy.hp - finalDmg <= enemy.maxHp * 0.5) {
+          finalDmg = Math.max(1, Math.round(enemy.hp - enemy.maxHp * 0.5));
+          enemy.hp = Math.round(enemy.maxHp * 0.5);
+          enemy.phase = 2;
+          enemy.phaseInvuln = 1.25;
+          enemy.windup = 0;
+          enemy.charging = 0;
+          enemy.bossAction = 'idle';
+          enemy.aiTimer = 0.85;
+          shockwaves.push({ x: enemy.x, y: enemy.y, r: 20, maxR: 260, age: 0, life: 0.42, thick: 9 });
+          addShake(13);
+          addText(enemy.x, enemy.y - enemy.r - 40, '☠ 二阶段狂暴!', '#fb923c', 1.55);
+          const [px, py] = norm(player.x - enemy.x, player.y - enemy.y);
+          if (dist(player.x, player.y, enemy.x, enemy.y) < 230) {
+            player.vx += px * 420;
+            player.vy += py * 420;
+          }
+          if (enemy.bossKind === 'juggernaut') {
+            enemy.bossShield = enemy.bossShieldMax;
+            const r = Math.max(0, currentRoom - 1);
+            const hps = 1.0 + r * 0.30 + r * r * 0.045;
+            spawnEnemy('crawler', clamp(enemy.x - 110, 70, WORLD_W - 70), clamp(enemy.y - 70, 70, WORLD_H - 70), hps * 0.8);
+            spawnEnemy('crawler', clamp(enemy.x - 110, 70, WORLD_W - 70), clamp(enemy.y + 70, 70, WORLD_H - 70), hps * 0.8);
+          } else if (enemy.bossKind === 'prism_queen') {
+            enemy.x = WORLD_W * 0.5;
+            enemy.y = WORLD_H * 0.5;
+            for (let k = 0; k < 3; k++) {
+              const a = (k / 3) * Math.PI * 2 + 0.5;
+              spawnBossEgg(WORLD_W * 0.5 + Math.cos(a) * 340, WORLD_H * 0.5 + Math.sin(a) * 220, enemy);
+            }
+          } else if (enemy.bossKind === 'dragon_core' && !enemy.cloneSpawned) {
+            enemy.cloneSpawned = true;
+            spawnBossClone(enemy);
+            addText(enemy.x, enemy.y - enemy.r - 66, '分裂出龙血镜像分身!', '#f43f5e', 1.25);
+          }
+        } else {
+          enemy.hp -= finalDmg;
+        }
+
+        // Boss clone forwards 75% damage directly to main Boss
+        if (enemy.type === 'boss_clone') {
+          const mainBoss = getActiveBoss();
+          if (mainBoss && mainBoss.phaseInvuln <= 0) {
+            const linked = Math.max(1, Math.round(finalDmg * 0.75));
+            mainBoss.hp = Math.max(1, mainBoss.hp - linked);
+            mainBoss.flash = 0.09;
+          }
+        }
+
         enemy.flash = 0.13;
-        const resist = enemy.type === 'golem' ? 0.35 : 1.0;
+        const resist = enemy.isBoss ? 0.08 : (enemy.type === 'boss_egg' ? 0 : (enemy.type === 'golem' ? 0.35 : 1.0));
         enemy.vx += knockX * knockForce * resist;
         enemy.vy += knockY * knockForce * resist;
         addText(
@@ -2690,15 +3163,28 @@
 
         if (enemy.hp <= 0) {
           runKills += 1;
-          cores.push({
-            x: enemy.x, y: enemy.y,
-            vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 120,
-            value: enemy.type === 'golem' ? 0.32 : (enemy.type === 'spitter' ? 0.18 : 0.14),
-            r: enemy.type === 'golem' ? 13 : 9,
-            age: 0
-          });
+          if (enemy.isBoss) {
+            // Clear leftover boss summons & hazards on Boss defeat
+            bossHazards.length = 0;
+            enemyShots.length = 0;
+            for (const o of enemies) {
+              if (o !== enemy && (o.type === 'boss_egg' || o.type === 'boss_clone')) o.hp = 0;
+            }
+            shockwaves.push({ x: enemy.x, y: enemy.y, r: 16, maxR: 320, age: 0, life: 0.55, thick: 10 });
+            addText(enemy.x, enemy.y - 52, `BOSS 击破!`, '#fde047', 1.65);
+            triggerHitstop(0.046, 0.35, true);
+          }
+          if (enemy.type !== 'boss_egg' && enemy.type !== 'boss_clone') {
+            cores.push({
+              x: enemy.x, y: enemy.y,
+              vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 120,
+              value: enemy.isBoss ? 0.45 : (enemy.type === 'golem' ? 0.32 : (enemy.type === 'spitter' ? 0.18 : 0.14)),
+              r: enemy.isBoss ? 18 : (enemy.type === 'golem' ? 13 : 9),
+              age: 0
+            });
+          }
           spawnCoins(enemy);
-          spawnSplash(enemy.x, enemy.y, 0, -1, enemy.type === 'golem' ? 18 : 10, 1.15, true);
+          spawnSplash(enemy.x, enemy.y, 0, -1, enemy.isBoss ? 32 : (enemy.type === 'golem' ? 18 : 10), 1.2, true);
           for (const b of blobs) {
             if (b.attachedEnemy === enemy) {
               b.attachedEnemy = null;
@@ -2706,18 +3192,30 @@
               b.y = enemy.y + (Math.random() - 0.5) * 18;
             }
           }
-          addShake(enemy.type === 'golem' ? 9 : 4.5);
+          addShake(enemy.isBoss ? 16 : (enemy.type === 'golem' ? 9 : 4.5));
         }
       }
 
       function hurtPlayer(rawDmg, knockX, knockY) {
         if (player.dead || player.invulnTimer > 0 || player.state === 'Puddle' || player.state === 'Lunge') return;
-        const dmg = Math.max(1, Math.round(rawDmg * build.dmgTakenMult));
+        let dmg = Math.max(1, Math.round(rawDmg * build.dmgTakenMult));
+        let absorbed = 0;
+        if (player.shield > 0) {
+          absorbed = Math.min(player.shield, dmg);
+          player.shield -= absorbed;
+          dmg -= absorbed;
+        }
         player.hp = Math.max(0, player.hp - dmg);
-        player.invulnTimer = 0.62;
+        player.invulnTimer = 0.62 + build.invulnBonus;
         player.vx += knockX * 320;
         player.vy += knockY * 320;
-        addText(player.x, player.y - 32, `-${dmg}`, '#f87171', 1.12);
+        if (absorbed > 0 && dmg === 0) {
+          addText(player.x, player.y - 32, `护盾 -${absorbed}`, '#7dd3fc', 1.08);
+        } else if (absorbed > 0) {
+          addText(player.x, player.y - 32, `-${dmg} (盾${absorbed})`, '#f87171', 1.12);
+        } else {
+          addText(player.x, player.y - 32, `-${dmg}`, '#f87171', 1.12);
+        }
         addShake(6.5);
 
         if (player.hp <= 0) {
@@ -2878,8 +3376,7 @@
         const volScale = Math.cbrt(getActiveBodyVolume());
         const power = player.lungePower;
         const slamR = lerp(74, 108, power) * build.lungeRadiusMult * (0.85 + 0.30 * volScale);
-        const dmgBase = (lerp(28, 52, power) + build.castFlatDmg * 0.75) * (1.0 + build.lungeDmgPct);
-        const devourThreshold = lerp(32, 50, power) + build.devourThresholdBonus;
+        const dmgBase = (lerp(42, 76, power) + build.castFlatDmg * 1.15) * (1.0 + build.lungeDmgPct);
 
         shockwaves.push({ x: player.x, y: player.y, r: 12, maxR: slamR * 1.16, age: 0, life: 0.30, thick: lerp(6, 10, power) });
         spawnSplash(player.x, player.y, 0, -1, Math.round(lerp(12, 20, power)), lerp(0.95, 1.25, power), true);
@@ -2907,18 +3404,49 @@
           if (e.hp <= 0) continue;
           if (dist(player.x, player.y, e.x, e.y) < slamR + e.r) {
             const [kx, ky] = norm(e.x - player.x, e.y - player.y);
-            const canEat = (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= devourThreshold;
+            const thr = getDevourThreshold(e, power);
+            const canEat = (e.type === 'boss_egg')
+              || (e.isBoss && e.phaseInvuln <= 0 && e.hp <= thr)
+              || (!e.isBoss && e.type !== 'boss_clone' && (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= thr);
             if (canEat) {
               e.hp = 0;
               runKills += 1;
-              const dropCount = e.type === 'golem' ? 4 : 2;
-              const goldGain = dropCount * ((e.type === 'crawler' ? 2 : 3) + roomGoldBonus);
-              player.gold += goldGain;
-              const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
-              const healGain = 8 + build.devourHealBonus;
-              player.extraVolume = Math.min(2.6, player.extraVolume + volGain);
-              player.hp = Math.min(player.maxHp, player.hp + healGain);
-              addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积 · +${goldGain}金!`, '#4ade80', 1.28);
+              if (e.type === 'boss_egg') {
+                const healGain = 14 + build.devourHealBonus;
+                player.hp = Math.min(player.maxHp, player.hp + healGain);
+                const mainBoss = getActiveBoss();
+                if (mainBoss && mainBoss.phaseInvuln <= 0) {
+                  const backfire = Math.round(mainBoss.maxHp * 0.06);
+                  damageEnemy(mainBoss, backfire, 0, 0, 0, '#4ade80', true);
+                  addText(e.x, e.y - 28, `吞噬晶卵 · 反噬 Boss!`, '#4ade80', 1.32);
+                } else {
+                  addText(e.x, e.y - 24, `吞噬晶卵 +${healGain}血!`, '#4ade80', 1.2);
+                }
+              } else if (e.isBoss) {
+                bossHazards.length = 0;
+                enemyShots.length = 0;
+                for (const o of enemies) {
+                  if (o !== e && (o.type === 'boss_egg' || o.type === 'boss_clone')) o.hp = 0;
+                }
+                const goldGain = 90 + roomGoldBonus * 25;
+                player.gold += goldGain;
+                const volGain = 0.45 * build.devourVolMult;
+                player.extraVolume = Math.min(2.9, player.extraVolume + volGain);
+                player.hp = Math.min(player.maxHp, player.hp + 40 + build.devourHealBonus);
+                shockwaves.push({ x: e.x, y: e.y, r: 18, maxR: 340, age: 0, life: 0.55, thick: 12 });
+                addShake(16);
+                addText(e.x, e.y - 42, `终结吞噬 BOSS! +${goldGain}金`, '#4ade80', 1.65);
+                triggerHitstop(0.046, 0.35, true);
+              } else {
+                const dropCount = e.type === 'golem' ? 4 : 2;
+                const goldGain = dropCount * ((e.type === 'crawler' ? 2 : 3) + roomGoldBonus);
+                player.gold += goldGain;
+                const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
+                const healGain = 8 + build.devourHealBonus;
+                player.extraVolume = Math.min(2.9, player.extraVolume + volGain);
+                player.hp = Math.min(player.maxHp, player.hp + healGain);
+                addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积 · +${goldGain}金!`, '#4ade80', 1.28);
+              }
               devoured = true;
             } else {
               const cr = rollCrit();
@@ -2931,7 +3459,7 @@
           const c = cores[i];
           if (dist(player.x, player.y, c.x, c.y) < slamR * 1.45) {
             const vg = c.value * build.devourVolMult;
-            player.extraVolume = Math.min(2.6, player.extraVolume + vg);
+            player.extraVolume = Math.min(2.9, player.extraVolume + vg);
             player.hp = Math.min(player.maxHp, player.hp + 6 + build.devourHealBonus);
             addText(c.x, c.y - 16, `吞噬 +${vg.toFixed(2)}`, '#4ade80', 1.1);
             cores.splice(i, 1);
@@ -2988,6 +3516,13 @@
         }
 
         player.recallCooldown = 0.42 * build.recallCdMult;
+        if (build.shieldPerTrigger > 0 && recallable.length >= 5) {
+          const maxSh = Math.round(player.maxHp * 0.5);
+          if (player.shield < maxSh) {
+            player.shield = Math.min(maxSh, player.shield + build.shieldPerTrigger);
+            addText(player.x, player.y - 42, `护膜 +${build.shieldPerTrigger}`, '#7dd3fc', 1.02);
+          }
+        }
         currentRecallDmg = 0;
         recallShredHitstopDone = false;
         for (const e of enemies) {
@@ -3008,15 +3543,35 @@
             const ripDmg = isShred ? Math.round(ripBase * build.shredBonusMult) : Math.round(ripBase);
 
             if (isShred) {
-              e.shredTimer = 3.2;
+              e.shredTimer = e.isBoss ? 4.2 : 3.2;
+              if (e.isBoss && e.bossKind === 'juggernaut' && e.bossShield > 0) {
+                e.bossShield = 0;
+                e.shredTimer = 4.8;
+                addText(e.x, e.y - e.r - 48, '绞杀碎盾 · 虚弱!', '#38bdf8', 1.4);
+                addShake(11);
+              }
+              if (e.isBoss && e.windup > 0) {
+                e.windup = 0;
+                e.bossAction = 'idle';
+                e.aiTimer = 1.6;
+                addText(e.x, e.y - e.r - 46, '破甲打断!', '#fde047', 1.35);
+              }
               if (!e.shredAnnouncedThisCast) {
                 e.shredAnnouncedThisCast = true;
                 addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
               }
             }
             if (build.recallStunSec > 0) {
-              e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
-              e.windup = 0;
+              if (e.isBoss) {
+                if ((e.bossStunImmune || 0) <= 0) {
+                  e.stunTimer = Math.max(e.stunTimer, build.recallStunSec * 0.5);
+                  e.bossStunImmune = 6.0;
+                  e.windup = 0;
+                }
+              } else {
+                e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
+                e.windup = 0;
+              }
             }
             if (build.recallBurnDps > 0) {
               e.burnTimer = 3.0;
@@ -3065,7 +3620,9 @@
             const along = relX * dx + relY * dy;
             const across = Math.abs(relX * (-dy) + relY * dx);
             if (along > 0 && along < 116 + e.r && across < 16 + e.r) {
-              damageEnemy(e, 16, dx, dy, 180, '#a7f3d0', false);
+              const cr = rollCrit();
+              const spDmg = Math.round((20 + build.castFlatDmg * 0.85) * (0.5 + 0.5 * build.recallDmgMult) * cr.mult);
+              damageEnemy(e, spDmg, dx, dy, 180, cr.isCrit ? '#fde047' : '#a7f3d0', cr.isCrit);
             }
           }
         }
@@ -3201,7 +3758,9 @@
               player.puddleHitSet.add(e.id);
               createBlob(e.x, e.y, 12, 0.055 * build.massCostMult, e, false);
               if (build.puddleDoubleCoat) createBlob(e.x + 10, e.y - 8, 12, 0.05 * build.massCostMult, e, false);
-              damageEnemy(e, Math.round(10 * build.puddleDmgMult), player.puddleDirX, player.puddleDirY, 80, '#5eead4', build.puddleDmgMult > 1.5);
+              const pCr = rollCrit();
+              const pDmg = Math.round((16 + build.castFlatDmg * 0.7) * build.puddleDmgMult * pCr.mult);
+              damageEnemy(e, pDmg, player.puddleDirX, player.puddleDirY, 80, pCr.isCrit ? '#fde047' : '#5eead4', pCr.isCrit || build.puddleDmgMult > 1.5);
               addText(e.x, e.y - e.r - 22, build.puddleDoubleCoat ? '双重浸润!' : '浸润!', '#5eead4', 0.95);
               spawnSplash(e.x, e.y, player.puddleDirX, player.puddleDirY, 6, 0.7, false);
             }
@@ -3246,7 +3805,7 @@
           }
           if (d < getBodyRadius() + c.r + 6) {
             const vg = c.value * build.devourVolMult;
-            player.extraVolume = Math.min(2.6, player.extraVolume + vg);
+            player.extraVolume = Math.min(2.9, player.extraVolume + vg);
             player.hp = Math.min(player.maxHp, player.hp + 6 + build.devourHealBonus);
             player.wobble = Math.max(player.wobble, 0.5);
             player.squashX = 1.24; player.squashY = 1.24;
@@ -3328,7 +3887,17 @@
             p.hitIds.add(e.id);
             const [dx, dy] = norm(p.vx, p.vy);
             const cr = rollCrit();
-            const hitDmg = Math.max(1, Math.round(p.dmg * cr.mult));
+            let splitScale = 1.0;
+            if (p.isSplit) {
+              if ((e.splitHitWindow || 0) > 0) {
+                e.splitHitsRecent = (e.splitHitsRecent || 0) + 1;
+                splitScale = Math.max(0.32, 1.0 / (1.0 + e.splitHitsRecent * 0.55));
+              } else {
+                e.splitHitWindow = 0.14;
+                e.splitHitsRecent = 0;
+              }
+            }
+            const hitDmg = Math.max(1, Math.round(p.dmg * splitScale * cr.mult));
             damageEnemy(e, hitDmg, dx, dy, p.isHeavy ? 250 : 120, cr.isCrit ? '#fde047' : '#fef3c7', cr.isCrit || p.isHeavy);
             spawnSplash(hitX, hitY, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
             pushMist(hitX, hitY, 90, dx * 280, dy * 280, 90, 0.35);
@@ -3444,7 +4013,19 @@
                 const baseDmg = (b.hasPickaxe ? 42 : 24) * build.recallDmgMult * hitScale * cr.mult;
                 const dmg = isShred ? Math.round(baseDmg * build.shredBonusMult) : Math.round(baseDmg);
                 if (isShred) {
-                  e.shredTimer = 3.2;
+                  e.shredTimer = e.isBoss ? 4.2 : 3.2;
+                  if (e.isBoss && e.bossKind === 'juggernaut' && e.bossShield > 0) {
+                    e.bossShield = 0;
+                    e.shredTimer = 4.8;
+                    addText(e.x, e.y - e.r - 48, '绞杀碎盾 · 虚弱!', '#38bdf8', 1.4);
+                    addShake(11);
+                  }
+                  if (e.isBoss && e.windup > 0) {
+                    e.windup = 0;
+                    e.bossAction = 'idle';
+                    e.aiTimer = 1.6;
+                    addText(e.x, e.y - e.r - 46, '破甲打断!', '#fde047', 1.35);
+                  }
                   if (!e.shredAnnouncedThisCast) {
                     e.shredAnnouncedThisCast = true;
                     addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
@@ -3459,8 +4040,16 @@
                   }
                 }
                 if (build.recallStunSec > 0) {
-                  e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
-                  e.windup = 0;
+                  if (e.isBoss) {
+                    if ((e.bossStunImmune || 0) <= 0) {
+                      e.stunTimer = Math.max(e.stunTimer, build.recallStunSec * 0.5);
+                      e.bossStunImmune = 6.0;
+                      e.windup = 0;
+                    }
+                  } else {
+                    e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
+                    e.windup = 0;
+                  }
                 }
                 if (build.recallBurnDps > 0) {
                   e.burnTimer = 3.0;
@@ -3510,6 +4099,9 @@
           e.flash = Math.max(0, e.flash - dt);
           e.shredTimer = Math.max(0, e.shredTimer - dt);
           e.stunTimer = Math.max(0, e.stunTimer - dt);
+          if (e.splitHitWindow > 0) e.splitHitWindow = Math.max(0, e.splitHitWindow - dt);
+          if (e.bossStunImmune > 0) e.bossStunImmune = Math.max(0, e.bossStunImmune - dt);
+          if (e.phaseInvuln > 0) e.phaseInvuln = Math.max(0, e.phaseInvuln - dt);
 
           // Dragon blood burn DoT
           if (e.burnTimer > 0) {
@@ -3517,7 +4109,7 @@
             e.burnTick += dt;
             if (e.burnTick >= 0.5) {
               e.burnTick = 0;
-              damageEnemy(e, Math.round(e.burnDps * 0.5), 0, 0, 0, '#fb923c', false);
+              damageEnemy(e, Math.round(e.burnDps * 0.5 * build.recallDmgMult), 0, 0, 0, '#fb923c', false);
               if (e.hp <= 0) { enemies.splice(i, 1); continue; }
             }
           }
@@ -3535,7 +4127,258 @@
             const dToP = dist(e.x, e.y, player.x, player.y);
             const [tx, ty] = norm(player.x - e.x, player.y - e.y);
 
-            if (e.type === 'spitter') {
+            if (e.type === 'boss_egg') {
+              // Crystal Egg heals Boss & hatches into a mob if not cleared or devoured
+              e.vx = 0; e.vy = 0;
+              e.hatchTimer -= dt;
+              const mainBoss = getActiveBoss();
+              if (mainBoss && mainBoss.hp < mainBoss.maxHp) {
+                mainBoss.hp = Math.min(mainBoss.maxHp, mainBoss.hp + mainBoss.maxHp * 0.012 * dt);
+              }
+              if (e.hatchTimer <= 0) {
+                const r = Math.max(0, currentRoom - 1);
+                const hps = (1.0 + r * 0.30 + r * r * 0.045) * 0.75;
+                spawnEnemy(Math.random() < 0.5 ? 'spitter' : 'crawler', e.x, e.y, hps);
+                addText(e.x, e.y - 24, '晶卵孵化!', '#c084fc', 1.1);
+                e.hp = 0;
+                continue;
+              }
+            } else if (e.isBoss) {
+              // === BOSS AI STATE MACHINE ===
+              const p2 = e.phase === 2;
+              if (e.bossKind === 'juggernaut') {
+                // Boss 1: Crystal Juggernaut (Charge + Wall Cores + Jumpable Ground Shockwave Ring)
+                if (e.bossAction === 'charge') {
+                  e.charging -= dt;
+                  const spd = (p2 ? 620 : 520) * Math.max(0.55, slowMul);
+                  e.vx = lerp(e.vx, e.chargeDirX * spd, Math.min(1, dt * 14));
+                  e.vy = lerp(e.vy, e.chargeDirY * spd, Math.min(1, dt * 14));
+                  const hitWall = (e.x <= e.r + 22 && e.chargeDirX < 0) || (e.x >= WORLD_W - e.r - 22 && e.chargeDirX > 0) ||
+                                  (e.y <= e.r + 22 && e.chargeDirY < 0) || (e.y >= WORLD_H - e.r - 22 && e.chargeDirY > 0);
+                  if (hitWall || e.charging <= 0) {
+                    if (hitWall) {
+                      addShake(10);
+                      shockwaves.push({ x: e.x, y: e.y, r: 14, maxR: 130, age: 0, life: 0.3, thick: 6 });
+                      for (let k = 0; k < 2; k++) {
+                        cores.push({
+                          x: clamp(e.x - e.chargeDirX * 36 + (Math.random() - 0.5) * 60, 45, WORLD_W - 45),
+                          y: clamp(e.y - e.chargeDirY * 36 + (Math.random() - 0.5) * 60, 45, WORLD_H - 45),
+                          vx: -e.chargeDirX * 120 + (Math.random() - 0.5) * 90,
+                          vy: -e.chargeDirY * 120 + (Math.random() - 0.5) * 90,
+                          value: 0.16, r: 10, age: 0
+                        });
+                      }
+                    }
+                    if (e.dashLeft > 1) {
+                      e.dashLeft -= 1;
+                      e.bossAction = 'charge_windup';
+                      e.windup = 0.52;
+                      e.chargeDirX = tx; e.chargeDirY = ty;
+                      e.bossCastLabel = '二连折返冲撞!';
+                    } else {
+                      e.bossAction = 'idle';
+                      e.bossCastLabel = '';
+                      e.aiTimer = p2 ? 1.45 : 1.9;
+                    }
+                  }
+                } else if (e.bossAction === 'charge_windup') {
+                  e.windup -= dt;
+                  e.vx *= Math.exp(-dt * 10); e.vy *= Math.exp(-dt * 10);
+                  if (e.windup > 0.25) { e.chargeDirX = tx; e.chargeDirY = ty; }
+                  if (e.windup <= 0) {
+                    e.bossAction = 'charge';
+                    e.charging = 0.62;
+                  }
+                } else if (e.bossAction === 'ring_windup') {
+                  e.windup -= dt;
+                  e.vx *= Math.exp(-dt * 12); e.vy *= Math.exp(-dt * 12);
+                  if (e.windup <= 0) {
+                    bossHazards.push({
+                      kind: 'ring', x: e.x, y: e.y,
+                      r: e.r + 12, maxR: 540, speed: p2 ? 320 : 265,
+                      thickness: 22, dmg: Math.round(16 * getEnemyDamageScale()), hit: false
+                    });
+                    addShake(9);
+                    e.bossAction = 'idle';
+                    e.bossCastLabel = '';
+                    e.aiTimer = p2 ? 1.55 : 2.05;
+                  }
+                } else {
+                  e.aiTimer -= dt;
+                  const desired = e.speed * slowMul;
+                  e.vx = lerp(e.vx, tx * desired, Math.min(1, dt * 4));
+                  e.vy = lerp(e.vy, ty * desired, Math.min(1, dt * 4));
+                  if (e.aiTimer <= 0) {
+                    e.bossActionStep = (e.bossActionStep + 1) % 2;
+                    if (e.bossActionStep === 0) {
+                      e.bossAction = 'charge_windup';
+                      e.windup = p2 ? 0.72 : 0.92;
+                      e.dashLeft = p2 ? 2 : 1;
+                      e.chargeDirX = tx; e.chargeDirY = ty;
+                      e.bossCastLabel = '蓄力：红线锁头冲撞（化滩或侧移躲避）';
+                    } else {
+                      e.bossAction = 'ring_windup';
+                      e.windup = 0.85;
+                      e.bossCastLabel = '蓄力：贴地岩震波（按 Space 跳跃越过！）';
+                    }
+                  }
+                }
+              } else if (e.bossKind === 'prism_queen') {
+                // Boss 2: Brood Prism Queen (Crystal Eggs + Spiral Bolts + Cross Prism Lasers)
+                if (e.bossAction === 'spiral') {
+                  e.bossSubTimer -= dt;
+                  e.vx *= Math.exp(-dt * 8); e.vy *= Math.exp(-dt * 8);
+                  e.spiralAng += dt * (p2 ? -3.4 : 2.5);
+                  e.windup -= dt;
+                  if (e.windup <= 0) {
+                    e.windup = p2 ? 0.17 : 0.23;
+                    const arms = p2 ? 5 : 4;
+                    for (let k = 0; k < arms; k++) {
+                      const a = e.spiralAng + (k / arms) * Math.PI * 2;
+                      enemyShots.push({
+                        x: e.x + Math.cos(a) * (e.r + 6),
+                        y: e.y + Math.sin(a) * (e.r + 6),
+                        vx: Math.cos(a) * 320, vy: Math.sin(a) * 320,
+                        r: 8, age: 0
+                      });
+                    }
+                  }
+                  if (e.bossSubTimer <= 0) {
+                    e.bossAction = 'idle';
+                    e.bossCastLabel = '';
+                    e.aiTimer = p2 ? 1.35 : 1.85;
+                  }
+                } else if (e.bossAction === 'laser_windup') {
+                  e.windup -= dt;
+                  e.vx *= Math.exp(-dt * 10); e.vy *= Math.exp(-dt * 10);
+                  if (e.windup <= 0) {
+                    e.bossAction = 'idle';
+                    e.bossCastLabel = '';
+                    e.aiTimer = p2 ? 1.5 : 2.0;
+                  }
+                } else {
+                  e.aiTimer -= dt;
+                  const orbitA = Math.atan2(e.y - WORLD_H * 0.5, e.x - WORLD_W * 0.5) + dt * 0.7;
+                  const gx = WORLD_W * 0.5 + Math.cos(orbitA) * 260;
+                  const gy = WORLD_H * 0.5 + Math.sin(orbitA) * 165;
+                  const [ox, oy] = norm(gx - e.x, gy - e.y);
+                  e.vx = lerp(e.vx, ox * e.speed * slowMul, Math.min(1, dt * 3));
+                  e.vy = lerp(e.vy, oy * e.speed * slowMul, Math.min(1, dt * 3));
+                  if (e.aiTimer <= 0) {
+                    e.bossActionStep = (e.bossActionStep + 1) % 3;
+                    const eggCount = enemies.filter(o => o.type === 'boss_egg' && o.hp > 0).length;
+                    if (e.bossActionStep === 0 && eggCount < 2) {
+                      const spawnN = p2 ? 3 : 2;
+                      for (let k = 0; k < spawnN; k++) {
+                        const a = Math.random() * Math.PI * 2;
+                        spawnBossEgg(WORLD_W * 0.5 + Math.cos(a) * 360, WORLD_H * 0.5 + Math.sin(a) * 225, e);
+                      }
+                      addText(e.x, e.y - e.r - 30, '产下晶卵 · Q 扑砸可一口吞噬!', '#4ade80', 1.2);
+                      e.aiTimer = 1.6;
+                    } else if (e.bossActionStep === 1) {
+                      e.bossAction = 'spiral';
+                      e.bossSubTimer = p2 ? 2.5 : 2.1;
+                      e.windup = 0.1;
+                      e.bossCastLabel = '施放：螺旋棱镜弹幕';
+                    } else {
+                      e.bossAction = 'laser_windup';
+                      e.windup = 1.65;
+                      const baseA = Math.atan2(player.y - e.y, player.x - e.x);
+                      const beams = p2 ? 4 : 2;
+                      for (let k = 0; k < beams; k++) {
+                        bossHazards.push({
+                          kind: 'laser', x: e.x, y: e.y,
+                          angle: baseA + (k / beams) * Math.PI,
+                          telegraph: 1.05, active: 0.55, age: 0,
+                          width: 22, dmg: Math.round(18 * getEnemyDamageScale())
+                        });
+                      }
+                      e.bossCastLabel = '蓄力：十字棱镜激光扫射！';
+                    }
+                  }
+                }
+              } else {
+                // Boss 3: Abyssal Dragonblood Core (Blob Vortex + Dragonblood Pools + Triple Slam)
+                if (e.bossAction === 'vortex') {
+                  e.vortexTimer -= dt;
+                  e.vx *= Math.exp(-dt * 8); e.vy *= Math.exp(-dt * 8);
+                  // Pull player & un-recalled blobs toward Boss!
+                  const [pToBx, pToBy] = norm(e.x - player.x, e.y - player.y);
+                  if (player.state === 'Normal') {
+                    player.vx += pToBx * 460 * dt;
+                    player.vy += pToBy * 460 * dt;
+                  }
+                  for (let bi = blobs.length - 1; bi >= 0; bi--) {
+                    const bl = blobs[bi];
+                    if (bl.recalling) continue;
+                    const [bx, by] = norm(e.x - bl.x, e.y - bl.y);
+                    bl.x += bx * 275 * dt;
+                    bl.y += by * 275 * dt;
+                    if (dist(bl.x, bl.y, e.x, e.y) < e.r + bl.r) {
+                      if (bl.hasPickaxe) player.pickaxeOut = false;
+                      blobs.splice(bi, 1);
+                      const heal = Math.round(e.maxHp * 0.022);
+                      e.hp = Math.min(e.maxHp, e.hp + heal);
+                      addText(e.x, e.y - e.r - 22, `吸胶回血 +${heal}`, '#fb7185', 1.02);
+                    }
+                  }
+                  if (e.vortexTimer <= 0) {
+                    e.bossAction = 'idle';
+                    e.bossCastLabel = '';
+                    e.aiTimer = p2 ? 1.35 : 1.75;
+                  }
+                } else if (e.bossAction === 'slam_seq') {
+                  e.windup -= dt;
+                  e.vx *= Math.exp(-dt * 10); e.vy *= Math.exp(-dt * 10);
+                  if (e.windup <= 0) {
+                    bossHazards.push({
+                      kind: 'slam', x: player.x, y: player.y,
+                      r: p2 ? 115 : 98, telegraph: 0.78, active: 0.22, age: 0,
+                      dmg: Math.round(18 * getEnemyDamageScale()), hit: false
+                    });
+                    e.slamLeft -= 1;
+                    if (e.slamLeft > 0) {
+                      e.windup = 0.55;
+                    } else {
+                      e.bossAction = 'idle';
+                      e.bossCastLabel = '';
+                      e.aiTimer = 2.0;
+                    }
+                  }
+                } else {
+                  e.aiTimer -= dt;
+                  const desired = e.speed * slowMul;
+                  e.vx = lerp(e.vx, tx * desired, Math.min(1, dt * 4));
+                  e.vy = lerp(e.vy, ty * desired, Math.min(1, dt * 4));
+                  if (e.aiTimer <= 0) {
+                    e.bossActionStep = (e.bossActionStep + 1) % 3;
+                    if (e.bossActionStep === 0) {
+                      e.bossAction = 'vortex';
+                      e.vortexTimer = 2.2;
+                      e.bossCastLabel = '吸胶漩涡 · 快按 E 抢先回抽引爆！';
+                    } else if (e.bossActionStep === 1) {
+                      const poolN = p2 ? 4 : 3;
+                      for (let k = 0; k < poolN; k++) {
+                        bossHazards.push({
+                          kind: 'pool',
+                          x: clamp(player.x + (Math.random() - 0.5) * 320, 80, WORLD_W - 80),
+                          y: clamp(player.y + (Math.random() - 0.5) * 240, 80, WORLD_H - 80),
+                          r: 72, telegraph: 0.85, active: 5.2, age: 0,
+                          dmg: Math.round(11 * getEnemyDamageScale()), tick: 0
+                        });
+                      }
+                      addText(e.x, e.y - e.r - 30, '龙血灼烧池 · 跳跃或扑砸跨区!', '#fb923c', 1.15);
+                      e.aiTimer = p2 ? 1.5 : 1.95;
+                    } else {
+                      e.bossAction = 'slam_seq';
+                      e.slamLeft = 3;
+                      e.windup = 0.25;
+                      e.bossCastLabel = '施放：裂地三连砸！';
+                    }
+                  }
+                }
+              }
+            } else if (e.type === 'spitter') {
               // Ranged Crystal Spitter keeps mid-distance & fires aimed crystal bolts
               e.aiTimer -= dt;
               const desiredMove = dToP < 230 ? -1 : (dToP > 380 ? 1 : 0);
@@ -3597,10 +4440,60 @@
           e.x = clamp(e.x + e.vx * dt, e.r + 18, WORLD_W - e.r - 18);
           e.y = clamp(e.y + e.vy * dt, e.r + 18, WORLD_H - e.r - 18);
 
-          if (player.z < 12 && dist(e.x, e.y, player.x, player.y) < e.r + getBodyRadius() - 2) {
+          if (e.type !== 'boss_egg' && player.z < 12 && dist(e.x, e.y, player.x, player.y) < e.r + getBodyRadius() - 2) {
             const [kx, ky] = norm(player.x - e.x, player.y - e.y);
-            const baseContact = e.type === 'golem' ? 14 : 7;
+            const baseContact = e.isBoss ? 17 : (e.type === 'golem' ? 14 : 7);
             hurtPlayer(Math.round(baseContact * getEnemyDamageScale()), kx, ky);
+          }
+        }
+
+        // Boss Hazards Update (Jumpable Shockwave Rings, Lasers, Dragonblood Pools, Slams)
+        for (let i = bossHazards.length - 1; i >= 0; i--) {
+          const h = bossHazards[i];
+          if (h.kind === 'ring') {
+            h.r += h.speed * dt;
+            const d = dist(player.x, player.y, h.x, h.y);
+            if (!h.hit && player.z < 12 && Math.abs(d - h.r) < h.thickness * 0.5 + getBodyRadius() * 0.75) {
+              h.hit = true;
+              const [kx, ky] = norm(player.x - h.x, player.y - h.y);
+              hurtPlayer(h.dmg, kx, ky);
+            }
+            if (h.r >= h.maxR) bossHazards.splice(i, 1);
+          } else if (h.kind === 'laser') {
+            h.age += dt;
+            if (h.age >= h.telegraph && h.age < h.telegraph + h.active) {
+              const lx = Math.cos(h.angle), ly = Math.sin(h.angle);
+              const relX = player.x - h.x, relY = player.y - h.y;
+              const across = Math.abs(relX * (-ly) + relY * lx);
+              if (across < h.width * 0.5 + getBodyRadius() * 0.65) {
+                hurtPlayer(h.dmg, -ly, lx);
+              }
+            }
+            if (h.age >= h.telegraph + h.active) bossHazards.splice(i, 1);
+          } else if (h.kind === 'pool') {
+            h.age += dt;
+            if (h.age >= h.telegraph && h.age < h.telegraph + h.active) {
+              if (player.z < 10 && dist(player.x, player.y, h.x, h.y) < h.r + getBodyRadius() * 0.5) {
+                h.tick += dt;
+                if (h.tick >= 0.45) {
+                  h.tick = 0;
+                  hurtPlayer(h.dmg, 0, 0);
+                }
+              }
+            }
+            if (h.age >= h.telegraph + h.active) bossHazards.splice(i, 1);
+          } else if (h.kind === 'slam') {
+            h.age += dt;
+            if (!h.hit && h.age >= h.telegraph) {
+              h.hit = true;
+              shockwaves.push({ x: h.x, y: h.y, r: 12, maxR: h.r * 1.15, age: 0, life: 0.28, thick: 7 });
+              addShake(7.5);
+              if (player.z < 16 && dist(player.x, player.y, h.x, h.y) < h.r + getBodyRadius() * 0.7) {
+                const [kx, ky] = norm(player.x - h.x, player.y - h.y);
+                hurtPlayer(h.dmg, kx, ky);
+              }
+            }
+            if (h.age >= h.telegraph + h.active) bossHazards.splice(i, 1);
           }
         }
 
@@ -3886,22 +4779,34 @@
       }
 
       function drawEnemies(preset) {
-        const devourLine = 42 + build.devourThresholdBonus;
         for (const e of enemies) {
           ctx.save();
           ctx.translate(e.x, e.y);
 
-          if (e.windup > 0) {
-            const wAlpha = 0.25 + (1 - e.windup / 0.62) * 0.5;
+          if (e.windup > 0 && (!e.isBoss || e.bossAction === 'charge_windup')) {
+            const wAlpha = 0.25 + (1 - Math.min(1, e.windup / 0.9)) * 0.55;
             ctx.strokeStyle = e.type === 'spitter' ? `rgba(192, 132, 252, ${wAlpha.toFixed(2)})` : `rgba(244, 63, 94, ${wAlpha.toFixed(2)})`;
-            ctx.lineWidth = e.type === 'golem' ? 4 : 2.5;
-            ctx.setLineDash([6, 6]);
+            ctx.lineWidth = e.isBoss ? 6 : (e.type === 'golem' ? 4 : 2.5);
+            ctx.setLineDash([8, 6]);
             ctx.beginPath();
             ctx.moveTo(0, 0);
-            ctx.lineTo(e.chargeDirX * (e.type === 'golem' ? 165 : (e.type === 'spitter' ? 240 : 115)),
-                       e.chargeDirY * (e.type === 'golem' ? 165 : (e.type === 'spitter' ? 240 : 115)));
+            const len = e.isBoss ? 420 : (e.type === 'golem' ? 165 : (e.type === 'spitter' ? 240 : 115));
+            ctx.lineTo(e.chargeDirX * len, e.chargeDirY * len);
             ctx.stroke();
             ctx.setLineDash([]);
+          }
+
+          // Boss Vortex visual rings
+          if (e.isBoss && e.bossAction === 'vortex') {
+            for (let k = 0; k < 3; k++) {
+              const vt = ((time * 1.4 + k * 0.33) % 1);
+              const vr = lerp(260, e.r + 8, vt);
+              ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - vt) * 0.55})`;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(0, 0, vr, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
 
           ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -3909,7 +4814,106 @@
           ctx.ellipse(2, 6, e.r * 1.05, e.r * 0.85, 0, 0, Math.PI * 2);
           ctx.fill();
 
-          if (e.type === 'golem') {
+          if (e.isBoss) {
+            const p2 = e.phase === 2;
+            const pulse = 1 + Math.sin(time * (p2 ? 9 : 4.5)) * 0.04;
+            ctx.save();
+            ctx.scale(pulse, pulse);
+            if (e.bossKind === 'juggernaut') {
+              ctx.fillStyle = e.flash > 0 ? '#ffffff' : (e.shredTimer > 0 ? '#6b2c43' : (p2 ? '#4c2626' : '#313747'));
+              ctx.strokeStyle = e.bossShield > 0 ? '#38bdf8' : (p2 ? '#fb923c' : '#94a3b8');
+              ctx.lineWidth = e.bossShield > 0 ? 5 : 3.5;
+              ctx.beginPath();
+              for (let k = 0; k < 8; k++) {
+                const a = (k / 8) * Math.PI * 2 + 0.2;
+                const rad = e.r * (k % 2 === 0 ? 1.08 : 0.90);
+                if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+              }
+              ctx.closePath(); ctx.fill(); ctx.stroke();
+              if (e.bossShield > 0) {
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, e.r + 10, 0, Math.PI * 2 * (e.bossShield / e.bossShieldMax));
+                ctx.stroke();
+              }
+            } else if (e.bossKind === 'prism_queen') {
+              ctx.fillStyle = e.flash > 0 ? '#ffffff' : (p2 ? '#581c87' : '#3b1d5e');
+              ctx.strokeStyle = p2 ? '#f472b6' : '#c084fc';
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              for (let k = 0; k < 10; k++) {
+                const a = (k / 10) * Math.PI * 2 + time * 0.6;
+                const rad = e.r * (k % 2 === 0 ? 1.18 : 0.72);
+                if (k === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+                else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+              }
+              ctx.closePath(); ctx.fill(); ctx.stroke();
+            } else {
+              ctx.fillStyle = e.flash > 0 ? '#ffffff' : (p2 ? '#7f1d1d' : '#450a0a');
+              ctx.strokeStyle = p2 ? '#fbbf24' : '#f43f5e';
+              ctx.lineWidth = 4;
+              ctx.beginPath();
+              ctx.arc(0, 0, e.r, 0, Math.PI * 2);
+              ctx.fill(); ctx.stroke();
+              ctx.strokeStyle = 'rgba(251, 146, 60, 0.7)';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(0, 0, e.r * 0.65, time * 2, time * 2 + Math.PI * 1.4);
+              ctx.stroke();
+            }
+            // Boss core eye (turns emerald when <=10% HP execute-ready!)
+            const execReady = e.hp <= e.maxHp * 0.10;
+            ctx.fillStyle = execReady ? '#4ade80' : (e.phaseInvuln > 0 ? '#fde047' : '#fb7185');
+            ctx.beginPath();
+            ctx.arc(0, 0, execReady ? 14 : 11, 0, Math.PI * 2);
+            ctx.fill();
+            if (execReady) {
+              ctx.strokeStyle = '#4ade80';
+              ctx.lineWidth = 3;
+              ctx.setLineDash([7, 5]);
+              ctx.beginPath();
+              ctx.arc(0, 0, e.r + 14 + Math.sin(time * 12) * 3, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+            ctx.restore();
+          } else if (e.type === 'boss_egg') {
+            // Tether beam to Boss
+            const mainBoss = getActiveBoss();
+            if (mainBoss) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+              ctx.lineWidth = 3;
+              ctx.setLineDash([6, 6]);
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(mainBoss.x - e.x, mainBoss.y - e.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+            ctx.fillStyle = e.flash > 0 ? '#ffffff' : '#581c87';
+            ctx.strokeStyle = '#4ade80';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, e.r * 0.85, e.r * 1.12, 0, 0, Math.PI * 2);
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#d8b4fe';
+            ctx.font = '700 10px ui-sans-serif, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`Q吞 ${Math.max(0, e.hatchTimer).toFixed(1)}s`, 0, -e.r - 16);
+          } else if (e.type === 'boss_clone') {
+            ctx.globalAlpha = 0.78;
+            ctx.fillStyle = e.flash > 0 ? '#ffffff' : '#7f1d1d';
+            ctx.strokeStyle = '#fb923c';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, e.r, 0, Math.PI * 2);
+            ctx.fill(); ctx.stroke();
+            ctx.globalAlpha = 1;
+          } else if (e.type === 'golem') {
             ctx.fillStyle = e.flash > 0 ? '#ffffff' : (e.shredTimer > 0 ? '#5c3342' : '#3d414e');
             ctx.strokeStyle = e.shredTimer > 0 ? '#fb7185' : '#71788a';
             ctx.lineWidth = 2.5;
@@ -3984,16 +4988,19 @@
             ctx.stroke();
           }
 
-          // HP bar (turns emerald green when within direct devour threshold!)
-          const bw = e.type === 'golem' ? 54 : 34;
-          const bh = 4;
-          const by = -e.r - 12;
-          ctx.fillStyle = 'rgba(0,0,0,0.65)';
-          ctx.fillRect(-bw / 2, by, bw, bh);
-          const pct = clamp(e.hp / e.maxHp, 0, 1);
-          const canDevour = (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= devourLine;
-          ctx.fillStyle = canDevour ? '#4ade80' : '#f43f5e';
-          ctx.fillRect(-bw / 2, by, bw * pct, bh);
+          // HP bar (Boss uses top HUD bar; mobs turn emerald green when within % devour threshold!)
+          if (!e.isBoss) {
+            const bw = e.type === 'golem' || e.type === 'boss_clone' ? 54 : 34;
+            const bh = 4;
+            const by = -e.r - 12;
+            ctx.fillStyle = 'rgba(0,0,0,0.65)';
+            ctx.fillRect(-bw / 2, by, bw, bh);
+            const pct = clamp(e.hp / e.maxHp, 0, 1);
+            const thr = getDevourThreshold(e, 0.5);
+            const canDevour = (e.type === 'boss_egg') || (e.type !== 'boss_clone' && (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= thr);
+            ctx.fillStyle = canDevour ? '#4ade80' : '#f43f5e';
+            ctx.fillRect(-bw / 2, by, bw * pct, bh);
+          }
           ctx.restore();
         }
       }
@@ -4076,6 +5083,83 @@
           ctx.beginPath();
           ctx.arc(s.x, s.y, Math.max(1, curR), 0, Math.PI * 2);
           ctx.stroke();
+          ctx.restore();
+        }
+
+        // Boss Hazards (Jumpable Rings, Lasers, Pools, Slams)
+        for (const h of bossHazards) {
+          ctx.save();
+          if (h.kind === 'ring') {
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.88)';
+            ctx.lineWidth = h.thickness * 0.55;
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(254, 240, 138, 0.9)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (h.kind === 'laser') {
+            const lx = Math.cos(h.angle) * 1400, ly = Math.sin(h.angle) * 1400;
+            if (h.age < h.telegraph) {
+              const p = h.age / h.telegraph;
+              ctx.strokeStyle = `rgba(244, 63, 94, ${0.25 + p * 0.55})`;
+              ctx.lineWidth = 3 + p * 3;
+              ctx.setLineDash([12, 8]);
+              ctx.beginPath();
+              ctx.moveTo(h.x - lx, h.y - ly);
+              ctx.lineTo(h.x + lx, h.y + ly);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            } else {
+              ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+              ctx.lineWidth = h.width;
+              ctx.beginPath();
+              ctx.moveTo(h.x - lx, h.y - ly);
+              ctx.lineTo(h.x + lx, h.y + ly);
+              ctx.stroke();
+              ctx.strokeStyle = '#fff1f2';
+              ctx.lineWidth = h.width * 0.35;
+              ctx.beginPath();
+              ctx.moveTo(h.x - lx, h.y - ly);
+              ctx.lineTo(h.x + lx, h.y + ly);
+              ctx.stroke();
+            }
+          } else if (h.kind === 'pool') {
+            if (h.age < h.telegraph) {
+              ctx.strokeStyle = 'rgba(251, 146, 60, 0.7)';
+              ctx.lineWidth = 2.5;
+              ctx.setLineDash([6, 6]);
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            } else {
+              const fade = clamp((h.telegraph + h.active - h.age) / 0.8, 0, 1);
+              const pg = ctx.createRadialGradient(h.x, h.y, 4, h.x, h.y, h.r);
+              pg.addColorStop(0, `rgba(251, 146, 60, ${0.52 * fade})`);
+              pg.addColorStop(0.7, `rgba(190, 18, 60, ${0.38 * fade})`);
+              pg.addColorStop(1, 'rgba(190, 18, 60, 0)');
+              ctx.fillStyle = pg;
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (h.kind === 'slam') {
+            if (h.age < h.telegraph) {
+              const p = clamp(h.age / h.telegraph, 0, 1);
+              ctx.fillStyle = `rgba(244, 63, 94, ${0.12 + p * 0.22})`;
+              ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+              ctx.fill(); ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, h.r * p, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
           ctx.restore();
         }
 
@@ -4210,6 +5294,55 @@
         document.getElementById('hudMaxBlobs').textContent = build.maxBlobs;
         document.getElementById('hudHp').textContent = Math.round(player.hp);
         document.getElementById('hudMaxHp').textContent = player.maxHp;
+        const shEl = document.getElementById('barShieldFill');
+        const shTag = document.getElementById('hudShieldTag');
+        if (shEl) shEl.style.width = `${clamp((player.shield / Math.max(1, player.maxHp)) * 100, 0, 50).toFixed(1)}%`;
+        if (shTag) shTag.textContent = player.shield > 0 ? ` +${Math.round(player.shield)}盾` : '';
+
+        // Boss HUD update
+        const bossHud = document.getElementById('bossHud');
+        const activeBoss = getActiveBoss();
+        if (bossHud) {
+          if (activeBoss) {
+            bossHud.classList.remove('hidden');
+            const bPct = clamp((activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100, 0, 100);
+            bossHpTrailPct = lerp(bossHpTrailPct, bPct, 0.08);
+            const execReady = activeBoss.hp <= activeBoss.maxHp * 0.10;
+            bossHud.classList.toggle('phase-2', activeBoss.phase === 2 && !execReady);
+            bossHud.classList.toggle('exec-ready', execReady);
+            document.getElementById('bossBadge').textContent = execReady
+              ? '可终结吞噬'
+              : (activeBoss.phase === 2 ? `二阶段 · ${currentRoom}F` : `BOSS · ${currentRoom}F`);
+            document.getElementById('bossName').textContent = activeBoss.bossName;
+            document.getElementById('bossHpNum').textContent = `${Math.max(0, Math.round(activeBoss.hp))} / ${activeBoss.maxHp}`;
+            document.getElementById('bossHpFill').style.width = `${bPct.toFixed(2)}%`;
+            document.getElementById('bossHpTrail').style.width = `${Math.max(bPct, bossHpTrailPct).toFixed(2)}%`;
+
+            let statusTxt = activeBoss.bossCastLabel || '';
+            let subPct = 0;
+            if (execReady) {
+              statusTxt = '★ 核心裸露！按 Q 扑砸直接终结吞噬 BOSS！';
+              subPct = 100;
+            } else if (activeBoss.shredTimer > 0) {
+              statusTxt = `绞杀破甲虚弱中（+32% 伤害 · 剩 ${activeBoss.shredTimer.toFixed(1)}s）`;
+              subPct = clamp((activeBoss.shredTimer / 4.8) * 100, 0, 100);
+            } else if (activeBoss.bossKind === 'juggernaut' && activeBoss.bossShield > 0) {
+              statusTxt = statusTxt || `晶壳护盾 ${Math.round(activeBoss.bossShield)}%（挂黏液按 E 绞杀碎盾）`;
+              subPct = clamp(activeBoss.bossShield, 0, 100);
+            } else if (activeBoss.bossKind === 'prism_queen') {
+              const eggs = enemies.filter(o => o.type === 'boss_egg' && o.hp > 0).length;
+              statusTxt = statusTxt || (eggs > 0 ? `场上有 ${eggs} 颗晶卵回血中 · 按 Q 扑砸吞噬反噬！` : '母巢织晶者 · 注意躲避弹幕与激光');
+              subPct = clamp(eggs * 33.3, 0, 100);
+            } else {
+              statusTxt = statusTxt || '深渊龙血噬核 · 漩涡时抢先按 E 回抽引爆';
+              subPct = activeBoss.vortexTimer > 0 ? clamp((activeBoss.vortexTimer / 2.2) * 100, 0, 100) : 0;
+            }
+            document.getElementById('bossStatusText').textContent = statusTxt;
+            document.getElementById('bossSubFill').style.width = `${subPct.toFixed(1)}%`;
+          } else {
+            bossHud.classList.add('hidden');
+          }
+        }
         const hpFill = document.getElementById('barHpFill');
         hpFill.style.width = `${hpPct.toFixed(1)}%`;
         hpFill.classList.toggle('low', hpPct <= 30);
@@ -4538,6 +5671,14 @@
         if (deathModalShown && summaryMode === 'manual') closeSummaryModal();
         openDraftModal(false);
       });
+      document.getElementById('btnJumpBoss').addEventListener('click', () => {
+        if (player.dead) { reviveCurrentRoom(); return; }
+        if (deathModalShown && summaryMode === 'manual') closeSummaryModal();
+        if (pausedForDraft) closeDraftModal(false);
+        const nextBoss = Math.floor(currentRoom / 5) * 5 + 5;
+        currentRoom = nextBoss;
+        spawnRoomWave(currentRoom);
+      });
       document.getElementById('btnNextWave').addEventListener('click', () => {
         if (player.dead) { reviveCurrentRoom(); return; }
         if (deathModalShown && summaryMode === 'manual') closeSummaryModal();
@@ -4574,7 +5715,7 @@
         draftRerollsUsed += 1;
         syncRerollButton();
         const isRoomClear = currentChoices[0] ? currentChoices[0].isRoomClear : false;
-        renderDraftChoices(rollUpgrades(3), isRoomClear);
+        renderDraftChoices(rollUpgrades(3, isRoomClear && lastClearedWasBoss), isRoomClear);
       });
       document.getElementById('btnSkipDraft').addEventListener('click', () => {
         const isRoomClear = currentChoices[0] ? currentChoices[0].isRoomClear : false;
