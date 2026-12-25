@@ -2469,6 +2469,7 @@
           bossCastLabel: '',
           spiralAng: 0,
           vortexTimer: 0,
+          vortexEaten: 0,
           dashLeft: 0,
           slamLeft: 0,
           cloneSpawned: false
@@ -2477,6 +2478,9 @@
         shockwaves.push({ x: boss.x, y: boss.y, r: 18, maxR: 220, age: 0, life: 0.45, thick: 8 });
         addShake(10);
         addText(WORLD_W * 0.5, 92, `☠ BOSS 房 · ${boss.bossName}`, '#fb7185', 1.55);
+        if (bossKind === 'dragon_core') {
+          addText(WORLD_W * 0.5, 130, '机制提示：Boss 红圈吸胶预警时按 [E] 回抽，可阻止回血并打断！', '#fde047', 1.15);
+        }
       }
 
       function spawnBossEgg(x, y, boss) {
@@ -3516,6 +3520,18 @@
         }
 
         player.recallCooldown = 0.42 * build.recallCdMult;
+        // Counterplay: pressing E during Dragon Core's vortex windup/active interrupts the heal!
+        const activeBoss = getActiveBoss();
+        if (activeBoss && activeBoss.bossKind === 'dragon_core' && (activeBoss.bossAction === 'vortex_windup' || activeBoss.bossAction === 'vortex')) {
+          activeBoss.bossAction = 'idle';
+          activeBoss.windup = 0;
+          activeBoss.vortexTimer = 0;
+          activeBoss.bossCastLabel = '';
+          activeBoss.aiTimer = 2.0;
+          activeBoss.shredTimer = Math.max(activeBoss.shredTimer, 2.8);
+          addText(activeBoss.x, activeBoss.y - activeBoss.r - 48, '★ 反制成功 · 打断吸胶回血!', '#4ade80', 1.42);
+          addShake(9);
+        }
         if (build.shieldPerTrigger > 0 && recallable.length >= 5) {
           const maxSh = Math.round(player.maxHp * 0.5);
           if (player.shield < maxSh) {
@@ -4298,34 +4314,52 @@
                   }
                 }
               } else {
-                // Boss 3: Abyssal Dragonblood Core (Blob Vortex + Dragonblood Pools + Triple Slam)
-                if (e.bossAction === 'vortex') {
+                // Boss 3: Abyssal Dragonblood Core (Blob Vortex Telegraph + Dragonblood Pools + Triple Slam)
+                if (e.bossAction === 'vortex_windup') {
+                  e.windup -= dt;
+                  e.vx *= Math.exp(-dt * 10); e.vy *= Math.exp(-dt * 10);
+                  e.bossCastLabel = `⚠ 吸胶回血预警 ${Math.max(0, e.windup).toFixed(1)}s · 快按 [E] 回抽打断！`;
+                  if (e.windup <= 0) {
+                    e.bossAction = 'vortex';
+                    e.vortexTimer = 2.0;
+                    e.vortexEaten = 0;
+                    e.bossCastLabel = '吸胶回血中 · 按 [E] 立刻回抽可打断！';
+                  }
+                } else if (e.bossAction === 'vortex') {
                   e.vortexTimer -= dt;
                   e.vx *= Math.exp(-dt * 8); e.vy *= Math.exp(-dt * 8);
                   // Pull player & un-recalled blobs toward Boss!
                   const [pToBx, pToBy] = norm(e.x - player.x, e.y - player.y);
                   if (player.state === 'Normal') {
-                    player.vx += pToBx * 460 * dt;
-                    player.vy += pToBy * 460 * dt;
+                    player.vx += pToBx * 430 * dt;
+                    player.vy += pToBy * 430 * dt;
                   }
                   for (let bi = blobs.length - 1; bi >= 0; bi--) {
                     const bl = blobs[bi];
                     if (bl.recalling) continue;
+                    // Detach blobs stuck on the Boss only if still inside vortex so they visibly pull in
+                    if (bl.attachedEnemy === e) {
+                      bl.attachedEnemy = null;
+                      e.coatCount = Math.max(0, e.coatCount - 1);
+                    }
                     const [bx, by] = norm(e.x - bl.x, e.y - bl.y);
-                    bl.x += bx * 275 * dt;
-                    bl.y += by * 275 * dt;
+                    bl.x += bx * 260 * dt;
+                    bl.y += by * 260 * dt;
                     if (dist(bl.x, bl.y, e.x, e.y) < e.r + bl.r) {
                       if (bl.hasPickaxe) player.pickaxeOut = false;
                       blobs.splice(bi, 1);
-                      const heal = Math.round(e.maxHp * 0.022);
-                      e.hp = Math.min(e.maxHp, e.hp + heal);
-                      addText(e.x, e.y - e.r - 22, `吸胶回血 +${heal}`, '#fb7185', 1.02);
+                      if (e.vortexEaten < 5) {
+                        e.vortexEaten += 1;
+                        const heal = Math.round(e.maxHp * 0.014);
+                        e.hp = Math.min(e.maxHp, e.hp + heal);
+                        addText(e.x, e.y - e.r - 22, `吞噬黏液回血 +${heal}`, '#fb7185', 1.05);
+                      }
                     }
                   }
                   if (e.vortexTimer <= 0) {
                     e.bossAction = 'idle';
                     e.bossCastLabel = '';
-                    e.aiTimer = p2 ? 1.35 : 1.75;
+                    e.aiTimer = p2 ? 1.55 : 2.0;
                   }
                 } else if (e.bossAction === 'slam_seq') {
                   e.windup -= dt;
@@ -4353,9 +4387,11 @@
                   if (e.aiTimer <= 0) {
                     e.bossActionStep = (e.bossActionStep + 1) % 3;
                     if (e.bossActionStep === 0) {
-                      e.bossAction = 'vortex';
-                      e.vortexTimer = 2.2;
-                      e.bossCastLabel = '吸胶漩涡 · 快按 E 抢先回抽引爆！';
+                      e.bossAction = 'vortex_windup';
+                      e.windup = 1.25;
+                      e.vortexEaten = 0;
+                      e.bossCastLabel = '⚠ 吸胶回血预警 · 快按 [E] 回抽打断！';
+                      addText(e.x, e.y - e.r - 42, '⚠ 准备吸胶回血！快按 [E] 回抽！', '#fde047', 1.32);
                     } else if (e.bossActionStep === 1) {
                       const poolN = p2 ? 4 : 3;
                       for (let k = 0; k < poolN; k++) {
@@ -4796,17 +4832,57 @@
             ctx.setLineDash([]);
           }
 
-          // Boss Vortex visual rings
-          if (e.isBoss && e.bossAction === 'vortex') {
+          // Boss Vortex Telegraph & Active Visuals (Red lines to blobs + bold [E] prompt!)
+          if (e.isBoss && (e.bossAction === 'vortex_windup' || e.bossAction === 'vortex')) {
+            const isWarn = e.bossAction === 'vortex_windup';
+            // Draw pulsing danger tether lines to every un-recalled blob so player sees WHY Boss heals!
+            ctx.save();
+            ctx.strokeStyle = isWarn
+              ? `rgba(253, 224, 71, ${0.42 + Math.sin(time * 18) * 0.25})`
+              : 'rgba(244, 63, 94, 0.62)';
+            ctx.lineWidth = isWarn ? 2.2 : 3.0;
+            ctx.setLineDash([7, 6]);
+            for (const bl of blobs) {
+              if (bl.recalling) continue;
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(bl.x - e.x, bl.y - e.y);
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+            ctx.restore();
+
             for (let k = 0; k < 3; k++) {
-              const vt = ((time * 1.4 + k * 0.33) % 1);
+              const vt = ((time * (isWarn ? 0.9 : 1.5) + k * 0.33) % 1);
               const vr = lerp(260, e.r + 8, vt);
-              ctx.strokeStyle = `rgba(244, 63, 94, ${(1 - vt) * 0.55})`;
-              ctx.lineWidth = 3;
+              ctx.strokeStyle = isWarn
+                ? `rgba(253, 224, 71, ${(1 - vt) * 0.55})`
+                : `rgba(244, 63, 94, ${(1 - vt) * 0.62})`;
+              ctx.lineWidth = isWarn ? 2.5 : 3.2;
               ctx.beginPath();
               ctx.arc(0, 0, vr, 0, Math.PI * 2);
               ctx.stroke();
             }
+
+            // Bold floating callout badge directly above Boss
+            const badgeText = isWarn
+              ? `⚠ 吸胶回血 ${Math.max(0, e.windup).toFixed(1)}s · 按 [E] 回抽打断!`
+              : '吸胶回血中 · 按 [E] 立刻回抽打断!';
+            ctx.save();
+            ctx.font = '800 13px ui-sans-serif, system-ui, sans-serif';
+            const tw = ctx.measureText(badgeText).width + 22;
+            const by = -e.r - 36;
+            ctx.fillStyle = isWarn ? 'rgba(120, 53, 15, 0.92)' : 'rgba(136, 19, 55, 0.92)';
+            ctx.strokeStyle = isWarn ? '#fde047' : '#fb7185';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(-tw / 2, by - 13, tw, 24, 8);
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = isWarn ? '#fef08a' : '#ffe4e6';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badgeText, 0, by - 1);
+            ctx.restore();
           }
 
           ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -5334,8 +5410,14 @@
               statusTxt = statusTxt || (eggs > 0 ? `场上有 ${eggs} 颗晶卵回血中 · 按 Q 扑砸吞噬反噬！` : '母巢织晶者 · 注意躲避弹幕与激光');
               subPct = clamp(eggs * 33.3, 0, 100);
             } else {
-              statusTxt = statusTxt || '深渊龙血噬核 · 漩涡时抢先按 E 回抽引爆';
-              subPct = activeBoss.vortexTimer > 0 ? clamp((activeBoss.vortexTimer / 2.2) * 100, 0, 100) : 0;
+              statusTxt = statusTxt || '机制：吸胶预警时按 [E] 回抽黏液，可阻止回血并打断';
+              if (activeBoss.bossAction === 'vortex_windup') {
+                subPct = clamp((activeBoss.windup / 1.25) * 100, 0, 100);
+              } else if (activeBoss.vortexTimer > 0) {
+                subPct = clamp((activeBoss.vortexTimer / 2.0) * 100, 0, 100);
+              } else {
+                subPct = 0;
+              }
             }
             document.getElementById('bossStatusText').textContent = statusTxt;
             document.getElementById('bossSubFill').style.width = `${subPct.toFixed(1)}%`;
