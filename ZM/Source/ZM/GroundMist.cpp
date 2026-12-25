@@ -162,6 +162,7 @@ void AGroundMist::Tick(float DeltaSeconds)
     {
         Impact=P;
         ImpactAge=0.f;
+        ImpactStrength=1.f;
     }
     bAirborne=bAir;
     const FVector Velocity=(P-LastPawn)/DeltaSeconds;
@@ -188,7 +189,7 @@ void AGroundMist::Tick(float DeltaSeconds)
     Frame.Region=FVector4f(Size.X,Size.Y,Dt,Clock);
     Frame.Wake=FVector4f(P.X,P.Y,LastPawn.X,LastPawn.Y);
     Frame.Force=FVector4f(Velocity.X,Velocity.Y,Radius,Strength);
-    Frame.Landing=FVector4f(Impact.X,Impact.Y,ImpactAge,WakeStrength);
+    Frame.Landing=FVector4f(Impact.X,Impact.Y,ImpactAge,WakeStrength * ImpactStrength);
     Frame.Flow=FVector4f(DriftSpeed,RefillRate,FMath::Max(.15f,WakeLifetime),bReset?1.f:0.f);
     Frame.Release=FVector4f(OriginXY.X,OriginXY.Y,Heading.X*Momentum,Heading.Y*Momentum);
     Frame.Mixing=FVector4f(VelocityDamping,Diffusion,VortexStrength,FrontRadius);
@@ -214,4 +215,17 @@ void AGroundMist::Tick(float DeltaSeconds)
     MistMID->SetScalarParameterValue(TEXT("EdgeSoftness"),EdgeSoftness);
     BoundsMesh->SetVisibility(true);
     bSimulating=true;
+}
+
+void AGroundMist::TriggerCombatImpact(const FVector& WorldLocation, float StrengthMultiplier)
+{
+    if (!bSimulating) return;
+    const FVector Rel = WorldLocation - GetActorLocation();
+    const double HalfX = FMath::Max(100.0, FloorSize.X) * 0.5 + 150.0;
+    const double HalfY = FMath::Max(100.0, FloorSize.Y) * 0.5 + 150.0;
+    if (FMath::Abs(Rel.X) > HalfX || FMath::Abs(Rel.Y) > HalfY) return;
+
+    Impact = Rel;
+    ImpactAge = 0.f;
+    ImpactStrength = FMath::Clamp(StrengthMultiplier, 0.25f, 3.0f);
 }

@@ -100,6 +100,10 @@ public:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Mist")
     bool bSimulating = false;
 
+    /** Injects a radial shockwave impulse into the mist flow field from combat slams or recalls. */
+    UFUNCTION(BlueprintCallable, Category="Mist|Flow")
+    void TriggerCombatImpact(const FVector& WorldLocation, float StrengthMultiplier = 1.0f);
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -113,6 +117,7 @@ private:
     FVector2D LastGroundVelocity = FVector2D::ZeroVector;
     FVector Impact = FVector::ZeroVector;
     float ImpactAge = 1.f;
+    float ImpactStrength = 1.f;
     float Clock = 0.f;
     bool bAirborne = false;
 };

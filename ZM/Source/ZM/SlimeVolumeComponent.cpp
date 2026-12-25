@@ -190,7 +190,21 @@ void USlimeVolumeComponent::SetSlimeVolume(float NewVolume)
 {
     const int32 Limit = Capacity > 0 ? Capacity : MaxSlots;
     SlimeVolume = FMath::Clamp(FMath::IsFinite(NewVolume) ? NewVolume : 0.f, 0.f, Limit / 2000.f);
-    TargetCount = FMath::Clamp(FMath::RoundToInt(SlimeVolume * 2000.f), 0, Limit);
+    const float MinBodyVol = FMath::Min(SlimeVolume, 0.30f);
+    const float EffectiveVol = SlimeVolume > 0.f ? FMath::Max(MinBodyVol, SlimeVolume - FMath::Max(0.f, CombatOutMass)) : 0.f;
+    TargetCount = FMath::Clamp(FMath::RoundToInt(EffectiveVol * 2000.f), 0, Limit);
+}
+
+void USlimeVolumeComponent::AddPermanentVolume(float DeltaVolume)
+{
+    if (!FMath::IsFinite(DeltaVolume) || FMath::IsNearlyZero(DeltaVolume)) return;
+    SetSlimeVolume(SlimeVolume + DeltaVolume);
+}
+
+void USlimeVolumeComponent::SetCombatOutMass(float OutMassVolume)
+{
+    CombatOutMass = FMath::Max(0.f, FMath::IsFinite(OutMassVolume) ? OutMassVolume : 0.f);
+    SetSlimeVolume(SlimeVolume);
 }
 
 void USlimeVolumeComponent::SetPuddleTarget(float InTargetAlpha)

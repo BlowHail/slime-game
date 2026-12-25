@@ -251,6 +251,20 @@ public:
     UFUNCTION(BlueprintCallable, Category="Slime")
     void SetSlimeVolume(float NewVolume);
 
+    /** Permanently increases base volume (e.g. after devouring an enemy or crystal core). */
+    UFUNCTION(BlueprintCallable, Category="Slime")
+    void AddPermanentVolume(float DeltaVolume);
+
+    /** Temporarily lends out body mass to active combat globs/puddles without altering base SlimeVolume. */
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void SetCombatOutMass(float OutMassVolume);
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetCombatOutMass() const { return CombatOutMass; }
+
+    UFUNCTION(BlueprintPure, Category="Slime")
+    float GetBaseVolume() const { return SlimeVolume; }
+
     /** Apply a curated crystal-glass color preset (updates color, absorption, and floor tint). */
     UFUNCTION(BlueprintCallable, Category="Slime|Jelly")
     void ApplyColorPreset(ESlimeColorPreset NewPreset);
@@ -364,6 +378,7 @@ private:
     float CurrentPuddleAlpha = 0.f;
     float AppliedPuddleAlpha = -1.f;
     float CurrentSlapPhase = 0.f;
+    float CombatOutMass = 0.f;
     bool bSlapDeformDirty = false;
     void CachePuddleBaseline();
     void UpdatePuddleVisual(float Dt);

@@ -6,6 +6,7 @@
 
 class UCameraComponent;
 class UNiagaraComponent;
+class USlimeCombatComponent;
 class USlimeCombatVfxComponent;
 class USlimeVolumeComponent;
 class USpringArmComponent;
@@ -18,7 +19,8 @@ enum class ESlimeActionState : uint8
     PuddleSlide UMETA(DisplayName="化滩滑行"),
     PassageCrossing UMETA(DisplayName="通道穿越"),
     Attacking UMETA(DisplayName="拍击"),
-    Recalling UMETA(DisplayName="黏液回流")
+    Recalling UMETA(DisplayName="黏液回流"),
+    HydroLunge UMETA(DisplayName="蓄压扑砸")
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSlimePuddleEvent, FVector, Direction);
@@ -50,8 +52,32 @@ public:
     UFUNCTION(BlueprintCallable, Category="Slime|Combat")
     bool RequestAttack(const FVector& AimDir);
 
+    /** Enables zero-latency continuous auto-fire while Attack input is held. */
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void SetAttackHeld(bool bHeld);
+
+    /** Begins compressing the slime body for a charged Hydro-Lunge slam (Q / Right-Click). */
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    bool BeginLungeCharge();
+
+    /** Releases charged Hydro-Lunge toward AimDir (quick tap launches a snappy short lunge). */
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    bool ReleaseLungeCharge(const FVector& AimDir);
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void CancelLungeCharge();
+
     UFUNCTION(BlueprintCallable, Category="Slime|Recall")
     bool RequestRecall();
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void HealPlayer(float Amount);
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    float ApplySlimePlayerDamage(float RawDamage, const FVector& KnockbackImpulse);
+
+    void TriggerHitstop(float DurationSeconds);
+    void AddCameraPunch(const FVector& PunchOffset);
 
     UFUNCTION(BlueprintPure, Category="Slime|Action")
     ESlimeActionState GetActionState() const { return ActionState; }
@@ -67,6 +93,21 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Slime|Puddle")
     bool IsPuddleSustained() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    bool IsChargingLunge() const { return bLungeCharging; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    bool IsHydroLunging() const { return ActionState == ESlimeActionState::HydroLunge; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetLungeChargeAlpha() const { return LungeChargeAlpha; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetLungeCooldownRemaining() const { return FMath::Max(0.f, LungeCooldownRemaining); }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Recall")
+    float GetRecallCooldownRemaining() const { return FMath::Max(0.f, RecallCooldownRemaining); }
 
     UFUNCTION(BlueprintPure, Category="Slime|Puddle")
     bool IsInvulnerable() const;
@@ -85,6 +126,15 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     int32 GetCurrentComboStep() const { return CurrentAttackComboIndex; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    USlimeCombatComponent* GetCombatSystem() const { return CombatSystem; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    float GetCurrentHealth() const { return CurrentHealth; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    float GetMaxHealth() const;
 
     UFUNCTION(BlueprintPure, Category="Slime|Action")
     FVector GetAimDirection() const { return AimDirection; }
@@ -111,12 +161,16 @@ public:
 
 protected:
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Slime")
     TObjectPtr<UNiagaraComponent> SlimeBody;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Slime")
     TObjectPtr<USlimeVolumeComponent> SlimeVolumeControl;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Slime|Combat")
+    TObjectPtr<USlimeCombatComponent> CombatSystem;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Slime|Combat")
     TObjectPtr<USlimeCombatVfxComponent> CombatVfx;
@@ -250,7 +304,31 @@ protected:
     float RecallDurationSeconds = 0.22f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Recall", meta=(ClampMin="0.0", ClampMax="5.0", Units="s"))
-    float RecallCooldownSeconds = 0.40f;
+    float RecallCooldownSeconds = 0.42f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="0.1", ClampMax="1.5", Units="s"))
+    float LungeChargeDurationSeconds = 0.42f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="0.0", ClampMax="3.0", Units="s"))
+    float LungeCooldownSeconds = 0.52f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="400", ClampMax="2500", Units="cm/s"))
+    float LungeMinSpeed = 1280.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="600", ClampMax="3000", Units="cm/s"))
+    float LungeMaxSpeed = 1720.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="0.08", ClampMax="0.8", Units="s"))
+    float LungeMinDurationSeconds = 0.16f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Lunge", meta=(ClampMin="0.12", ClampMax="1.0", Units="s"))
+    float LungeMaxDurationSeconds = 0.28f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Health", meta=(ClampMin="10", ClampMax="1000"))
+    float BaseMaxHealth = 100.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Health", meta=(ClampMin="0.0", ClampMax="2.0", Units="s"))
+    float PostHitInvulnSeconds = 0.62f;
 
 private:
     bool CanStandAt(const FVector& Location) const;
@@ -260,6 +338,8 @@ private:
     void EndPuddleSlide();
     void UpdateAttack(float DeltaSeconds);
     void EndAttack(bool bStartCooldown);
+    void UpdateHydroLunge(float DeltaSeconds);
+    void FinishHydroLunge(bool bTriggerImpact);
     void UpdateRecall(float DeltaSeconds);
     void EndRecall(bool bStartCooldown);
     void UpdatePassage(float DeltaSeconds);
@@ -294,8 +374,26 @@ private:
     float CurrentAttackRecovery = 0.14f;
     bool bAttackHitFired = false;
     bool bAttackSquashActive = false;
+    bool bAttackHeld = false;
     bool bSavedOrientToMovementForAttack = true;
     FVector CameraPunchOffset = FVector::ZeroVector;
+
+    // Hydro-Lunge state
+    FVector LungeDirection = FVector::ForwardVector;
+    float LungeChargeAlpha = 0.f;
+    float LungeElapsedSeconds = 0.f;
+    float LungeActiveDuration = 0.20f;
+    float LungeActivePower = 0.f;
+    float LungeCooldownRemaining = 0.f;
+    bool bLungeCharging = false;
+    bool bSavedOrientToMovementForLunge = true;
+    ECollisionResponse SavedPawnResponseForLunge = ECR_Block;
+
+    // Health & Hitstop
+    float CurrentHealth = 100.f;
+    float PostHitInvulnRemaining = 0.f;
+    float HitstopRemaining = 0.f;
+    float HitstopCooldownRemaining = 0.f;
 
     float RecallElapsedSeconds = 0.f;
     float RecallCooldownRemaining = 0.f;
