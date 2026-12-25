@@ -1981,6 +1981,7 @@
       // FX Helpers
       function addShake(mag) { shake.mag = Math.min(18, Math.max(shake.mag, mag)); }
       function addText(x, y, text, color, scale = 1) {
+        if (floatTexts.length > 60) floatTexts.shift();
         floatTexts.push({ x, y, vy: -52 - Math.random() * 24, text, color, scale, age: 0, life: 0.82 });
       }
       function spawnSplash(x, y, dirX, dirY, count, speedMul = 1, crown = false) {
@@ -2003,7 +2004,9 @@
 
       function enforceBlobLimit() {
         while (blobs.length > build.maxBlobs) {
-          const oldest = blobs.shift();
+          let dropIdx = blobs.findIndex(b => !b.recalling);
+          if (dropIdx < 0) dropIdx = 0;
+          const [oldest] = blobs.splice(dropIdx, 1);
           if (oldest && oldest.attachedEnemy) oldest.attachedEnemy.coatCount = Math.max(0, oldest.attachedEnemy.coatCount - 1);
           if (oldest && oldest.hasPickaxe) player.pickaxeOut = false;
         }
@@ -2642,18 +2645,34 @@
 
         // Blobs & Recall
         let spineBurstTriggered = false;
+        let recallMistPushes = 0;
+        let absorbedThisTick = 0;
         for (let i = blobs.length - 1; i >= 0; i--) {
           const b = blobs[i];
           b.age += dt;
 
           if (b.recalling) {
             if (b.recallTension > 0) { b.recallTension -= dt; continue; }
-            const [tx, ty] = norm(player.x - b.x, player.y - b.y);
-            const spd = 1480 * build.recallSpeedMult * (b.hasPickaxe ? 1.12 : 1.0);
+            const dxP = player.x - b.x, dyP = player.y - b.y;
+            const dToPlayer = Math.hypot(dxP, dyP);
+            const [tx, ty] = dToPlayer > 1e-5 ? [dxP / dToPlayer, dyP / dToPlayer] : [1, 0];
+            const spd = 1480 * Math.min(3.2, build.recallSpeedMult) * (b.hasPickaxe ? 1.12 : 1.0);
             const prevX = b.x, prevY = b.y;
+            const absorbDist = getBodyRadius() + 18;
+            const stepDist = spd * dt;
+            const reachedPlayer = dToPlayer <= absorbDist || stepDist >= dToPlayer;
             b.vx = tx * spd; b.vy = ty * spd;
-            b.x += b.vx * dt; b.y += b.vy * dt;
-            pushMist(b.x, b.y, 70, b.vx * 0.4, b.vy * 0.4, 20, 0.14);
+            if (reachedPlayer) {
+              b.x = player.x;
+              b.y = player.y;
+            } else {
+              b.x += tx * stepDist;
+              b.y += ty * stepDist;
+            }
+            if (recallMistPushes < 6) {
+              pushMist(b.x, b.y, 70, b.vx * 0.4, b.vy * 0.4, 20, 0.14);
+              recallMistPushes += 1;
+            }
 
             const sliceRadius = b.hasPickaxe ? b.r + 22 : b.r + 6;
             for (const e of enemies) {
@@ -2688,13 +2707,12 @@
               }
             }
 
-            if (dist(b.x, b.y, player.x, player.y) < getBodyRadius() + 18) {
+            if (reachedPlayer || dist(b.x, b.y, player.x, player.y) < absorbDist) {
               if (b.hasPickaxe) player.pickaxeOut = false;
               if (build.recallHealPerBlob > 0) {
                 player.hp = Math.min(player.maxHp, player.hp + build.recallHealPerBlob);
               }
-              player.wobble = Math.min(0.95, player.wobble + 0.32);
-              player.squashX = 1.28; player.squashY = 0.82;
+              absorbedThisTick += 1;
               if (config.mimic === 'spines' && !spineBurstTriggered) {
                 spineBurstTriggered = true;
                 fireSpineBurst();
@@ -2714,6 +2732,10 @@
               blobs.splice(i, 1);
             }
           }
+        }
+        if (absorbedThisTick > 0) {
+          player.wobble = Math.min(0.95, player.wobble + Math.min(0.45, 0.22 + absorbedThisTick * 0.04));
+          player.squashX = 1.28; player.squashY = 0.82;
         }
 
         // Enemies
