@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V8.0（数值重平衡 + 每 5 房 Boss 机制战）</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffe69a'/%3E%3Cstop offset='55%25' stop-color='%23f97316'/%3E%3Cstop offset='100%25' stop-color='%239a3412'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cellipse cx='32' cy='38' rx='26' ry='20' fill='url(%23g)' stroke='%23fff2c6' stroke-width='3'/%3E%3Cellipse cx='23' cy='30' rx='7' ry='3.5' fill='%23ffffff' fill-opacity='0.8' transform='rotate(-22 23 30)'/%3E%3C/svg%3E" />
   <style>
@@ -392,6 +392,221 @@
       border: 1px solid rgba(251, 113, 133, 0.55);
     }
     .boss-next-warn.hidden { display: none !important; }
+
+    /* === MOBILE & TOUCH CONTROLS === */
+    .viewport {
+      touch-action: none;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .viewport:fullscreen,
+    .viewport:-webkit-full-screen {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #07080c;
+    }
+    .viewport:fullscreen canvas,
+    .viewport:-webkit-full-screen canvas {
+      width: 100%;
+      height: 100%;
+      max-height: 100vh;
+      aspect-ratio: auto;
+    }
+    .touch-layer {
+      display: none;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 12;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .viewport.touch-mode .touch-layer {
+      display: block;
+    }
+    .viewport.touch-mode .skill-dock {
+      display: none !important;
+    }
+    .touch-joy-zone {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 42%;
+      max-width: 240px;
+      height: 54%;
+      max-height: 210px;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    .touch-joy-base {
+      position: absolute;
+      left: 22px;
+      bottom: 20px;
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255,255,255,0.06), rgba(15,23,42,0.42));
+      border: 2px solid rgba(255,255,255,0.22);
+      box-shadow: 0 4px 18px rgba(0,0,0,0.42);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .touch-joy-knob {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(254,243,199,0.92), rgba(245,158,11,0.72));
+      border: 2px solid rgba(255,255,255,0.65);
+      box-shadow: 0 2px 12px rgba(245,158,11,0.45);
+      transform: translate(0px, 0px);
+      will-change: transform;
+    }
+    .touch-actions {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      width: 196px;
+      height: 176px;
+      pointer-events: none;
+    }
+    .touch-btn {
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      border: 1.5px solid rgba(255,255,255,0.28);
+      background: radial-gradient(circle at 35% 30%, rgba(30,41,59,0.78), rgba(10,14,24,0.88));
+      color: #f8fafc;
+      font-weight: 800;
+      font-size: 12px;
+      line-height: 1.05;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.16);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      transition: transform 0.06s ease, box-shadow 0.1s ease, border-color 0.1s ease;
+    }
+    .touch-btn .tb-sub {
+      font-size: 9px;
+      font-weight: 700;
+      opacity: 0.78;
+    }
+    .touch-btn.active {
+      transform: scale(0.91);
+      border-color: rgba(253,224,71,0.9);
+      box-shadow: 0 0 18px rgba(251,191,36,0.55);
+    }
+    .touch-btn.tb-fire {
+      right: 4px;
+      bottom: 4px;
+      width: 74px;
+      height: 74px;
+      font-size: 14px;
+      border-color: rgba(251,191,36,0.68);
+      background: radial-gradient(circle at 35% 30%, rgba(180,83,9,0.68), rgba(69,26,3,0.86));
+      color: #fef3c7;
+    }
+    .touch-btn.tb-recall {
+      right: 88px;
+      bottom: 8px;
+      width: 62px;
+      height: 62px;
+      border-color: rgba(244,63,94,0.68);
+      background: radial-gradient(circle at 35% 30%, rgba(159,18,57,0.68), rgba(76,5,25,0.86));
+      color: #ffe4e6;
+    }
+    .touch-btn.tb-recall.alert-pulse {
+      border-color: #fde047;
+      box-shadow: 0 0 22px rgba(253,224,71,0.85);
+      animation: tbPulse 0.55s infinite alternate;
+    }
+    @keyframes tbPulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.08); }
+    }
+    .touch-btn.tb-lunge {
+      right: 68px;
+      bottom: 82px;
+      width: 58px;
+      height: 58px;
+      border-color: rgba(52,211,153,0.65);
+      background: radial-gradient(circle at 35% 30%, rgba(6,95,70,0.68), rgba(6,46,37,0.86));
+      color: #d1fae5;
+    }
+    .touch-btn.tb-puddle {
+      right: 6px;
+      bottom: 92px;
+      width: 54px;
+      height: 54px;
+      border-color: rgba(34,211,238,0.65);
+      background: radial-gradient(circle at 35% 30%, rgba(14,116,144,0.68), rgba(8,47,73,0.86));
+      color: #cffafe;
+    }
+    .touch-btn.tb-jump {
+      right: 138px;
+      bottom: 66px;
+      width: 50px;
+      height: 50px;
+      border-color: rgba(192,132,252,0.65);
+      background: radial-gradient(circle at 35% 30%, rgba(107,33,168,0.68), rgba(59,7,100,0.86));
+      color: #f3e8ff;
+    }
+    .tb-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: #f59e0b;
+      color: #111827;
+      font-size: 10px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    }
+    @media (max-width: 760px) {
+      .wrap { padding: 8px; }
+      .header { gap: 8px; margin-bottom: 8px; }
+      .title { font-size: 16px; }
+      .subtitle { font-size: 11px; }
+      .toolbar { gap: 6px; }
+      .toolbar .btn { padding: 5px 8px; font-size: 11px; }
+      .hud-tl { top: 6px; left: 6px; transform: scale(0.84); transform-origin: top left; }
+      .hud-tr { top: 6px; right: 6px; transform: scale(0.82); transform-origin: top right; }
+      .boss-hud {
+        top: auto;
+        bottom: 6px;
+        width: calc(100% - 20px);
+        min-width: 0;
+        padding: 5px 9px 6px;
+      }
+      .viewport.touch-mode .boss-hud {
+        top: 66px;
+        bottom: auto;
+        width: min(360px, calc(100% - 16px));
+      }
+      .touch-joy-base { left: 14px; bottom: 14px; width: 96px; height: 96px; }
+      .touch-joy-knob { width: 42px; height: 42px; }
+      .touch-actions { right: 8px; bottom: 8px; transform: scale(0.92); transform-origin: bottom right; }
+      .choice-grid { grid-template-columns: 1fr !important; max-height: 58vh; overflow-y: auto; }
+    }
     .sub-bars-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1273,6 +1488,8 @@
         <button id="btnNextWave" class="btn btn-primary">下一波敌群</button>
         <button id="btnToggleAI" class="btn">敌人AI: 开启</button>
         <button id="btnSettleNow" class="btn">本局结算 (Esc)</button>
+        <button id="btnTouchMode" class="btn">📱 触屏手柄</button>
+        <button id="btnFullscreen" class="btn">⛶ 全屏</button>
         <button id="btnReset" class="btn">重新开局</button>
       </div>
     </div>
@@ -1450,6 +1667,38 @@
                 </svg>
                 <span id="lblMimic" class="skill-label">纯流体</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Mobile / Touch Virtual Joystick & Skill Wheel -->
+          <div id="touchLayer" class="touch-layer" aria-label="手机触控操作区">
+            <div id="touchJoyZone" class="touch-joy-zone">
+              <div id="touchJoyBase" class="touch-joy-base">
+                <div id="touchJoyKnob" class="touch-joy-knob"></div>
+              </div>
+            </div>
+            <div class="touch-actions">
+              <button id="touchBtnFire" class="touch-btn tb-fire" type="button">
+                <span>甩胶</span>
+                <span class="tb-sub">自动瞄准</span>
+              </button>
+              <button id="touchBtnRecall" class="touch-btn tb-recall" type="button">
+                <span id="touchBlobBadge" class="tb-badge mono">0</span>
+                <span>回抽</span>
+                <span class="tb-sub">E 绞杀</span>
+              </button>
+              <button id="touchBtnLunge" class="touch-btn tb-lunge" type="button">
+                <span>扑砸</span>
+                <span class="tb-sub">蓄力吞</span>
+              </button>
+              <button id="touchBtnPuddle" class="touch-btn tb-puddle" type="button">
+                <span>化滩</span>
+                <span class="tb-sub">按住</span>
+              </button>
+              <button id="touchBtnJump" class="touch-btn tb-jump" type="button">
+                <span>跳跃</span>
+                <span class="tb-sub">躲地波</span>
+              </button>
             </div>
           </div>
 
@@ -1748,7 +1997,8 @@
         aiEnabled: true,
         disableRmb: false,
         detailedCards: false,
-        hudAutoFade: true
+        hudAutoFade: true,
+        touchControls: false
       };
 
       // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V8.0: Rebalanced Multipliers + Boss Rooms) ---
@@ -2683,6 +2933,9 @@
         draftRerollsUsed = 0;
         mouse.leftDown = false;
         mouse.rightDown = false;
+        touchFireHeld = false;
+        canvasTouchAiming = false;
+        resetTouchJoy();
         lungeCharging = false;
         lungeHoldTime = 0;
         player.puddleHeld = false;
@@ -3489,6 +3742,9 @@
         if (pausedForDraft || player.dead || player.state === 'Puddle' || player.state === 'Lunge' || player.puddleCooldown > 0 || player.z > 4) return;
         let dx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
         let dy = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
+        if (touchJoy.active && (Math.abs(touchJoy.x) > 0.12 || Math.abs(touchJoy.y) > 0.12)) {
+          dx = touchJoy.x; dy = touchJoy.y;
+        }
         if (dx === 0 && dy === 0) [dx, dy] = norm(mouse.x - player.x, mouse.y - player.y);
         else [dx, dy] = norm(dx, dy);
 
@@ -3691,8 +3947,13 @@
         player.invulnTimer = Math.max(0, player.invulnTimer - dt);
         if (recallBannerTimer > 0) recallBannerTimer = Math.max(0, recallBannerTimer - dt);
 
-        // Auto-fire LMB
-        if (mouse.leftDown && player.state === 'Normal' && !lungeCharging && player.attackCooldown <= 0) {
+        // Touch Smart Auto-Aim (targets nearest enemy/Boss when firing or charging lunge via touch buttons)
+        if (config.touchControls && !canvasTouchAiming && (touchFireHeld || lungeCharging)) {
+          updateTouchAutoAim();
+        }
+
+        // Auto-fire LMB / Touch Fire
+        if ((mouse.leftDown || touchFireHeld) && player.state === 'Normal' && !lungeCharging && player.attackCooldown <= 0) {
           performSlimeCast();
         }
 
@@ -3725,7 +3986,11 @@
 
         let inX = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
         let inY = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
-        const hasInput = inX !== 0 || inY !== 0;
+        if (touchJoy.active) {
+          inX += touchJoy.x;
+          inY += touchJoy.y;
+        }
+        const hasInput = Math.hypot(inX, inY) > 0.08;
         if (hasInput) [inX, inY] = norm(inX, inY);
 
         if (player.state === 'Lunge') {
@@ -5368,6 +5633,14 @@
         document.getElementById('hudVolume').textContent = actVol.toFixed(2);
         document.getElementById('hudBlobs').textContent = blobs.length;
         document.getElementById('hudMaxBlobs').textContent = build.maxBlobs;
+        const tbBadge = document.getElementById('touchBlobBadge');
+        if (tbBadge) tbBadge.textContent = blobs.length;
+        const tbRecall = document.getElementById('touchBtnRecall');
+        if (tbRecall) {
+          const _b = getActiveBoss();
+          const bossWarn = _b && _b.bossKind === 'dragon_core' && (_b.bossAction === 'vortex_windup' || _b.bossAction === 'vortex');
+          tbRecall.classList.toggle('alert-pulse', !!bossWarn);
+        }
         document.getElementById('hudHp').textContent = Math.round(player.hp);
         document.getElementById('hudMaxHp').textContent = player.maxHp;
         const shEl = document.getElementById('barShieldFill');
@@ -5625,6 +5898,196 @@
         }
       }
 
+      // --- MOBILE / TOUCH VIRTUAL CONTROLS ---
+      const touchJoy = { active: false, pointerId: null, originX: 0, originY: 0, x: 0, y: 0, maxR: 38 };
+      let touchFireHeld = false;
+      let canvasTouchAiming = false;
+      let canvasTouchId = null;
+
+      function setTouchMode(enabled) {
+        config.touchControls = !!enabled;
+        viewportBox.classList.toggle('touch-mode', config.touchControls);
+        const btn = document.getElementById('btnTouchMode');
+        if (btn) {
+          btn.classList.toggle('active', config.touchControls);
+          btn.textContent = config.touchControls ? '📱 触屏: 开' : '📱 触屏手柄';
+        }
+        resizeCanvas();
+      }
+
+      function updateTouchAutoAim() {
+        let best = null, bestScore = Infinity;
+        for (const e of enemies) {
+          if (e.hp <= 0) continue;
+          const d = dist(player.x, player.y, e.x, e.y);
+          // Slight priority for nearby eggs / bosses
+          const weight = e.type === 'boss_egg' ? 0.78 : (e.isBoss ? 0.88 : 1.0);
+          const sc = d * weight;
+          if (sc < bestScore) { bestScore = sc; best = e; }
+        }
+        if (best) {
+          mouse.x = best.x;
+          mouse.y = best.y;
+          mouse.inside = true;
+        } else if (touchJoy.active && Math.hypot(touchJoy.x, touchJoy.y) > 0.12) {
+          mouse.x = clamp(player.x + touchJoy.x * 220, 0, WORLD_W);
+          mouse.y = clamp(player.y + touchJoy.y * 220, 0, WORLD_H);
+          mouse.inside = true;
+        }
+      }
+
+      const joyZone = document.getElementById('touchJoyZone');
+      const joyBase = document.getElementById('touchJoyBase');
+      const joyKnob = document.getElementById('touchJoyKnob');
+
+      function resetTouchJoy() {
+        touchJoy.active = false;
+        touchJoy.pointerId = null;
+        touchJoy.x = 0;
+        touchJoy.y = 0;
+        if (joyKnob) joyKnob.style.transform = 'translate(0px, 0px)';
+      }
+
+      if (joyZone) {
+        joyZone.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (touchJoy.pointerId !== null) return;
+          joyZone.setPointerCapture(e.pointerId);
+          touchJoy.pointerId = e.pointerId;
+          touchJoy.active = true;
+          const rect = joyBase.getBoundingClientRect();
+          touchJoy.originX = rect.left + rect.width * 0.5;
+          touchJoy.originY = rect.top + rect.height * 0.5;
+          const dx = e.clientX - touchJoy.originX;
+          const dy = e.clientY - touchJoy.originY;
+          const d = Math.hypot(dx, dy);
+          const clamped = Math.min(d, touchJoy.maxR);
+          const nx = d > 1 ? dx / d : 0;
+          const ny = d > 1 ? dy / d : 0;
+          touchJoy.x = (nx * clamped) / touchJoy.maxR;
+          touchJoy.y = (ny * clamped) / touchJoy.maxR;
+          joyKnob.style.transform = `translate(${(nx * clamped).toFixed(1)}px, ${(ny * clamped).toFixed(1)}px)`;
+        });
+        joyZone.addEventListener('pointermove', (e) => {
+          if (e.pointerId !== touchJoy.pointerId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const dx = e.clientX - touchJoy.originX;
+          const dy = e.clientY - touchJoy.originY;
+          const d = Math.hypot(dx, dy);
+          const clamped = Math.min(d, touchJoy.maxR);
+          const nx = d > 1 ? dx / d : 0;
+          const ny = d > 1 ? dy / d : 0;
+          touchJoy.x = (nx * clamped) / touchJoy.maxR;
+          touchJoy.y = (ny * clamped) / touchJoy.maxR;
+          joyKnob.style.transform = `translate(${(nx * clamped).toFixed(1)}px, ${(ny * clamped).toFixed(1)}px)`;
+        });
+        const endJoy = (e) => {
+          if (e.pointerId !== touchJoy.pointerId) return;
+          e.preventDefault();
+          resetTouchJoy();
+        };
+        joyZone.addEventListener('pointerup', endJoy);
+        joyZone.addEventListener('pointercancel', endJoy);
+      }
+
+      function bindTouchHold(el, onDown, onUp) {
+        if (!el) return;
+        let activeId = null;
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (pausedForDraft || player.dead || deathModalShown) return;
+          activeId = e.pointerId;
+          el.setPointerCapture(e.pointerId);
+          el.classList.add('active');
+          onDown(e);
+        });
+        const end = (e) => {
+          if (e.pointerId !== activeId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          activeId = null;
+          el.classList.remove('active');
+          if (onUp) onUp(e);
+        };
+        el.addEventListener('pointerup', end);
+        el.addEventListener('pointercancel', end);
+      }
+
+      bindTouchHold(
+        document.getElementById('touchBtnFire'),
+        () => {
+          touchFireHeld = true;
+          updateTouchAutoAim();
+          performSlimeCast();
+        },
+        () => { touchFireHeld = false; }
+      );
+      bindTouchHold(
+        document.getElementById('touchBtnRecall'),
+        () => { triggerRecall(); },
+        null
+      );
+      bindTouchHold(
+        document.getElementById('touchBtnLunge'),
+        () => {
+          updateTouchAutoAim();
+          lungeCharging = true;
+          lungeHoldTime = 0;
+        },
+        () => {
+          if (lungeCharging) {
+            lungeCharging = false;
+            updateTouchAutoAim();
+            const power = clamp(lungeHoldTime / 0.42, 0, 1);
+            lungeHoldTime = 0;
+            performHydroLunge(power);
+          }
+        }
+      );
+      bindTouchHold(
+        document.getElementById('touchBtnPuddle'),
+        () => {
+          player.puddleHeld = true;
+          startPuddle();
+        },
+        () => { player.puddleHeld = false; }
+      );
+      bindTouchHold(
+        document.getElementById('touchBtnJump'),
+        () => { performJump(); },
+        null
+      );
+
+      // Auto-enable touch controls on coarse pointer / touchstart
+      const isCoarsePointer = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0;
+      if (isCoarsePointer) setTouchMode(true);
+      window.addEventListener('touchstart', () => {
+        if (!config.touchControls) setTouchMode(true);
+      }, { once: true, passive: true });
+
+      const btnTouchMode = document.getElementById('btnTouchMode');
+      if (btnTouchMode) {
+        btnTouchMode.addEventListener('click', () => setTouchMode(!config.touchControls));
+      }
+      const btnFullscreen = document.getElementById('btnFullscreen');
+      if (btnFullscreen) {
+        btnFullscreen.addEventListener('click', () => {
+          const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+          if (!fsEl) {
+            const req = viewportBox.requestFullscreen || viewportBox.webkitRequestFullscreen;
+            if (req) req.call(viewportBox).catch?.(() => {});
+          } else {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen;
+            if (exit) exit.call(document).catch?.(() => {});
+          }
+        });
+      }
+      document.addEventListener('fullscreenchange', () => setTimeout(resizeCanvas, 60));
+      window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
+
       // --- INPUT BINDINGS ---
       function updateMousePos(e) {
         const rect = canvas.getBoundingClientRect();
@@ -5639,6 +6102,13 @@
       canvas.addEventListener('pointerdown', (e) => {
         if (pausedForDraft || player.dead || deathModalShown) return;
         updateMousePos(e);
+        if (e.pointerType === 'touch') {
+          canvasTouchAiming = true;
+          canvasTouchId = e.pointerId;
+          mouse.leftDown = true;
+          performSlimeCast();
+          return;
+        }
         if (e.button === 0) {
           mouse.leftDown = true;
           performSlimeCast();
@@ -5653,6 +6123,12 @@
         }
       });
       window.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'touch' && e.pointerId === canvasTouchId) {
+          canvasTouchAiming = false;
+          canvasTouchId = null;
+          mouse.leftDown = false;
+          return;
+        }
         if (e.button === 0) {
           mouse.leftDown = false;
         } else if (e.button === 2) {
@@ -5672,6 +6148,10 @@
         mouse.leftDown = false;
         mouse.rightDown = false;
         mouse.inside = false;
+        touchFireHeld = false;
+        canvasTouchAiming = false;
+        canvasTouchId = null;
+        resetTouchJoy();
         lungeCharging = false;
         lungeHoldTime = 0;
         player.puddleHeld = false;
