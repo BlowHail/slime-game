@@ -175,8 +175,9 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
 
 void AZMPlayerCharacter::TriggerHitstop(float DurationSeconds)
 {
-    if (DurationSeconds <= 0.f || !GetWorld()) return;
-    HitstopRemaining = FMath::Max(HitstopRemaining, FMath::Clamp(DurationSeconds, 0.01f, 0.09f));
+    if (DurationSeconds <= 0.f || !GetWorld() || HitstopCooldownRemaining > 0.f) return;
+    HitstopRemaining = FMath::Max(HitstopRemaining, FMath::Clamp(DurationSeconds, 0.01f, 0.055f));
+    HitstopCooldownRemaining = 0.26f;
     UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 0.08f);
 }
 
@@ -807,9 +808,14 @@ void AZMPlayerCharacter::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
 
     // Recover global hitstop using real unscaled frame time so dilation never stalls.
+    const float RealDt = static_cast<float>(FApp::GetDeltaTime());
+    if (HitstopCooldownRemaining > 0.f)
+    {
+        HitstopCooldownRemaining = FMath::Max(0.f, HitstopCooldownRemaining - RealDt);
+    }
     if (HitstopRemaining > 0.f)
     {
-        HitstopRemaining = FMath::Max(0.f, HitstopRemaining - static_cast<float>(FApp::GetDeltaTime()));
+        HitstopRemaining = FMath::Max(0.f, HitstopRemaining - RealDt);
         if (HitstopRemaining <= 0.f && GetWorld())
         {
             UGameplayStatics::SetGlobalTimeDilation(GetWorld(), 1.f);

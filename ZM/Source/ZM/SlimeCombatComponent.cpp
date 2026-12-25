@@ -637,6 +637,7 @@ int32 USlimeCombatComponent::TriggerViolentRecall()
     TargetRecallHitsThisCast.Reset();
     CurrentRecallDamageAccum = 0.f;
     CurrentRecallCountAccum = 0;
+    bRecallShredHitstopUsed = false;
 
     const FVector OwnerCenter = GetOwnerBodyCenter();
     FLinearColor Gel, Core;
@@ -895,11 +896,15 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
                     {
                         Vfx->SpawnImpactSplash(H.ImpactPoint, MoveDir, 90.f, B.bHasPickaxe ? 9 : 5, false, Gel, Core);
                     }
-                    if (bShred)
+                    if (bShred && !bRecallShredHitstopUsed)
                     {
+                        bRecallShredHitstopUsed = true;
                         if (AZMPlayerCharacter* PlayerChar = Cast<AZMPlayerCharacter>(GetOwner()))
                         {
-                            PlayerChar->TriggerHitstop(0.038f);
+                            if (FieldBlobs.Num() <= 18)
+                            {
+                                PlayerChar->TriggerHitstop(0.030f);
+                            }
                             PlayerChar->AddCameraPunch(MoveDir * 16.0);
                         }
                     }

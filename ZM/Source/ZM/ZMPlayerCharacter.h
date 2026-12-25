@@ -393,6 +393,7 @@ private:
     float CurrentHealth = 100.f;
     float PostHitInvulnRemaining = 0.f;
     float HitstopRemaining = 0.f;
+    float HitstopCooldownRemaining = 0.f;
 
     float RecallElapsedSeconds = 0.f;
     float RecallCooldownRemaining = 0.f;

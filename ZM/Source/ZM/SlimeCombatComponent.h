@@ -223,6 +223,7 @@ private:
     float CurrentRecallDamageAccum = 0.f;
     int32 CurrentRecallCountAccum = 0;
     bool bPickaxeOut = false;
+    bool bRecallShredHitstopUsed = false;
 
     USlimeVolumeComponent* GetVolumeComponent() const;
     USlimeCombatVfxComponent* GetVfxComponent() const;
