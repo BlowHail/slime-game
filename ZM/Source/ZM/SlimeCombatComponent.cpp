@@ -301,8 +301,8 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
 
     const int32 Count = bHeavy ? FMath::Clamp(BuildStats.HeavySplitCount, 1, 7) : 1;
     const float BaseYaw = static_cast<float>(Dir.Rotation().Yaw);
-    const float SpreadDeg = Count > 1 ? FMath::Min(48.f, static_cast<float>(Count - 1) * 13.f) : 0.f;
-    const FVector Origin = GetOwnerBodyCenter() + Dir * (32.0 * static_cast<double>(VolScale));
+    const float SpreadDeg = Count > 1 ? FMath::Min(30.f, static_cast<float>(Count - 1) * 6.5f) : 0.f;
+    const FVector Origin = GetOwnerBodyCenter() + Dir * (10.0 * static_cast<double>(VolScale));
 
     for (int32 K = 0; K < Count; ++K)
     {
@@ -317,7 +317,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         }
         else
         {
-            Yaw += (Step == 0 ? -3.2f : (Step == 1 ? 3.2f : 0.f));
+            Yaw += (Step == 0 ? -0.6f : (Step == 1 ? 0.6f : 0.f));
         }
         const FVector ShotDir = FRotator(0.f, Yaw, 0.f).Vector();
 
