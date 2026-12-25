@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V5</title>
+  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V6</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffe69a'/%3E%3Cstop offset='55%25' stop-color='%23f97316'/%3E%3Cstop offset='100%25' stop-color='%239a3412'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cellipse cx='32' cy='38' rx='26' ry='20' fill='url(%23g)' stroke='%23fff2c6' stroke-width='3'/%3E%3Cellipse cx='23' cy='30' rx='7' ry='3.5' fill='%23ffffff' fill-opacity='0.8' transform='rotate(-22 23 30)'/%3E%3C/svg%3E" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -135,13 +135,14 @@
       -webkit-user-select: none;
     }
 
-    /* Floating HUD */
+    /* Floating HUD (Sleek translucent & GPU-composited auto-fade) */
+    .hud-tl, .hud-tr, .skill-dock {
+      will-change: opacity;
+      pointer-events: none;
+    }
     .hud-tl, .hud-tr {
       position: absolute;
-      pointer-events: none;
       display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
       font-size: 12px;
       z-index: 6;
     }
@@ -150,22 +151,66 @@
       left: 10px;
       flex-direction: column;
       align-items: flex-start;
-      gap: 6px;
+      gap: 5px;
     }
-    .hud-tr { top: 10px; right: 10px; align-items: center; }
+    .hud-tr {
+      top: 10px;
+      right: 10px;
+      align-items: center;
+    }
 
+    /* Compact Diegetic Vital Cluster */
     .status-panel {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      min-width: 218px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: rgba(8, 10, 15, 0.72);
+      width: 202px;
+      padding: 7px 9px;
+      border-radius: 11px;
+      background: linear-gradient(145deg, rgba(11, 14, 22, 0.62), rgba(7, 9, 14, 0.46));
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    .hp-bar-wrap {
+      position: relative;
+      height: 16px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      overflow: hidden;
+    }
+    .hp-bar-wrap .bar-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      border-radius: 5px;
+      transition: width 0.12s ease-out;
+    }
+    .hp-bar-wrap .bar-fill::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 50% 0;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0));
+    }
+    .hp-bar-overlay {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+      padding: 0 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+      font-variant-numeric: tabular-nums;
+    }
+    .sub-bars-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
     }
     .bar-row {
       display: flex;
@@ -176,12 +221,13 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 12px;
-      color: rgba(255, 255, 255, 0.85);
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.78);
       line-height: 1.1;
+      font-variant-numeric: tabular-nums;
     }
     .bar-track {
-      height: 7px;
+      height: 5px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.10);
       overflow: hidden;
@@ -192,29 +238,59 @@
       border-radius: 99px;
       transition: width 0.12s ease-out;
     }
-    .bar-hp { background: linear-gradient(90deg, #10b981, #4ade80); }
-    .bar-hp.low { background: linear-gradient(90deg, #e11d48, #fb7185); }
-    .bar-vol { background: linear-gradient(90deg, #06b6d4, #67e8f9); }
-    .bar-blobs { background: linear-gradient(90deg, #f59e0b, #fde047); }
+    .bar-hp { background: linear-gradient(90deg, #059669, #34d399); }
+    .bar-hp.low { background: linear-gradient(90deg, #be123c, #fb7185); }
+    .bar-vol { background: linear-gradient(90deg, #0891b2, #67e8f9); }
+    .bar-blobs { background: linear-gradient(90deg, #d97706, #fde047); }
 
     .room-chip {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 4px 10px;
+      gap: 6px;
+      padding: 3px 9px;
       border-radius: 8px;
-      background: rgba(8, 10, 15, 0.72);
+      background: rgba(8, 10, 16, 0.52);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      color: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 11.5px;
       font-variant-numeric: tabular-nums;
     }
 
-    /* Bottom Action Skill Bar */
+    /* Top-Right Unified Telemetry Pill */
+    .telemetry-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: rgba(8, 10, 16, 0.52);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25);
+    }
+    .state-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      box-shadow: 0 0 6px rgba(148, 163, 184, 0.6);
+      flex-shrink: 0;
+    }
+    .state-dot.firing { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.85); }
+    .state-dot.puddle { background: #22d3ee; box-shadow: 0 0 8px rgba(34, 211, 238, 0.85); }
+    .state-dot.lunge { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.85); }
+    .state-dot.air { background: #c084fc; box-shadow: 0 0 8px rgba(192, 132, 252, 0.85); }
+
+    /* Bottom Action Skill Bar (Sleek & Click-through) */
     .hud-banner-wrap {
       position: absolute;
-      bottom: 86px;
+      bottom: 74px;
       left: 50%;
       transform: translateX(-50%);
       pointer-events: none;
@@ -222,107 +298,103 @@
     }
     .skill-dock {
       position: absolute;
-      bottom: 10px;
+      bottom: 9px;
       left: 50%;
       transform: translateX(-50%);
       display: flex;
-      align-items: flex-end;
-      gap: 8px;
-      padding: 6px 10px;
-      border-radius: 14px;
-      background: rgba(10, 12, 18, 0.78);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
-      pointer-events: none;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 13px;
+      background: linear-gradient(180deg, rgba(13, 16, 25, 0.56), rgba(8, 10, 16, 0.68));
+      backdrop-filter: blur(9px);
+      -webkit-backdrop-filter: blur(9px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.10);
       z-index: 8;
     }
     .skill-sep {
       width: 1px;
-      height: 44px;
-      background: rgba(255, 255, 255, 0.12);
+      height: 34px;
+      background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.18), transparent);
       margin: 0 2px;
       align-self: center;
     }
     .skill-slot {
       position: relative;
-      width: 56px;
-      height: 56px;
-      border-radius: 11px;
-      background: linear-gradient(160deg, rgba(30, 36, 52, 0.95), rgba(15, 18, 28, 0.96));
-      border: 1.5px solid rgba(255, 255, 255, 0.18);
+      width: 48px;
+      height: 48px;
+      border-radius: 10px;
+      background: linear-gradient(160deg, rgba(28, 34, 48, 0.88), rgba(14, 17, 26, 0.92));
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       color: #eef2f7;
-      pointer-events: auto;
-      cursor: default;
-      transition: transform 0.12s, border-color 0.14s, box-shadow 0.16s;
+      pointer-events: none;
+      transition: border-color 0.14s, box-shadow 0.16s, opacity 0.14s;
       overflow: visible;
-    }
-    .skill-slot:hover {
-      transform: translateY(-2px);
-      border-color: rgba(255, 255, 255, 0.45);
     }
     .skill-slot.active-glow {
       border-color: #fcd34d;
-      box-shadow: 0 0 14px rgba(251, 191, 36, 0.55), inset 0 0 12px rgba(251, 191, 36, 0.20);
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.52), inset 0 0 10px rgba(251, 191, 36, 0.18);
     }
     .skill-slot.cyan-glow {
       border-color: #22d3ee;
-      box-shadow: 0 0 14px rgba(34, 211, 238, 0.55), inset 0 0 12px rgba(34, 211, 238, 0.20);
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.52), inset 0 0 10px rgba(34, 211, 238, 0.18);
     }
     @keyframes recallPulseSlot {
-      0%, 100% { box-shadow: 0 0 10px rgba(244, 63, 94, 0.42), inset 0 0 10px rgba(244, 63, 94, 0.15); border-color: rgba(251, 113, 133, 0.85); }
-      50% { box-shadow: 0 0 20px rgba(244, 63, 94, 0.82), inset 0 0 14px rgba(244, 63, 94, 0.30); border-color: #fda4af; }
+      0%, 100% { box-shadow: 0 0 9px rgba(244, 63, 94, 0.42), inset 0 0 9px rgba(244, 63, 94, 0.14); border-color: rgba(251, 113, 133, 0.85); }
+      50% { box-shadow: 0 0 18px rgba(244, 63, 94, 0.82), inset 0 0 13px rgba(244, 63, 94, 0.28); border-color: #fda4af; }
     }
     .skill-slot.recall-ready {
       animation: recallPulseSlot 1.3s ease-in-out infinite;
     }
     .skill-slot.on-cd {
-      border-color: rgba(255, 255, 255, 0.10);
-      opacity: 0.82;
+      border-color: rgba(255, 255, 255, 0.09);
+      opacity: 0.78;
     }
     .skill-inner {
       position: relative;
       width: 100%;
       height: 100%;
-      border-radius: 10px;
+      border-radius: 9px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 2px;
+      padding-top: 3px;
     }
     .skill-icon {
-      width: 24px;
-      height: 24px;
+      width: 21px;
+      height: 21px;
       display: block;
     }
     .skill-label {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
-      color: rgba(255, 255, 255, 0.88);
+      color: rgba(255, 255, 255, 0.82);
       line-height: 1;
-      transform: scale(0.86);
+      transform: scale(0.84);
       white-space: nowrap;
     }
     .skill-key {
       position: absolute;
-      top: -6px;
-      left: -5px;
-      padding: 1px 5px;
-      border-radius: 5px;
-      background: #0d1017;
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      color: #fff;
-      font-size: 12px;
+      top: -5px;
+      left: -4px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(11, 14, 22, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: rgba(255, 255, 255, 0.95);
+      font-size: 10.5px;
       font-weight: 700;
-      line-height: 1.25;
-      transform: scale(0.84);
+      line-height: 1.2;
+      transform: scale(0.86);
       transform-origin: top left;
       z-index: 3;
       white-space: nowrap;
@@ -330,14 +402,14 @@
     .skill-badge {
       position: absolute;
       top: -6px;
-      right: -6px;
-      min-width: 19px;
-      height: 19px;
-      padding: 0 5px;
+      right: -5px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
       border-radius: 99px;
       background: #f43f5e;
       color: #fff;
-      font-size: 12px;
+      font-size: 10.5px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
@@ -351,20 +423,20 @@
     }
     .combo-pips {
       position: absolute;
-      top: 4px;
-      right: 5px;
+      top: 3px;
+      right: 4px;
       display: flex;
       gap: 2px;
       z-index: 2;
     }
     .combo-pip {
-      width: 5px;
-      height: 5px;
+      width: 4px;
+      height: 4px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.22);
     }
-    .combo-pip.lit { background: #fcd34d; box-shadow: 0 0 6px #f59e0b; }
-    .combo-pip.heavy.lit { background: #fb7185; box-shadow: 0 0 7px #f43f5e; width: 7px; }
+    .combo-pip.lit { background: #fcd34d; box-shadow: 0 0 5px #f59e0b; }
+    .combo-pip.heavy.lit { background: #fb7185; box-shadow: 0 0 6px #f43f5e; width: 6px; }
 
     .cd-veil {
       position: absolute;
@@ -372,7 +444,7 @@
       right: 0;
       bottom: 0;
       height: 0%;
-      background: rgba(4, 6, 10, 0.74);
+      background: rgba(4, 6, 10, 0.72);
       pointer-events: none;
       z-index: 2;
     }
@@ -382,7 +454,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       color: #fff;
       text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
@@ -393,8 +465,8 @@
       position: absolute;
       left: 3px;
       right: 3px;
-      bottom: 3px;
-      height: 4px;
+      bottom: 2px;
+      height: 3.5px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.14);
       overflow: hidden;
@@ -406,48 +478,20 @@
       background: linear-gradient(90deg, #34d399, #fde047);
     }
 
-    /* Skill Hover Tooltip */
-    .skill-tip {
-      position: absolute;
-      bottom: calc(100% + 10px);
-      left: 50%;
-      transform: translateX(-50%);
-      width: 205px;
-      padding: 8px 10px;
-      border-radius: 9px;
-      background: rgba(11, 14, 22, 0.95);
-      border: 1px solid rgba(255, 255, 255, 0.20);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-      color: var(--sk-text);
-      font-size: 12px;
-      line-height: 1.45;
-      pointer-events: none;
-      opacity: 0;
-      visibility: hidden;
-      transition: opacity 0.12s;
-      z-index: 15;
-    }
-    .skill-slot:hover .skill-tip {
-      opacity: 1;
-      visibility: visible;
-    }
-    .tip-title { font-weight: 700; color: #fff; margin-bottom: 2px; }
-    .tip-stat { color: #fcd34d; font-size: 12px; margin-top: 3px; }
-
     @media (max-width: 640px) {
-      .skill-dock { gap: 5px; padding: 5px 6px; }
-      .skill-slot { width: 46px; height: 46px; }
-      .skill-icon { width: 20px; height: 20px; }
-      .status-panel { min-width: 170px; padding: 6px 8px; }
+      .skill-dock { gap: 4px; padding: 4px 6px; }
+      .skill-slot { width: 42px; height: 42px; }
+      .skill-icon { width: 18px; height: 18px; }
+      .status-panel { width: 170px; padding: 6px 8px; }
     }
 
     .pill {
       padding: 4px 10px;
-      border-radius: 8px;
-      background: rgba(8, 10, 14, 0.66);
+      border-radius: 99px;
+      background: rgba(8, 10, 16, 0.62);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.13);
       color: rgba(255, 255, 255, 0.92);
       font-variant-numeric: tabular-nums;
     }
@@ -886,8 +930,8 @@
     <!-- Header -->
     <div class="header">
       <div>
-        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V5</h1>
-        <p class="subtitle">完整战斗技能栏（图标/实时冷却/三段连招/蓄力条/可抽黏液角标/半拟态槽） · 简洁/详细三选一 · 强力 Build 动态流光</p>
+        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V6</h1>
+        <p class="subtitle">轻量化半透明战斗 HUD（鼠标 / 史莱姆 / 怪物靠近自动渐隐且全穿透点击） · 简洁/详细三选一 · 回抽防抽搐</p>
       </div>
       <div class="toolbar">
         <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
@@ -904,43 +948,49 @@
         <div class="viewport" id="viewportBox">
           <canvas id="arena"></canvas>
 
-          <!-- Top-Left: Game Status Bars & Room Progress -->
-          <div class="hud-tl">
+          <!-- Top-Left: Compact Diegetic Vital Cluster & Room Progress -->
+          <div id="hudTL" class="hud-tl">
             <div class="status-panel">
-              <div class="bar-row">
-                <div class="bar-meta mono">
-                  <span>生命 HP</span>
-                  <span><span id="hudHp" class="c-green">100</span>/<span id="hudMaxHp">100</span></span>
+              <div class="hp-bar-wrap">
+                <div id="barHpFill" class="bar-fill bar-hp" style="width:100%"></div>
+                <div class="hp-bar-overlay mono">
+                  <span>HP</span>
+                  <span><span id="hudHp">100</span> / <span id="hudMaxHp">100</span></span>
                 </div>
-                <div class="bar-track"><div id="barHpFill" class="bar-fill bar-hp" style="width:100%"></div></div>
               </div>
-              <div class="bar-row">
-                <div class="bar-meta mono">
-                  <span>活性体积</span>
-                  <span id="hudVolume" class="c-cyan">1.10</span>
+              <div class="sub-bars-grid">
+                <div class="bar-row">
+                  <div class="bar-meta mono">
+                    <span>体积</span>
+                    <span id="hudVolume" class="c-cyan">1.10</span>
+                  </div>
+                  <div class="bar-track"><div id="barVolFill" class="bar-fill bar-vol" style="width:36%"></div></div>
                 </div>
-                <div class="bar-track"><div id="barVolFill" class="bar-fill bar-vol" style="width:36%"></div></div>
-              </div>
-              <div class="bar-row">
-                <div class="bar-meta mono">
-                  <span>外放黏液</span>
-                  <span><span id="hudBlobs" class="c-amber">0</span>/<span id="hudMaxBlobs">8</span></span>
+                <div class="bar-row">
+                  <div class="bar-meta mono">
+                    <span>黏液</span>
+                    <span><span id="hudBlobs" class="c-amber">0</span>/<span id="hudMaxBlobs">8</span></span>
+                  </div>
+                  <div class="bar-track"><div id="barBlobsFill" class="bar-fill bar-blobs" style="width:0%"></div></div>
                 </div>
-                <div class="bar-track"><div id="barBlobsFill" class="bar-fill bar-blobs" style="width:0%"></div></div>
               </div>
             </div>
 
             <div class="room-chip mono">
               <span>第 <span id="hudRoom" class="c-purple">1</span> 房</span>
-              <span class="sep">|</span>
+              <span class="sep">·</span>
               <span id="hudRoomStatus">剩余 <span id="hudEnemies" class="c-rose">0</span> 敌</span>
             </div>
           </div>
 
-          <!-- Top-Right: State & FPS -->
-          <div class="hud-tr">
-            <div id="hudStatePill" class="pill">常态</div>
-            <div id="hudFps" class="pill mono">60 FPS</div>
+          <!-- Top-Right: Unified State & FPS Telemetry Pill -->
+          <div id="hudTR" class="hud-tr">
+            <div class="telemetry-pill">
+              <span id="hudStateDot" class="state-dot"></span>
+              <span id="hudStatePill">常态</span>
+              <span class="sep">|</span>
+              <span id="hudFps" class="mono">60 FPS</span>
+            </div>
           </div>
 
           <!-- Recall Burst Banner -->
@@ -948,8 +998,8 @@
             <div id="hudComboBanner" class="pill mono hidden"></div>
           </div>
 
-          <!-- Bottom-Center: Action Skill Bar -->
-          <div class="skill-dock" aria-label="技能栏">
+          <!-- Bottom-Center: Compact Click-Through Action Skill Bar -->
+          <div id="hudDock" class="skill-dock" aria-label="技能栏">
             <!-- Skill 1: Viscous Cast (LMB) -->
             <div id="slotCast" class="skill-slot">
               <span class="skill-key mono">左键</span>
@@ -967,11 +1017,6 @@
                 <span id="lblCast" class="skill-label">甩胶连射</span>
                 <div id="cdCastVeil" class="cd-veil"></div>
               </div>
-              <div class="skill-tip">
-                <div class="tip-title">高压甩胶（按住连射）</div>
-                <div>三段节奏甩出黏液粘附敌人或留滩；化滩滑行中按左键派生「破滩液锥」。</div>
-                <div id="tipCastStat" class="tip-stat">射速 1.00x · 第3段 1 团</div>
-              </div>
             </div>
 
             <!-- Skill 2: Hydro-Lunge (Q / RMB) -->
@@ -988,11 +1033,6 @@
                 <div id="cdLungeVeil" class="cd-veil"></div>
                 <div id="cdLungeText" class="cd-text mono hidden"></div>
               </div>
-              <div class="skill-tip">
-                <div class="tip-title">蓄压扑砸 / 吞噬猛撞</div>
-                <div>轻点快扑、长按蓄满力远距重砸，直接吞噬绿血残敌与掉落晶核并涨大体积。</div>
-                <div id="tipLungeStat" class="tip-stat">冷却 0.52s · 范围 1.00x</div>
-              </div>
             </div>
 
             <!-- Skill 3: Puddle Slide (Shift) -->
@@ -1006,11 +1046,6 @@
                 <span class="skill-label">化滩穿敌</span>
                 <div id="cdPuddleVeil" class="cd-veil"></div>
                 <div id="cdPuddleText" class="cd-text mono hidden"></div>
-              </div>
-              <div class="skill-tip">
-                <div class="tip-title">化滩滑行（起步无敌）</div>
-                <div>高速化滩直接穿透敌人并挂上「浸润」减速，沿途留胶；滑行中点左键出破滩突刺。</div>
-                <div id="tipPuddleStat" class="tip-stat">冷却 0.45s</div>
               </div>
             </div>
 
@@ -1029,11 +1064,6 @@
                 <div id="cdRecallVeil" class="cd-veil"></div>
                 <div id="cdRecallText" class="cd-text mono hidden"></div>
               </div>
-              <div class="skill-tip">
-                <div class="tip-title">暴力抽丝回流（终结收割）</div>
-                <div>将全场黏液滩与敌身挂胶高速拉回体内，穿透切割并撕脱暴击；多线穿过触发绞杀破甲！</div>
-                <div id="tipRecallStat" class="tip-stat">倍率 1.00x · 绞杀 ≥3 条</div>
-              </div>
             </div>
 
             <!-- Skill 5: Jump (Space) -->
@@ -1045,10 +1075,6 @@
                   <ellipse cx="12" cy="18.5" rx="7" ry="2.2" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2.5 2"/>
                 </svg>
                 <span class="skill-label">跳跃推雾</span>
-              </div>
-              <div class="skill-tip">
-                <div class="tip-title">跳跃（躲弹幕 + 落地推雾）</div>
-                <div>滞空可越过远程晶体弹幕，落地瞬间向四周震散房间体积地雾。</div>
               </div>
             </div>
 
@@ -1063,10 +1089,6 @@
                   <circle cx="10" cy="10" r="1.8" fill="#fff"/>
                 </svg>
                 <span id="lblMimic" class="skill-label">纯流体</span>
-              </div>
-              <div class="skill-tip">
-                <div id="tipMimicTitle" class="tip-title">半拟态内核：裸态纯流体</div>
-                <div id="tipMimicDesc">无额外配重，纯胶质高频连射与抽丝回流（可在右侧栏切换半拟态内核）。</div>
               </div>
             </div>
           </div>
@@ -1148,6 +1170,10 @@
             <span class="sec-sub">推荐 Q 键扑砸</span>
           </div>
           <div class="toggle-list">
+            <label class="toggle-row">
+              <span><strong>HUD 靠近自动渐隐</strong>（鼠标/史莱姆/怪物）</span>
+              <input id="chkHudAutoFade" type="checkbox" checked />
+            </label>
             <label class="toggle-row">
               <span><strong>三选一默认详细描述</strong>（关=简洁模式）</span>
               <input id="chkDetailedCards" type="checkbox" />
@@ -1314,7 +1340,8 @@
         mistEnabled: true,
         aiEnabled: true,
         disableRmb: false,
-        detailedCards: false
+        detailedCards: false,
+        hudAutoFade: true
       };
 
       // --- ROGUELITE BUILD STATS & UPGRADE CATALOG ---
@@ -1595,7 +1622,8 @@
         x: WORLD_W * 0.65,
         y: WORLD_H * 0.5,
         leftDown: false,
-        rightDown: false
+        rightDown: false,
+        inside: false
       };
       let lungeCharging = false;
       let lungeHoldTime = 0;
@@ -3439,7 +3467,6 @@
         document.getElementById('pip2').classList.toggle('lit', nextStep === 2);
         const castMaxCd = (nextStep === 0 ? 0.30 : 0.175) / build.fireRateMult;
         document.getElementById('cdCastVeil').style.height = `${clamp((player.attackCooldown / Math.max(0.05, castMaxCd)) * 100, 0, 100).toFixed(0)}%`;
-        document.getElementById('tipCastStat').textContent = `射速 ${build.fireRateMult.toFixed(2)}x · 第3段 ${build.heavySplitCount} 团${build.projBounces > 0 ? ` · 弹跳 +${build.projBounces}` : ''}`;
 
         // Skill Slot 2: Hydro-Lunge (Q / RMB) + Charge Bar + Cooldown
         const slotLunge = document.getElementById('slotLunge');
@@ -3453,7 +3480,6 @@
         const cdLungeText = document.getElementById('cdLungeText');
         cdLungeText.classList.toggle('hidden', !lungeOnCd);
         if (lungeOnCd) cdLungeText.textContent = player.lungeCooldown.toFixed(1);
-        document.getElementById('tipLungeStat').textContent = `冷却 ${lungeMaxCd.toFixed(2)}s · 范围 ${build.lungeRadiusMult.toFixed(2)}x${build.devourCanEatGolem ? ' · 可吞魔像' : ''}`;
 
         // Skill Slot 3: Puddle Slide (Shift)
         const slotPuddle = document.getElementById('slotPuddle');
@@ -3465,7 +3491,6 @@
         const cdPuddleText = document.getElementById('cdPuddleText');
         cdPuddleText.classList.toggle('hidden', !puddleOnCd);
         if (puddleOnCd) cdPuddleText.textContent = player.puddleCooldown.toFixed(1);
-        document.getElementById('tipPuddleStat').textContent = `冷却 ${puddleMaxCd.toFixed(2)}s${build.puddleDoubleCoat ? ' · 穿敌双胶' : ''}`;
 
         // Skill Slot 4: Violent Recall (E) + Live Blob Count Badge + Ready Glow
         const slotRecall = document.getElementById('slotRecall');
@@ -3482,7 +3507,6 @@
         const cdRecallText = document.getElementById('cdRecallText');
         cdRecallText.classList.toggle('hidden', !recallOnCd);
         if (recallOnCd) cdRecallText.textContent = player.recallCooldown.toFixed(1);
-        document.getElementById('tipRecallStat').textContent = `倍率 ${build.recallDmgMult.toFixed(2)}x · 绞杀 ≥${build.shredThreshold} 条${build.recallStunSec > 0 ? ` · 眩晕 ${build.recallStunSec.toFixed(1)}s` : ''}`;
 
         // Skill Slot 5: Jump (Space)
         document.getElementById('slotJump').classList.toggle('active-glow', player.z > 2);
@@ -3498,31 +3522,32 @@
             lblMimic.textContent = player.pickaxeOut ? '外放·按E' : '矿镐锁镰';
             slotMimic.classList.toggle('active-glow', player.pickaxeOut);
             iconMimic.innerHTML = `<path d="M5 17L14 8" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/><path d="M10.5 4.5C14.8 4.5 19.5 9.2 19.5 13.5" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/>`;
-            document.getElementById('tipMimicTitle').textContent = '半拟态内核：矿镐断刃（锁镰）';
-            document.getElementById('tipMimicDesc').textContent = player.pickaxeOut ? '矿镐已随重甩飞出！按 E 键沿拉丝高速旋转割回，宽幅重伤沿途敌人。' : '第 3 段重甩会连同体内矿镐一起甩出，按 E 键拉回造成宽幅切割爆发。';
           } else if (config.mimic === 'spines') {
             lblMimic.textContent = '晶虫海胆';
             slotMimic.classList.remove('active-glow');
             iconMimic.innerHTML = `<circle cx="12" cy="12" r="4.2" fill="#10b981" stroke="#d1fae5" stroke-width="1.3"/><path d="M12 3V7M12 17V21M3 12H7M17 12H21M5.6 5.6L8.5 8.5M15.5 15.5L18.4 18.4M18.4 5.6L15.5 8.5M8.5 15.5L5.6 18.4" stroke="#6ee7b7" stroke-width="1.8" stroke-linecap="round"/>`;
-            document.getElementById('tipMimicTitle').textContent = '半拟态内核：晶虫刺壳（海胆）';
-            document.getElementById('tipMimicDesc').textContent = '按 E 键抽回黏液撞击本体瞬间，向四周 360° 迸射 8 根高伤水晶尖刺！';
           } else {
             lblMimic.textContent = '纯流体';
             slotMimic.classList.remove('active-glow');
             iconMimic.innerHTML = `<circle cx="12" cy="12" r="6" fill="rgba(251,191,36,0.35)" stroke="#fcd34d" stroke-width="1.6"/><circle cx="10" cy="10" r="1.8" fill="#fff"/>`;
-            document.getElementById('tipMimicTitle').textContent = '半拟态内核：裸态纯流体';
-            document.getElementById('tipMimicDesc').textContent = '无额外配重，纯胶质高频连射与抽丝回流（可在右侧栏随时切换半拟态内核）。';
           }
         }
 
-        const stateLabel = pausedForDraft ? '三选一构筑中'
-          : player.state === 'Puddle' ? '化滩滑行 (穿敌+无敌)'
+        const stateLabel = pausedForDraft ? '三选一构筑'
+          : player.state === 'Puddle' ? '化滩无敌'
           : player.state === 'Lunge' ? '蓄压扑砸'
-          : player.z > 2 ? '跳跃滞空'
-          : lungeCharging ? (player.coil >= 0.75 ? '蓄满! 松手重砸' : '压缩蓄压中...')
+          : player.z > 2 ? '滞空跳跃'
+          : lungeCharging ? (player.coil >= 0.75 ? '蓄满待发' : '蓄压中')
           : mouse.leftDown ? '连射中'
           : '常态';
         document.getElementById('hudStatePill').textContent = stateLabel;
+        const dotEl = document.getElementById('hudStateDot');
+        dotEl.className = 'state-dot' + (
+          player.state === 'Puddle' ? ' puddle'
+          : (player.state === 'Lunge' || lungeCharging) ? ' lunge'
+          : player.z > 2 ? ' air'
+          : mouse.leftDown ? ' firing' : ''
+        );
 
         const banner = document.getElementById('hudComboBanner');
         if (recallBannerTimer > 0) {
@@ -3533,14 +3558,102 @@
         }
       }
 
+      // --- SMART HUD PROXIMITY AUTO-FADE (Mouse / Slime / Monsters) ---
+      const hudFadeZones = [
+        { el: document.getElementById('hudTL'), alpha: 1, rect: null },
+        { el: document.getElementById('hudTR'), alpha: 1, rect: null },
+        { el: document.getElementById('hudDock'), alpha: 1, rect: null }
+      ];
+      let hudRectRefreshCounter = 0;
+
+      function refreshHudZoneRects() {
+        const cRect = canvas.getBoundingClientRect();
+        if (cRect.width < 1 || cRect.height < 1) return;
+        const sx = WORLD_W / cRect.width;
+        const sy = WORLD_H / cRect.height;
+        for (const z of hudFadeZones) {
+          if (!z.el) continue;
+          const r = z.el.getBoundingClientRect();
+          z.rect = {
+            x0: (r.left - cRect.left) * sx,
+            y0: (r.top - cRect.top) * sy,
+            x1: (r.right - cRect.left) * sx,
+            y1: (r.bottom - cRect.top) * sy
+          };
+        }
+      }
+      window.addEventListener('resize', refreshHudZoneRects);
+
+      function pointToRectDist(px, py, r) {
+        const dx = Math.max(r.x0 - px, 0, px - r.x1);
+        const dy = Math.max(r.y0 - py, 0, py - r.y1);
+        return Math.hypot(dx, dy);
+      }
+      function smoothstep01(t) {
+        const c = clamp(t, 0, 1);
+        return c * c * (3 - 2 * c);
+      }
+
+      function updateHudAutoFade(dt) {
+        hudRectRefreshCounter++;
+        if (hudRectRefreshCounter >= 20 || !hudFadeZones[0].rect) {
+          hudRectRefreshCounter = 0;
+          refreshHudZoneRects();
+        }
+        const bodyR = getBodyRadius();
+        const k = Math.min(1, dt * 11);
+
+        for (const z of hudFadeZones) {
+          if (!z.el) continue;
+          let target = 1.0;
+
+          if (pausedForDraft) {
+            target = 0.20;
+          } else if (config.hudAutoFade && z.rect) {
+            const r = z.rect;
+
+            // 1. Mouse cursor proximity fade
+            if (mouse.inside) {
+              const dMouse = pointToRectDist(mouse.x, mouse.y, r);
+              const fMouse = smoothstep01((dMouse - 10) / 76);
+              target = Math.min(target, lerp(0.12, 1.0, fMouse));
+            }
+
+            // 2. Slime player proximity fade
+            const dPlayer = Math.max(0, pointToRectDist(player.x, player.y, r) - bodyR);
+            const fPlayer = smoothstep01((dPlayer - 8) / 82);
+            target = Math.min(target, lerp(0.15, 1.0, fPlayer));
+
+            // 3. Monster behind-HUD anti-occlusion fade
+            for (let i = 0; i < enemies.length; i++) {
+              const e = enemies[i];
+              if (e.hp <= 0) continue;
+              const dEnemy = Math.max(0, pointToRectDist(e.x, e.y, r) - e.r);
+              if (dEnemy < 38) {
+                const fEnemy = smoothstep01(dEnemy / 38);
+                target = Math.min(target, lerp(0.24, 1.0, fEnemy));
+                if (target <= 0.24) break;
+              }
+            }
+          }
+
+          z.alpha = lerp(z.alpha, target, k);
+          if (Math.abs(z.alpha - target) < 0.004) z.alpha = target;
+          z.el.style.opacity = z.alpha.toFixed(3);
+        }
+      }
+
       // --- INPUT BINDINGS ---
       function updateMousePos(e) {
         const rect = canvas.getBoundingClientRect();
         mouse.x = clamp(((e.clientX - rect.left) / rect.width) * WORLD_W, 0, WORLD_W);
         mouse.y = clamp(((e.clientY - rect.top) / rect.height) * WORLD_H, 0, WORLD_H);
+        mouse.inside = true;
       }
 
       canvas.addEventListener('pointermove', updateMousePos);
+      viewportBox.addEventListener('pointerenter', () => { mouse.inside = true; });
+      viewportBox.addEventListener('pointerleave', () => { mouse.inside = false; });
       canvas.addEventListener('pointerdown', (e) => {
         if (pausedForDraft) return;
         updateMousePos(e);
@@ -3576,6 +3689,7 @@
       window.addEventListener('blur', () => {
         mouse.leftDown = false;
         mouse.rightDown = false;
+        mouse.inside = false;
         lungeCharging = false;
         lungeHoldTime = 0;
         player.puddleHeld = false;
@@ -3659,6 +3773,9 @@
 
       document.getElementById('btnModeBrief').addEventListener('click', () => setDetailMode(false));
       document.getElementById('btnModeDetail').addEventListener('click', () => setDetailMode(true));
+      document.getElementById('chkHudAutoFade').addEventListener('change', (e) => {
+        config.hudAutoFade = e.target.checked;
+      });
       document.getElementById('chkDetailedCards').addEventListener('change', (e) => {
         setDetailMode(e.target.checked);
       });
@@ -3675,6 +3792,7 @@
       syncButtonStates();
       syncDetailModeUI();
       syncBuildPanel();
+      refreshHudZoneRects();
 
       let lastTs = performance.now();
       function loop(ts) {
@@ -3692,6 +3810,7 @@
 
         update(dt);
         render();
+        updateHudAutoFade(dt);
         requestAnimationFrame(loop);
       }
       requestAnimationFrame(loop);
