@@ -60,117 +60,117 @@ struct ZM_API FSlimeBuildStats
     GENERATED_BODY()
 
     // --- Direct Cast / Bullet DPS & Crit (Additive Buckets + Caps) ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="80.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="120.0"))
     float CastFlatDamageBonus = 0.0f;
 
     /** Additive percentage bonus to all viscous cast projectile damage (e.g. 0.40 = +40%). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="4.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="6.0"))
     float CastDamageBonusPct = 0.0f;
 
     /** Additive percentage bonus specifically for the 3rd-combo heavy split cast. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="2.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="3.0"))
     float HeavyDamageBonusPct = 0.0f;
 
     /** Additive percentage damage bonus gained per ricochet bounce. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="1.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="1.5"))
     float BounceDamageBonusPct = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="0.65"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="0.85"))
     float CritChance = 0.05f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1.25", ClampMax="2.8"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1.25", ClampMax="3.8"))
     float CritDamageMultiplier = 1.65f;
 
     // --- Cast & Blob Capacity ---
-    /** Effective fire rate multiplier (hard-capped at 3.2x in GetEffectiveFireRateMultiplier; excess converts to cast damage). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="6.0"))
+    /** Effective fire rate multiplier (hard-capped at 4.5x in GetEffectiveFireRateMultiplier; excess converts to cast damage). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="8.0"))
     float FireRateMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="2.2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="2.8"))
     float ProjectileSpeedMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="1.9"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.5", ClampMax="2.3"))
     float ProjectileRangeMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="2", ClampMax="24"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="2", ClampMax="36"))
     int32 MaxActiveBlobs = 8;
 
-    /** Number of globs fired on the 3rd heavy combo cast (1 = single heavy glob, 3 = 3-way split, max 7). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1", ClampMax="7"))
+    /** Number of globs fired on the 3rd heavy combo cast (1 = single heavy glob, 3 = 3-way split, max 11). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1", ClampMax="11"))
     int32 HeavySplitCount = 1;
 
-    /** Extra ricochet jumps to nearby targets after initial glob impact (max 3). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0", ClampMax="3"))
+    /** Extra ricochet jumps to nearby targets after initial glob impact (max 5). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0", ClampMax="5"))
     int32 ProjectileBounces = 0;
 
     /** Multiplier on body mass temporarily lent out per cast blob. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.25", ClampMax="2.5"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.25", ClampMax="2.8"))
     float MassCostMultiplier = 1.0f;
 
     // --- Violent Recall ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.5", ClampMax="2.2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.5", ClampMax="2.8"))
     float RecallSpeedMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.5", ClampMax="4.5"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.5", ClampMax="6.5"))
     float RecallDamageMultiplier = 1.0f;
 
     /** Recall hits on a single target in one cast required to trigger Armor Shred. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="2", ClampMax="5"))
     int32 ShredThreshold = 3;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="1.0", ClampMax="2.6"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="1.0", ClampMax="3.2"))
     float ShredBonusMultiplier = 1.5f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="2.5", Units="s"))
     float RecallStunSeconds = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="12.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="16.0"))
     float RecallHealPerBlob = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.5", ClampMax="2.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.35", ClampMax="2.0"))
     float RecallCooldownMultiplier = 1.0f;
 
     /** When > 0, ripping an attached blob off an enemy triggers a splash nova of this radius (cm). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="320.0", Units="cm"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="400.0", Units="cm"))
     float RipExplodeRadiusCm = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="80.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Recall", meta=(ClampMin="0.0", ClampMax="120.0"))
     float RecallBurnDps = 0.0f;
 
     // --- Hydro-Lunge & Devour ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="2.6"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="3.2"))
     float LungeChargeSpeedMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="2.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.35", ClampMax="2.0"))
     float LungeCooldownMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="1.75"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="2.1"))
     float LungeRadiusMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="2.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="3.0"))
     float LungeDamageBonusPct = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="120.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="150.0"))
     float DevourThresholdBonus = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge")
     bool bDevourCanEatHeavy = false;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="40.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="50.0"))
     float DevourHealBonus = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="2.2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.5", ClampMax="2.8"))
     float DevourVolumeMultiplier = 1.0f;
 
     /** Extra ground puddles spawned in a ring around Hydro-Lunge impact. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0", ClampMax="8"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0", ClampMax="12"))
     int32 LungeRingBlobCount = 0;
 
     // --- Puddle Slide ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle", meta=(ClampMin="0.5", ClampMax="2.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle", meta=(ClampMin="0.35", ClampMax="2.0"))
     float PuddleCooldownMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle", meta=(ClampMin="0.5", ClampMax="4.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle", meta=(ClampMin="0.5", ClampMax="5.0"))
     float PuddleDamageMultiplier = 1.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle")
@@ -178,28 +178,28 @@ struct ZM_API FSlimeBuildStats
 
     // --- Volume & Rejection Trade-offs ---
     /** Additive damage bonus per 1.0 active slime volume (soft-capped in GetGlobalDamageMultiplier). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.0", ClampMax="1.2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.0", ClampMax="1.6"))
     float VolumeDamagePerUnit = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.7", ClampMax="1.5"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.7", ClampMax="1.6"))
     float MoveSpeedMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.55", ClampMax="2.5"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.55", ClampMax="3.0"))
     float MaxHealthMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.5", ClampMax="2.2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.5", ClampMax="2.5"))
     float DamageTakenMultiplier = 1.0f;
 
-    /** Hard-capped fire rate multiplier (<= 3.2x) so high-rate builds never stutter or break feel. */
+    /** Hard-capped fire rate multiplier (<= 4.5x) so high-rate builds feel punchy without breaking feel. */
     float GetEffectiveFireRateMultiplier() const
     {
-        return FMath::Clamp(FireRateMultiplier, 0.5f, 3.2f);
+        return FMath::Clamp(FireRateMultiplier, 0.5f, 4.5f);
     }
 
-    /** Overflow fire rate beyond 3.2x converts into additive bullet damage so no upgrade is wasted. */
+    /** Overflow fire rate beyond 4.5x converts into additive bullet damage so no upgrade is wasted. */
     float GetFireRateOverflowDamagePct() const
     {
-        return FireRateMultiplier > 3.2f ? (FireRateMultiplier - 3.2f) * 0.85f : 0.f;
+        return FireRateMultiplier > 4.5f ? (FireRateMultiplier - 4.5f) * 0.85f : 0.f;
     }
 
     /** Computes direct cast projectile damage from additive flat + percentage buckets (before global & crit). */
@@ -213,29 +213,29 @@ struct ZM_API FSlimeBuildStats
         return FMath::Max(1.f, (BaseDamage + FlatBonus) * (1.0f + PctBonus));
     }
 
-    /** Soft-capped global damage multiplier to prevent runaway late-game one-shots. */
+    /** Soft-capped global damage multiplier (up to 4.5x) for satisfying late-game scaling without runaway one-shots. */
     float GetGlobalDamageMultiplier(float ActiveVolume) const
     {
         const float SafeVol = FMath::Max(0.f, ActiveVolume);
         const float RawBonus = SafeVol * FMath::Max(0.f, VolumeDamagePerUnit);
-        const float SoftBonus = RawBonus <= 1.2f
+        const float SoftBonus = RawBonus <= 1.8f
             ? RawBonus
-            : (1.2f + (RawBonus - 1.2f) / (1.0f + 0.55f * (RawBonus - 1.2f)));
-        return 1.0f + FMath::Min(2.2f, SoftBonus);
+            : (1.8f + (RawBonus - 1.8f) / (1.0f + 0.40f * (RawBonus - 1.8f)));
+        return 1.0f + FMath::Min(3.5f, SoftBonus);
     }
 
-    /** Computes per-hit recall multiplier with diminishing returns on multi-thread stacking. */
+    /** Computes per-hit recall multiplier with gentler diminishing returns on multi-thread stacking. */
     float GetRecallHitMultiplier(int32 HitIndexInCast) const
     {
         float Decay = 1.0f;
-        if (HitIndexInCast > 6)
+        if (HitIndexInCast > 8)
         {
-            Decay = FMath::Max(0.35f, 0.48f - static_cast<float>(HitIndexInCast - 7) * 0.02f);
+            Decay = FMath::Max(0.42f, 0.55f - static_cast<float>(HitIndexInCast - 9) * 0.015f);
         }
-        else if (HitIndexInCast > 3)
+        else if (HitIndexInCast > 4)
         {
-            Decay = 0.70f;
+            Decay = 0.72f;
         }
-        return FMath::Clamp(RecallDamageMultiplier, 0.5f, 4.5f) * Decay;
+        return FMath::Clamp(RecallDamageMultiplier, 0.5f, 6.5f) * Decay;
     }
 };

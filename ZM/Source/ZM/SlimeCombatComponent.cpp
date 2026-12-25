@@ -130,9 +130,9 @@ float USlimeCombatComponent::ApplyCombatDamage(AActor* Target, float BaseDamage,
 {
     if (!IsValid(Target) || BaseDamage <= 0.f) return 0.f;
 
-    const float CritProb = FMath::Clamp(BuildStats.CritChance, 0.f, 0.65f);
+    const float CritProb = FMath::Clamp(BuildStats.CritChance, 0.f, 0.85f);
     const bool bRolledCrit = (CritProb > 0.f) && (FMath::FRand() < CritProb);
-    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, 2.8f) : 1.0f;
+    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, 3.8f) : 1.0f;
     const float FinalDamage = BaseDamage * GetGlobalDamageMult() * CritMult;
     const FVector SafeDir = HitDir.GetSafeNormal2D();
 
@@ -194,7 +194,7 @@ void USlimeCombatComponent::DecrementTargetCoat(AActor* Target)
 
 void USlimeCombatComponent::EnforceBlobCap()
 {
-    const int32 Limit = FMath::Clamp(BuildStats.MaxActiveBlobs, 2, 24);
+    const int32 Limit = FMath::Clamp(BuildStats.MaxActiveBlobs, 2, 36);
     while (FieldBlobs.Num() >= Limit)
     {
         int32 RemoveIdx = INDEX_NONE;
@@ -297,14 +297,14 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
     bOutWasHeavy = bHeavy;
 
     const float VolScale = FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
-    const float Speed = BaseProjectileSpeed * FMath::Clamp(BuildStats.ProjectileSpeedMultiplier, 0.5f, 2.2f) * (bHeavy ? 0.92f : 1.06f);
-    const float Range = (bHeavy ? HeavyCastRangeCm : BaseCastRangeCm) * FMath::Clamp(BuildStats.ProjectileRangeMultiplier, 0.5f, 1.9f) * (0.85f + 0.22f * VolScale);
+    const float Speed = BaseProjectileSpeed * FMath::Clamp(BuildStats.ProjectileSpeedMultiplier, 0.5f, 2.8f) * (bHeavy ? 0.92f : 1.06f);
+    const float Range = (bHeavy ? HeavyCastRangeCm : BaseCastRangeCm) * FMath::Clamp(BuildStats.ProjectileRangeMultiplier, 0.5f, 2.3f) * (0.85f + 0.22f * VolScale);
     const float BaseRadius = (bHeavy ? 24.f : 17.f) * (0.82f + 0.24f * VolScale);
-    const float BaseMass = (bHeavy ? HeavyBlobMass : LightBlobMass) * FMath::Clamp(BuildStats.MassCostMultiplier, 0.25f, 2.5f);
+    const float BaseMass = (bHeavy ? HeavyBlobMass : LightBlobMass) * FMath::Clamp(BuildStats.MassCostMultiplier, 0.25f, 2.8f);
 
-    const int32 Count = bHeavy ? FMath::Clamp(BuildStats.HeavySplitCount, 1, 7) : 1;
+    const int32 Count = bHeavy ? FMath::Clamp(BuildStats.HeavySplitCount, 1, 11) : 1;
     const float BaseYaw = static_cast<float>(Dir.Rotation().Yaw);
-    const float SpreadDeg = Count > 1 ? FMath::Min(30.f, static_cast<float>(Count - 1) * 6.5f) : 0.f;
+    const float SpreadDeg = Count > 1 ? FMath::Min(38.f, static_cast<float>(Count - 1) * 5.5f) : 0.f;
     const FVector Origin = GetOwnerBodyCenter() + Dir * (10.0 * static_cast<double>(VolScale));
 
     for (int32 K = 0; K < Count; ++K)
@@ -333,7 +333,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0);
         P.TraveledCm = 0.f;
         P.MaxRangeCm = Range;
-        P.BouncesLeft = FMath::Clamp(BuildStats.ProjectileBounces, 0, 3);
+        P.BouncesLeft = FMath::Clamp(BuildStats.ProjectileBounces, 0, 5);
         P.bIsHeavy = bHeavy;
         P.bHasPickaxe = bLaunchPickaxe;
         P.bTetherAlive = bCenter;
@@ -408,7 +408,7 @@ bool USlimeCombatComponent::ExecutePuddleBreakSpike(const FVector& AimDir)
     // Leave a forward ground puddle at the spear tip.
     SpawnFieldBlob(FootOrigin + Dir * (static_cast<double>(Length) * 0.78), 24.f, LightBlobMass * BuildStats.MassCostMultiplier, nullptr, false);
     NotifyNearbyGroundMist(FootOrigin + Dir * 90.0, 1.25f);
-    CastCooldownRemaining = (HeavyCastCooldownSeconds * 0.9f) / FMath::Clamp(BuildStats.FireRateMultiplier, 0.25f, 4.f);
+    CastCooldownRemaining = (HeavyCastCooldownSeconds * 0.9f) / BuildStats.GetEffectiveFireRateMultiplier();
     SyncMassAndVisuals();
     return bHitAny;
 }
@@ -866,7 +866,7 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
             const FVector PrevPos = B.Pos;
             const FVector ToOwner = OwnerCenter - PrevPos;
             const double DistToOwner = ToOwner.Size();
-            const float ReturnSpeed = BaseRecallSpeed * FMath::Clamp(BuildStats.RecallSpeedMultiplier, 0.5f, 2.2f) * (B.bHasPickaxe ? 1.12f : 1.0f);
+            const float ReturnSpeed = BaseRecallSpeed * FMath::Clamp(BuildStats.RecallSpeedMultiplier, 0.5f, 2.8f) * (B.bHasPickaxe ? 1.12f : 1.0f);
             const FVector MoveDir = DistToOwner > 1.0 ? (ToOwner / DistToOwner) : FVector::ForwardVector;
             const double StepDist = static_cast<double>(ReturnSpeed) * static_cast<double>(Dt);
             const FVector NextPos = (StepDist >= DistToOwner) ? OwnerCenter : (PrevPos + MoveDir * StepDist);
