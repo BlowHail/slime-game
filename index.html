@@ -76,9 +76,13 @@
       cursor: pointer;
       transition: background 0.15s, border-color 0.15s, opacity 0.15s;
     }
-    .btn:hover {
+    .btn:hover:not(:disabled) {
       background: var(--sk-card-2);
       border-color: var(--sk-border-strong);
+    }
+    .btn:disabled {
+      opacity: 0.44;
+      cursor: not-allowed;
     }
     .btn-primary {
       background: var(--sk-primary);
@@ -1029,6 +1033,8 @@
               <span>第 <span id="hudRoom" class="c-purple">1</span> 房</span>
               <span class="sep">·</span>
               <span id="hudRoomStatus">剩余 <span id="hudEnemies" class="c-rose">0</span> 敌</span>
+              <span class="sep">·</span>
+              <span>金币 <span id="hudGold" class="c-amber">0</span></span>
             </div>
           </div>
 
@@ -1156,6 +1162,7 @@
             </div>
             <div id="choiceGrid" class="choice-grid"></div>
             <div class="modal-footer">
+              <span class="room-chip mono">持有金币 <span id="modalGold" class="c-amber">0</span></span>
               <button id="btnReroll" class="btn">刷新词条</button>
               <button id="btnSkipDraft" class="btn">跳过并恢复 18 生命</button>
             </div>
@@ -1715,6 +1722,8 @@
       let deathModalShown = false;
       let deathOverlayTimer = 0;
       let runKills = 0;
+      const MAX_DRAFT_REROLLS = 5;
+      let draftRerollsUsed = 0;
       let currentRoom = 1;
       let roomClearDelay = 0;
       let currentChoices = [];
@@ -1722,6 +1731,10 @@
       let bestRecallDmg = 0;
       let currentRecallDmg = 0;
       let recallBannerTimer = 0;
+
+      function getRerollCost() {
+        return 8 + draftRerollsUsed * 4;
+      }
 
       function triggerHitstop(dur, cd = 0.24, bypassCd = false) {
         if (!bypassCd && hitstopCooldown > 0) return;
@@ -1736,6 +1749,7 @@
         vx: 0, vy: 0, vz: 0,
         aimX: 1, aimY: 0,
         hp: 100, maxHp: 100,
+        gold: 0,
         dead: false,
         baseVolume: 1.1,
         extraVolume: 0,
@@ -1777,7 +1791,38 @@
       const shockwaves = [];
       const enemies = [];
       const cores = [];
+      const coins = [];
       const floatTexts = [];
+
+      function spawnCoins(enemy) {
+        const dropCount = enemy.type === 'golem' ? 4 : 2;
+        const coinVal = enemy.type === 'crawler' ? 2 : 3;
+        for (let k = 0; k < dropCount; k++) {
+          const ang = (k / dropCount) * Math.PI * 2 + Math.random() * 1.2;
+          const spd = 95 + Math.random() * 110;
+          coins.push({
+            x: enemy.x + Math.cos(ang) * 6,
+            y: enemy.y + Math.sin(ang) * 6,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            value: coinVal,
+            r: 7.5,
+            age: 0,
+            spinSeed: Math.random() * 6.28
+          });
+        }
+      }
+
+      function collectAllGroundCoins() {
+        if (coins.length === 0) return;
+        let total = 0;
+        for (const c of coins) total += c.value;
+        coins.length = 0;
+        if (total > 0) {
+          player.gold += total;
+          addText(player.x, player.y - 34, `+${total} 金币`, '#fde047', 1.15);
+        }
+      }
 
       function getBaseTotalVolume() {
         return clamp(player.baseVolume + player.extraVolume, 0.5, 4.0);
@@ -1927,8 +1972,29 @@
         }
       }
 
+      function syncRerollButton() {
+        const btn = document.getElementById('btnReroll');
+        const goldEl = document.getElementById('modalGold');
+        if (goldEl) goldEl.textContent = player.gold;
+        if (!btn) return;
+        const left = MAX_DRAFT_REROLLS - draftRerollsUsed;
+        const cost = getRerollCost();
+        if (left <= 0) {
+          btn.disabled = true;
+          btn.textContent = `刷新已达上限 (0/${MAX_DRAFT_REROLLS})`;
+        } else if (player.gold < cost) {
+          btn.disabled = true;
+          btn.textContent = `刷新词条 (${cost} 金币 · 剩 ${left}/${MAX_DRAFT_REROLLS} · 金币不足)`;
+        } else {
+          btn.disabled = false;
+          btn.textContent = `刷新词条 (-${cost} 金币 · 剩 ${left}/${MAX_DRAFT_REROLLS})`;
+        }
+      }
+
       function openDraftModal(isRoomClear = true) {
+        if (isRoomClear) collectAllGroundCoins();
         pausedForDraft = true;
+        draftRerollsUsed = 0;
         mouse.leftDown = false;
         mouse.rightDown = false;
         lungeCharging = false;
@@ -1941,6 +2007,7 @@
         document.getElementById('modalSub').textContent = '按 1 / 2 / 3 或点击卡片选择（光圈 = 强力质变 / 构筑协同）';
 
         syncDetailModeUI();
+        syncRerollButton();
         renderDraftChoices(rollUpgrades(3), isRoomClear);
         document.getElementById('upgradeModal').classList.remove('hidden');
       }
@@ -2103,6 +2170,7 @@
         droplets.length = 0;
         shockwaves.length = 0;
         cores.length = 0;
+        coins.length = 0;
         floatTexts.length = 0;
         spawnRoomWave(currentRoom);
         addText(player.x, player.y - 36, '凝胶重组!', '#6ee7b7', 1.25);
@@ -2112,6 +2180,7 @@
         build = createBaseBuild();
         currentRoom = 1;
         runKills = 0;
+        draftRerollsUsed = 0;
         pausedForDraft = false;
         player.dead = false;
         deathModalShown = false;
@@ -2126,6 +2195,7 @@
         player.vx = player.vy = player.vz = 0;
         player.maxHp = 100;
         player.hp = 100;
+        player.gold = 0;
         player.invulnTimer = 0;
         player.extraVolume = 0;
         player.state = 'Normal';
@@ -2147,6 +2217,7 @@
         droplets.length = 0;
         shockwaves.length = 0;
         cores.length = 0;
+        coins.length = 0;
         floatTexts.length = 0;
         bestRecallDmg = 0;
         initMist();
@@ -2235,6 +2306,7 @@
             r: enemy.type === 'golem' ? 13 : 9,
             age: 0
           });
+          spawnCoins(enemy);
           spawnSplash(enemy.x, enemy.y, 0, -1, enemy.type === 'golem' ? 18 : 10, 1.15, true);
           for (const b of blobs) {
             if (b.attachedEnemy === enemy) {
@@ -2291,17 +2363,18 @@
         const isHeavy = step === 2;
         const volScale = Math.cbrt(getActiveBodyVolume());
 
-        const spd = 920 * build.projSpeedMult * (isHeavy ? 0.92 : 1.06);
-        const range = (isHeavy ? 345 : 290) * build.projRangeMult * (0.85 + 0.22 * volScale);
+        const spd = 920 * Math.min(2.6, build.projSpeedMult) * (isHeavy ? 0.92 : 1.06);
+        const range = (isHeavy ? 345 : 290) * Math.min(2.4, build.projRangeMult) * (0.85 + 0.22 * volScale);
         const projRadius = (isHeavy ? 15 : 10.5) * (0.82 + 0.25 * volScale);
         const mass = (isHeavy ? 0.10 : 0.06) * build.massCostMult;
 
-        const startX = player.x + dx * (getBodyRadius() * 0.72);
-        const startY = player.y + dy * (getBodyRadius() * 0.72);
+        const startX = player.x + dx * (getBodyRadius() * 0.55);
+        const startY = player.y + dy * (getBodyRadius() * 0.55);
 
         const count = isHeavy ? build.heavySplitCount : 1;
         const baseAng = Math.atan2(dy, dx);
-        const spreadTotal = count > 1 ? Math.min(0.85, (count - 1) * 0.22) : 0;
+        const spreadTotal = count > 1 ? Math.min(0.52, (count - 1) * 0.11) : 0;
+        const fanJitter = (count > 1 && build.fireRateMult >= 1.8) ? (Math.random() - 0.5) * 0.036 : 0;
 
         for (let k = 0; k < count; k++) {
           const isCenter = k === Math.floor(count / 2);
@@ -2310,14 +2383,15 @@
 
           let ang = baseAng;
           if (count > 1) {
-            ang = baseAng - spreadTotal * 0.5 + (spreadTotal * k) / (count - 1);
+            ang = baseAng - spreadTotal * 0.5 + (spreadTotal * k) / (count - 1) + (isCenter ? 0 : fanJitter);
           } else {
-            const sideBias = step === 0 ? -0.055 : (step === 1 ? 0.055 : 0);
+            const sideBias = step === 0 ? -0.008 : (step === 1 ? 0.008 : 0);
             ang += sideBias;
           }
 
           projectiles.push({
             x: startX, y: startY,
+            prevX: player.x, prevY: player.y,
             vx: Math.cos(ang) * spd,
             vy: Math.sin(ang) * spd,
             r: count > 1 ? projRadius * 0.88 : projRadius,
@@ -2441,11 +2515,13 @@
             if (canEat) {
               e.hp = 0;
               runKills += 1;
+              const goldGain = e.type === 'golem' ? 12 : (e.type === 'spitter' ? 6 : 4);
+              player.gold += goldGain;
               const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
               const healGain = 8 + build.devourHealBonus;
               player.extraVolume = Math.min(2.6, player.extraVolume + volGain);
               player.hp = Math.min(player.maxHp, player.hp + healGain);
-              addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积!`, '#4ade80', 1.28);
+              addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积 · +${goldGain}金!`, '#4ade80', 1.28);
               devoured = true;
             } else {
               damageEnemy(e, Math.round(dmgBase * volScale), kx, ky, lerp(320, 480, power), '#fde047', power > 0.45);
@@ -2780,11 +2856,36 @@
           }
         }
 
-        // Player Projectiles (with ricochet bounce upgrade!)
+        // Gold Coins pickup (dropped by defeated enemies)
+        for (let i = coins.length - 1; i >= 0; i--) {
+          const c = coins[i];
+          c.age += dt;
+          c.vx *= Math.exp(-dt * 6.5);
+          c.vy *= Math.exp(-dt * 6.5);
+          c.x = clamp(c.x + c.vx * dt, 26, WORLD_W - 26);
+          c.y = clamp(c.y + c.vy * dt, 26, WORLD_H - 26);
+          const d = dist(player.x, player.y, c.x, c.y);
+          if (d < 165) {
+            const [mx, my] = norm(player.x - c.x, player.y - c.y);
+            const pullSpd = lerp(460, 220, clamp(d / 165, 0, 1));
+            c.x += mx * pullSpd * dt;
+            c.y += my * pullSpd * dt;
+          }
+          if (d < getBodyRadius() + c.r + 8) {
+            player.gold += c.value;
+            addText(c.x, c.y - 14, `+${c.value} 金币`, '#fde047', 0.96);
+            coins.splice(i, 1);
+          }
+        }
+
+        // Player Projectiles (continuous swept segment collision + ricochet bounce!)
         for (let i = projectiles.length - 1; i >= 0; i--) {
           const p = projectiles[i];
+          const segStartX = (p.prevX !== undefined) ? p.prevX : p.x;
+          const segStartY = (p.prevY !== undefined) ? p.prevY : p.y;
           const stepX = p.vx * dt, stepY = p.vy * dt;
           p.x += stepX; p.y += stepY;
+          p.prevX = p.x; p.prevY = p.y;
           p.traveled += Math.hypot(stepX, stepY);
           p.spin += dt * 18;
 
@@ -2800,48 +2901,67 @@
             }
           }
 
+          // Swept segment test from (segStartX, segStartY) to (p.x, p.y)
           let landed = false;
+          let hitEnemy = null, bestT = 2, hitX = p.x, hitY = p.y;
+          const segX = p.x - segStartX, segY = p.y - segStartY;
+          const segLen2 = segX * segX + segY * segY;
           for (const e of enemies) {
             if (e.hp <= 0 || p.hitIds.has(e.id)) continue;
-            if (dist(p.x, p.y, e.x, e.y) < p.r + e.r) {
-              p.hitIds.add(e.id);
-              const [dx, dy] = norm(p.vx, p.vy);
-              damageEnemy(e, p.dmg, dx, dy, p.isHeavy ? 250 : 120, '#fde68a', p.isHeavy);
-              spawnSplash(p.x, p.y, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
-              pushMist(p.x, p.y, 90, dx * 280, dy * 280, 90, 0.35);
-              if (p.isHeavy) {
-                triggerHitstop(0.022, 0.24);
-              } else if (build.fireRateMult <= 1.35 && blobs.length <= 8) {
-                triggerHitstop(0.012, 0.24);
-              }
-              addShake(p.isHeavy ? 4.8 : 2.1);
-
-              // Stick a blob on hit enemy
-              createBlob(p.x, p.y, p.isHeavy ? 15 : 11, p.mass, e, p.bouncesLeft <= 0 && p.hasPickaxe);
-
-              // Ricochet bounce!
-              if (p.bouncesLeft > 0) {
-                let nearest = null, bestD = 260;
-                for (const other of enemies) {
-                  if (other.hp > 0 && !p.hitIds.has(other.id)) {
-                    const od = dist(p.x, p.y, other.x, other.y);
-                    if (od < bestD) { bestD = od; nearest = other; }
-                  }
-                }
-                if (nearest) {
-                  p.bouncesLeft -= 1;
-                  const spd = Math.hypot(p.vx, p.vy);
-                  const [bx, by] = norm(nearest.x - p.x, nearest.y - p.y);
-                  p.vx = bx * spd; p.vy = by * spd;
-                  p.traveled = 0;
-                  p.maxRange = bestD + 60;
-                  break;
-                }
-              }
-
-              landed = true;
-              break;
+            const t = segLen2 > 1e-4
+              ? clamp(((e.x - segStartX) * segX + (e.y - segStartY) * segY) / segLen2, 0, 1)
+              : 1;
+            const nearX = segStartX + segX * t;
+            const nearY = segStartY + segY * t;
+            if (dist(nearX, nearY, e.x, e.y) < p.r + e.r + 2 && t < bestT) {
+              bestT = t;
+              hitEnemy = e;
+              hitX = nearX;
+              hitY = nearY;
             }
+          }
+
+          if (hitEnemy) {
+            const e = hitEnemy;
+            p.x = hitX; p.y = hitY;
+            p.prevX = hitX; p.prevY = hitY;
+            p.hitIds.add(e.id);
+            const [dx, dy] = norm(p.vx, p.vy);
+            damageEnemy(e, p.dmg, dx, dy, p.isHeavy ? 250 : 120, '#fde68a', p.isHeavy);
+            spawnSplash(hitX, hitY, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
+            pushMist(hitX, hitY, 90, dx * 280, dy * 280, 90, 0.35);
+            if (p.isHeavy) {
+              triggerHitstop(0.022, 0.24);
+            } else if (build.fireRateMult <= 1.35 && blobs.length <= 8) {
+              triggerHitstop(0.012, 0.24);
+            }
+            addShake(p.isHeavy ? 4.8 : 2.1);
+
+            // Stick a blob on hit enemy
+            createBlob(hitX, hitY, p.isHeavy ? 15 : 11, p.mass, e, p.bouncesLeft <= 0 && p.hasPickaxe);
+
+            // Ricochet bounce!
+            let bounced = false;
+            if (p.bouncesLeft > 0) {
+              let nearest = null, bestD = 260;
+              for (const other of enemies) {
+                if (other.hp > 0 && !p.hitIds.has(other.id)) {
+                  const od = dist(hitX, hitY, other.x, other.y);
+                  if (od < bestD) { bestD = od; nearest = other; }
+                }
+              }
+              if (nearest) {
+                p.bouncesLeft -= 1;
+                const spd = Math.hypot(p.vx, p.vy);
+                const [bx, by] = norm(nearest.x - hitX, nearest.y - hitY);
+                p.vx = bx * spd; p.vy = by * spd;
+                p.traveled = 0;
+                p.maxRange = bestD + 60;
+                bounced = true;
+              }
+            }
+
+            if (!bounced) landed = true;
           }
 
           if (!landed && (p.traveled >= p.maxRange || p.x < 24 || p.x > WORLD_W - 24 || p.y < 24 || p.y > WORLD_H - 24)) {
@@ -3515,6 +3635,31 @@
           ctx.restore();
         }
 
+        // Gold Coins
+        for (const c of coins) {
+          const spinW = 0.45 + Math.abs(Math.cos(time * 7 + c.spinSeed)) * 0.55;
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          const gg = ctx.createRadialGradient(0, 0, 1, 0, 0, c.r * 2.1);
+          gg.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
+          gg.addColorStop(1, 'rgba(250, 204, 21, 0)');
+          ctx.fillStyle = gg;
+          ctx.beginPath();
+          ctx.arc(0, 0, c.r * 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fde047';
+          ctx.strokeStyle = '#d97706';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, c.r * spinW, c.r, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#fffbeb';
+          ctx.beginPath();
+          ctx.ellipse(-c.r * 0.2 * spinW, -c.r * 0.25, c.r * 0.26 * spinW, c.r * 0.32, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
         for (const s of shockwaves) {
           const t = clamp(s.age / s.life, 0, 1);
           const curR = lerp(s.r, s.maxR, 1 - Math.pow(1 - t, 2.2));
@@ -3652,6 +3797,7 @@
         } else {
           roomStatusEl.innerHTML = `剩余 <span id="hudEnemies" class="c-rose">${enemies.length}</span> 敌`;
         }
+        document.getElementById('hudGold').textContent = player.gold;
         document.getElementById('hudVolume').textContent = actVol.toFixed(2);
         document.getElementById('hudBlobs').textContent = blobs.length;
         document.getElementById('hudMaxBlobs').textContent = build.maxBlobs;
@@ -3985,6 +4131,12 @@
       document.getElementById('btnReset').addEventListener('click', resetAll);
 
       document.getElementById('btnReroll').addEventListener('click', () => {
+        if (draftRerollsUsed >= MAX_DRAFT_REROLLS) return;
+        const cost = getRerollCost();
+        if (player.gold < cost) return;
+        player.gold -= cost;
+        draftRerollsUsed += 1;
+        syncRerollButton();
         const isRoomClear = currentChoices[0] ? currentChoices[0].isRoomClear : false;
         renderDraftChoices(rollUpgrades(3), isRoomClear);
       });
