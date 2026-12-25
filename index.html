@@ -772,46 +772,146 @@
     }
     .death-card {
       width: 100%;
-      max-width: 420px;
-      padding: 20px 22px;
+      max-width: 680px;
+      max-height: 92%;
+      overflow-y: auto;
+      padding: 16px 18px;
       border-radius: 16px;
-      background: linear-gradient(160deg, rgba(36, 16, 24, 0.94), rgba(14, 15, 22, 0.96));
-      border: 1px solid rgba(251, 113, 133, 0.36);
-      box-shadow: 0 14px 44px rgba(0, 0, 0, 0.65), 0 0 32px rgba(244, 63, 94, 0.18);
+      background: linear-gradient(160deg, rgba(34, 15, 22, 0.96), rgba(12, 14, 21, 0.97));
+      border: 1px solid rgba(251, 113, 133, 0.38);
+      box-shadow: 0 14px 44px rgba(0, 0, 0, 0.68), 0 0 32px rgba(244, 63, 94, 0.18);
       text-align: center;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 11px;
+    }
+    .death-card.is-manual {
+      background: linear-gradient(160deg, rgba(28, 23, 14, 0.96), rgba(12, 14, 21, 0.97));
+      border-color: rgba(251, 191, 36, 0.42);
+      box-shadow: 0 14px 44px rgba(0, 0, 0, 0.68), 0 0 32px rgba(245, 158, 11, 0.16);
     }
     .death-title {
       margin: 0;
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 800;
       color: #fda4af;
       letter-spacing: 0.02em;
     }
+    .death-card.is-manual .death-title {
+      color: #fcd34d;
+    }
     .death-sub {
       margin: -6px 0 0;
-      font-size: 12.5px;
+      font-size: 12px;
       color: var(--sk-muted);
     }
     .death-stats {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 7px;
       text-align: left;
     }
+    @media (max-width: 640px) {
+      .death-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .death-stat {
-      padding: 8px 10px;
+      padding: 7px 9px;
       border-radius: 9px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       display: flex;
       flex-direction: column;
       gap: 2px;
     }
-    .death-stat-k { font-size: 11.5px; color: var(--sk-muted); }
-    .death-stat-v { font-size: 15px; font-weight: 700; color: #fff; }
+    .death-stat-k { font-size: 11px; color: var(--sk-muted); }
+    .death-stat-v { font-size: 14px; font-weight: 700; color: #fff; }
+    .summary-sec-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--sk-muted);
+      text-align: left;
+      margin-bottom: -5px;
+    }
+    .summary-attrs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      text-align: left;
+    }
+    @media (max-width: 640px) {
+      .summary-attrs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .summary-attr {
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .summary-attr-k { color: var(--sk-muted); white-space: nowrap; }
+    .summary-attr-v { font-weight: 650; color: #eef2f7; white-space: nowrap; }
+    .summary-affixes {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      max-height: 142px;
+      overflow-y: auto;
+      padding: 2px 2px 2px 0;
+      text-align: left;
+    }
+    @media (max-width: 640px) {
+      .summary-affixes { grid-template-columns: 1fr; }
+    }
+    .summary-affix-item {
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .summary-affix-item.tier-rare {
+      border-color: rgba(251, 191, 36, 0.34);
+      background: rgba(251, 191, 36, 0.06);
+    }
+    .summary-affix-item.tier-epic {
+      border-color: rgba(244, 63, 94, 0.38);
+      background: rgba(244, 63, 94, 0.08);
+    }
+    .summary-affix-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .summary-affix-item.tier-epic .summary-affix-head { color: #fda4af; }
+    .summary-affix-item.tier-rare .summary-affix-head { color: #fde047; }
+    .summary-affix-desc {
+      font-size: 11px;
+      color: #cbd5e1;
+      line-height: 1.3;
+    }
+    .summary-empty {
+      grid-column: 1 / -1;
+      padding: 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px dashed rgba(255, 255, 255, 0.12);
+      text-align: center;
+      font-size: 12px;
+      color: var(--sk-muted);
+    }
     .death-actions {
       display: flex;
       flex-wrap: wrap;
@@ -990,6 +1090,7 @@
         <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
         <button id="btnNextWave" class="btn btn-primary">下一波敌群</button>
         <button id="btnToggleAI" class="btn">敌人AI: 开启</button>
+        <button id="btnSettleNow" class="btn">本局结算 (Esc)</button>
         <button id="btnReset" class="btn">重新开局</button>
       </div>
     </div>
@@ -1168,11 +1269,12 @@
             </div>
           </div>
 
-          <!-- Death / Game Over Modal -->
+          <!-- Shared Run Summary / Death Settlement Modal -->
           <div id="deathModal" class="modal-overlay hidden">
-            <div class="death-card">
-              <h2 class="death-title">凝胶溃散 · 挑战结束</h2>
-              <p class="death-sub">按 Enter / R 快速重新开局，或保留当前构筑复活重打本房</p>
+            <div id="summaryCard" class="death-card">
+              <h2 id="summaryTitle" class="death-title">凝胶溃散 · 挑战结束</h2>
+              <p id="summarySub" class="death-sub">按 Enter / R 快速重新开局，或保留当前构筑复活重打本房</p>
+
               <div class="death-stats">
                 <div class="death-stat">
                   <span class="death-stat-k">抵达房间</span>
@@ -1187,11 +1289,25 @@
                   <span id="deathBestRecall" class="death-stat-v c-rose mono">0</span>
                 </div>
                 <div class="death-stat">
-                  <span class="death-stat-k">已构筑词条 / 体积</span>
-                  <span id="deathBuildVol" class="death-stat-v c-cyan mono">0 词条 · 1.10</span>
+                  <span class="death-stat-k">金币 / 当前体积</span>
+                  <span id="deathBuildVol" class="death-stat-v c-amber mono">0 金 · 1.10</span>
                 </div>
               </div>
+
+              <div class="summary-sec-title">
+                <span>完整战斗属性</span>
+                <span id="summaryHpLine" class="mono">HP 100 / 100</span>
+              </div>
+              <div id="summaryAttrs" class="summary-attrs"></div>
+
+              <div class="summary-sec-title">
+                <span>全部已获取词条</span>
+                <span id="summaryAffixCount" class="mono">0 项 · 0 层</span>
+              </div>
+              <div id="summaryAffixes" class="summary-affixes"></div>
+
               <div class="death-actions">
+                <button id="btnSummaryResume" class="btn btn-primary hidden" type="button">继续战斗 (Esc)</button>
                 <button id="btnDeathRestart" class="btn btn-primary" type="button">重新开局 (R)</button>
                 <button id="btnDeathRevive" class="btn btn-accent" type="button">保留 Build 复活重打本房</button>
               </div>
@@ -1224,11 +1340,11 @@
               <span id="stCastDmg" class="stat-v c-amber">18~34 / 5%</span>
             </div>
             <div class="stat-box">
-              <span class="stat-k">甩胶射速 (上限3.2x)</span>
+              <span class="stat-k">甩胶射速 (上限4.5x)</span>
               <span id="stFireRate" class="stat-v c-amber">1.00x</span>
             </div>
             <div class="stat-box">
-              <span class="stat-k">黏液上限 (上限24)</span>
+              <span class="stat-k">黏液上限 (上限36)</span>
               <span id="stMaxBlobs" class="stat-v c-cyan">8 团</span>
             </div>
             <div class="stat-box">
@@ -1430,19 +1546,19 @@
         hudAutoFade: true
       };
 
-      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V7: Additive Buckets + Hard/Soft Caps) ---
+      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG (V7.1: Additive Buckets + Raised Ceilings) ---
       const STAT_CAPS = {
-        fireRateMult: 3.20,
-        projSpeedMult: 2.20,
-        projRangeMult: 1.90,
-        maxBlobs: 24,
-        heavySplitCount: 7,
-        projBounces: 3,
-        recallSpeedMult: 2.20,
-        critChance: 0.65,
-        critDmgMult: 2.80,
-        minCdMult: 0.50,
-        maxGlobalVolBonus: 2.20
+        fireRateMult: 4.50,
+        projSpeedMult: 2.80,
+        projRangeMult: 2.30,
+        maxBlobs: 36,
+        heavySplitCount: 11,
+        projBounces: 5,
+        recallSpeedMult: 2.80,
+        critChance: 0.85,
+        critDmgMult: 3.80,
+        minCdMult: 0.35,
+        maxGlobalVolBonus: 3.50
       };
 
       function createBaseBuild() {
@@ -1534,8 +1650,8 @@
 
         b.lungeChargeMult = 1.0 + b.lungeChargeBonus;
         b.lungeCdMult = Math.max(STAT_CAPS.minCdMult, 1.0 - b.lungeCdReduction);
-        b.lungeRadiusMult = Math.min(1.75, 1.0 + b.lungeRadiusBonus);
-        b.devourVolMult = Math.min(2.2, 1.0 + b.devourVolBonus);
+        b.lungeRadiusMult = Math.min(2.10, 1.0 + b.lungeRadiusBonus);
+        b.devourVolMult = Math.min(2.80, 1.0 + b.devourVolBonus);
 
         b.puddleCdMult = Math.max(STAT_CAPS.minCdMult, 1.0 - b.puddleCdReduction);
         b.puddleDmgMult = 1.0 + b.puddleDmgBonus;
@@ -1560,7 +1676,7 @@
           short: '子弹基础伤 +6 · 子弹伤 +20%',
           pos: '甩胶子弹基础伤害 +6，且所有甩胶直伤 +20%（同乘区加算，稳定放大连射 DPS）。',
           synergyWith: ['rapid_gland', 'crystal_crit', 'heavy_split', 'curse_acid_core'],
-          maxStacks: 5,
+          maxStacks: 7,
           apply(b) { b.castFlatDmg += 6; b.castDmgPct += 0.20; }
         },
         {
@@ -1568,49 +1684,49 @@
           short: '子弹伤 +38% · 弹速 +22% · 射程 +16%',
           pos: '甩胶子弹伤害 +38%（加算），同时提升 22% 弹速与 16% 射程，中远距高压狙杀核心。',
           synergyWith: ['dense_gel', 'crystal_crit', 'ricochet_glob'],
-          maxStacks: 3,
+          maxStacks: 4,
           apply(b) { b.castDmgPct += 0.38; b.projSpeedBonus += 0.22; b.projRangeBonus += 0.16; }
         },
         {
           id: 'crystal_crit', cat: 'cast', catLabel: '暴击专精', tier: 'rare', name: '晶核穿刺',
           short: '暴击率 +16% · 暴击伤 +30%',
-          pos: '所有甩胶子弹与回抽切割获得 +16% 暴击率（上限 65%）与 +30% 暴击伤害倍率。',
+          pos: '所有甩胶子弹与回抽切割获得 +16% 暴击率（上限 85%）与 +30% 暴击伤害倍率（上限 380%）。',
           synergyWith: ['dense_gel', 'hyper_pressure', 'rapid_gland', 'curse_acid_core'],
-          maxStacks: 4,
+          maxStacks: 5,
           apply(b) { b.critChance += 0.16; b.critDmgMult += 0.30; }
         },
         {
           id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'common', name: '高压喷腺',
-          short: '射速 +25%（上限 3.2x）',
-          pos: '甩胶射速 +25%（加算，最高 3.2x；溢出部分自动转为子弹增伤），手感丝滑不鬼畜。',
+          short: '射速 +25%（上限 4.5x）',
+          pos: '甩胶射速 +25%（加算，最高 4.5x；溢出部分自动转为子弹增伤），手感丝滑不鬼畜。',
           synergyWith: ['dense_gel', 'heavy_split', 'curse_overdrive', 'ricochet_glob'],
-          maxStacks: 4,
+          maxStacks: 6,
           apply(b) { addFireRateWithOverflow(b, 0.25); }
         },
         {
           id: 'heavy_split', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'rare', name: '三段裂变',
           short: '第3段 +2 分裂弹 · 重甩伤 +18%',
-          pos: '连射第 3 段重甩额外分裂出 +2 团黏液（上限 7 团）且重甩伤害 +18%，爆发与铺胶兼得。',
+          pos: '连射第 3 段重甩额外分裂出 +2 团黏液（上限 11 团）且重甩伤害 +18%，爆发与铺胶兼得。',
           synergyWith: ['dense_gel', 'blob_capacity', 'rapid_gland', 'garrote_master'],
-          maxStacks: 3,
+          maxStacks: 5,
           apply(b) { b.heavySplitCount += 2; b.heavyDmgPct += 0.18; }
         },
         {
           id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 弹幕', tier: 'rare', name: '弹射胶核',
           short: '命中弹跳 +1 次 · 弹跳伤 +18%',
-          pos: '子弹命中敌人后向附近目标弹跳 +1 次（上限 3 跳），且每次弹跳后伤害提升 +18%。',
+          pos: '子弹命中敌人后向附近目标弹跳 +1 次（上限 5 跳），且每次弹跳后伤害提升 +18%。',
           synergyWith: ['dense_gel', 'hyper_pressure', 'rip_nova', 'rapid_gland'],
-          maxStacks: 3,
+          maxStacks: 5,
           apply(b) { b.projBounces += 1; b.bounceDmgPct += 0.18; }
         },
 
         // 2. 回抽收割类（加算 + 多线递减，保留高爆手感但告别亿级溢出）
         {
           id: 'blob_capacity', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '扩容质囊',
-          short: '黏液上限 +4（最高 24）',
-          pos: '场上最大外放黏液数 +4 团（上限 24 团），可铺设更密集的地面回抽丝网。',
+          short: '黏液上限 +4（最高 36）',
+          pos: '场上最大外放黏液数 +4 团（上限 36 团），可铺设更密集的地面回抽丝网。',
           synergyWith: ['heavy_split', 'garrote_master', 'siphon_recall', 'aftershock_blobs'],
-          maxStacks: 4,
+          maxStacks: 6,
           apply(b) { b.maxBlobs += 4; }
         },
         {
@@ -1618,31 +1734,31 @@
           short: '绞杀 3→2 条 · 爆发 +35%',
           pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发倍率 +35%。',
           synergyWith: ['heavy_split', 'blob_capacity', 'curse_parasite', 'violent_snap', 'mimic:pickaxe'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) { b.shredThreshold = Math.max(2, b.shredThreshold - 1); b.shredBonusMult += 0.35; }
         },
         {
           id: 'violent_snap', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '暴力抽吸',
           short: '回抽伤 +30% · 回抽速 +22%',
-          pos: '所有回抽穿体切割与撕脱伤害 +30%（加算），回抽速度 +22%（上限 2.2x）。',
+          pos: '所有回抽穿体切割与撕脱伤害 +30%（加算），回抽速度 +22%（上限 2.8x）。',
           synergyWith: ['garrote_master', 'curse_dragonblood', 'mimic:pickaxe', 'mimic:spines'],
-          maxStacks: 4,
+          maxStacks: 6,
           apply(b) { b.recallDmgPct += 0.30; b.recallSpeedBonus += 0.22; }
         },
         {
           id: 'sticky_stun', cat: 'recall', catLabel: '回抽收割', tier: 'rare', name: '黏滞冻锁',
           short: '回抽眩晕 +0.65s',
-          pos: '被回抽丝线穿透的敌人眩晕 0.65 秒（最多叠 2 层），可直接打断魔像蓄力冲撞。',
+          pos: '被回抽丝线穿透的敌人眩晕 0.65 秒（最多叠 3 层），可直接打断魔像蓄力冲撞。',
           synergyWith: ['siphon_recall', 'garrote_master', 'aftershock_blobs'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) { b.recallStunSec += 0.65; }
         },
         {
           id: 'siphon_recall', cat: 'recall', catLabel: '回抽收割', tier: 'common', name: '回流虹吸',
           short: '每团 +2 血 · 回抽 CD -15%',
-          pos: '每次按 E 抽回每团黏液额外回复 2 点生命，且回抽冷却 -15%（上限 -50%）。',
+          pos: '每次按 E 抽回每团黏液额外回复 2 点生命，且回抽冷却 -15%（上限 -65%）。',
           synergyWith: ['blob_capacity', 'curse_overdrive', 'curse_dragonblood', 'mimic:spines'],
-          maxStacks: 3,
+          maxStacks: 4,
           apply(b) { b.recallHealPerBlob += 2; b.recallCdReduction += 0.15; }
         },
         {
@@ -1650,7 +1766,7 @@
           short: '撕脱触发范围液爆',
           pos: '从敌人身上硬撕下黏液时，在目标位置触发范围液爆（伤害随回抽倍率成长）。',
           synergyWith: ['curse_parasite', 'ricochet_glob', 'curse_dragonblood'],
-          maxStacks: 3,
+          maxStacks: 4,
           apply(b) { b.ripExplodeRadius = b.ripExplodeRadius === 0 ? 78 : b.ripExplodeRadius + 24; }
         },
 
@@ -1660,7 +1776,7 @@
           short: '蓄力 +45% · 扑砸伤 +28% · CD -16%',
           pos: 'Q/右键扑砸蓄力速度 +45%、砸地伤害 +28%、冷却 -16%，高频贴脸重砸与位移。',
           synergyWith: ['abyss_maw', 'aftershock_blobs', 'curse_titan'],
-          maxStacks: 3,
+          maxStacks: 4,
           apply(b) { b.lungeChargeBonus += 0.45; b.lungeDmgPct += 0.28; b.lungeCdReduction += 0.16; }
         },
         {
@@ -1668,7 +1784,7 @@
           short: '范围 +25% · 斩杀线 +30 · 可吞魔像',
           pos: '扑砸范围 +25%、直接吞噬斩杀线 +30 血量，且可直接一口吞噬残血重甲魔像！',
           synergyWith: ['digest_regen', 'curse_titan', 'spring_coil'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) { b.lungeRadiusBonus += 0.25; b.devourThresholdBonus += 30; b.devourCanEatGolem = true; }
         },
         {
@@ -1676,7 +1792,7 @@
           short: '吞噬 +8 血 · 成长 +35%',
           pos: '每次吞噬敌人或晶核额外回复 +8 生命，且体积成长幅度提升 35%（加算）。',
           synergyWith: ['abyss_maw', 'curse_titan'],
-          maxStacks: 3,
+          maxStacks: 4,
           apply(b) { b.devourHealBonus += 8; b.devourVolBonus += 0.35; }
         },
         {
@@ -1684,11 +1800,11 @@
           short: '落地炸出 4 团黏液',
           pos: '扑砸落地瞬间向四周震出 4 团地面黏液，落地秒按 E 直接全场爆抽！',
           synergyWith: ['blob_capacity', 'garrote_master', 'spring_coil', 'mimic:spines'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) { b.lungeRingBlobs += 4; }
         },
 
-        // 4. 体积与排异代价类（高收益高风险，全部有 maxStacks: 2 上限！）
+        // 4. 体积与排异代价类（高收益高风险，最高叠 3 层）
         {
           id: 'curse_acid_core', cat: 'reject', catLabel: '直伤 · 排异', tier: 'epic', name: '强酸蚀核', curse: true,
           short: '子弹基础伤 +12 · 暴击率 +16%',
@@ -1696,7 +1812,7 @@
           pos: '甩胶子弹获得强酸腐蚀质核：基础伤害 +12、暴击率 +16%，直伤射流终极质变！',
           neg: '排异代价：凝胶外壳变脆，受到敌人攻击时承受伤害 +18%。',
           synergyWith: ['dense_gel', 'crystal_crit', 'hyper_pressure', 'rapid_gland'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) {
             b.castFlatDmg += 12;
             b.critChance += 0.16;
@@ -1708,15 +1824,15 @@
           id: 'curse_titan', cat: 'reject', catLabel: '体积 · 排异', tier: 'epic', name: '巨兽质核', curse: true,
           short: '每1体积 +28% 全局伤 · 体积 +0.35',
           shortNeg: '代价：移速 -10%',
-          pos: '当前每 1.0 活跃体积提供 +28% 全局伤害（软上限 +220%），且立刻获得 +0.35 体积。',
+          pos: '当前每 1.0 活跃体积提供 +28% 全局伤害（软上限 +350%），且立刻获得 +0.35 体积。',
           neg: '排异代价：基础移动速度 -10%，更依赖 Shift 化滩与 Q 键扑砸走位。',
           synergyWith: ['digest_regen', 'abyss_maw', 'spring_coil'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) {
             b.volumeDmgPerUnit += 0.28;
             b.moveSpeedMult = Math.max(0.72, b.moveSpeedMult - 0.10);
             b.curseCount += 1;
-            player.extraVolume = Math.min(2.6, player.extraVolume + 0.35);
+            player.extraVolume = Math.min(3.2, player.extraVolume + 0.35);
           }
         },
         {
@@ -1726,7 +1842,7 @@
           pos: '甩胶射速 +45%（溢出转子弹伤）、子弹直伤 +25%、黏液上限 +4 团！',
           neg: '排异代价：外放质量消耗提高 45%，狂甩时本体会迅速缩水，必须勤按 E 回抽。',
           synergyWith: ['dense_gel', 'heavy_split', 'siphon_recall', 'rapid_gland'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) {
             addFireRateWithOverflow(b, 0.45);
             b.castDmgPct += 0.25;
@@ -1742,7 +1858,7 @@
           pos: '所有回抽伤害 +50%（加算），且回抽命中的敌人会被龙血灼烧（每秒 22 伤，持续 3 秒）。',
           neg: '排异代价：最大生命上限 -18%，高风险玻璃大炮构筑。',
           synergyWith: ['violent_snap', 'garrote_master', 'rip_nova', 'siphon_recall'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) {
             b.recallDmgPct += 0.50;
             b.recallBurnDps += 22;
@@ -1759,7 +1875,7 @@
           pos: 'Shift 化滩冷却 -25%、穿敌伤害 +120% 且一次穿过直接挂上 2 团黏液！',
           neg: '排异代价：受到敌人攻击时承受伤害 +15%。',
           synergyWith: ['rip_nova', 'garrote_master', 'blob_capacity'],
-          maxStacks: 2,
+          maxStacks: 3,
           apply(b) {
             b.puddleCdReduction += 0.25;
             b.puddleDmgBonus += 1.20;
@@ -1869,6 +1985,7 @@
       let recallShredHitstopDone = false;
       let pausedForDraft = false;
       let deathModalShown = false;
+      let summaryMode = 'death';
       let deathOverlayTimer = 0;
       let runKills = 0;
       const MAX_DRAFT_REROLLS = 5;
@@ -1991,9 +2108,9 @@
       }
       function getGlobalDamageMult() {
         const rawBonus = Math.max(0, getActiveBodyVolume() * build.volumeDmgPerUnit);
-        const softCapped = rawBonus <= 1.2
+        const softCapped = rawBonus <= 1.8
           ? rawBonus
-          : 1.2 + (rawBonus - 1.2) / (1.0 + 0.55 * (rawBonus - 1.2));
+          : 1.8 + (rawBonus - 1.8) / (1.0 + 0.40 * (rawBonus - 1.8));
         return 1.0 + Math.min(STAT_CAPS.maxGlobalVolBonus, softCapped);
       }
       function getBulletDamage(isHeavy, isSplit = false, bounceCount = 0) {
@@ -2003,9 +2120,9 @@
         return Math.max(1, Math.round(flatScaled * pctMult));
       }
       function getRecallHitScale(hitIndex) {
-        if (hitIndex <= 3) return 1.0;
-        if (hitIndex <= 6) return 0.70;
-        return Math.max(0.35, 0.48 - (hitIndex - 7) * 0.02);
+        if (hitIndex <= 4) return 1.0;
+        if (hitIndex <= 8) return 0.72;
+        return Math.max(0.42, 0.55 - (hitIndex - 9) * 0.015);
       }
       function rollCrit() {
         const isCrit = Math.random() < build.critChance;
@@ -2309,14 +2426,105 @@
         }
       }
 
-      function openDeathModal() {
+      function openSummaryModal(mode = 'death') {
+        const isManual = mode === 'manual' && !player.dead;
+        summaryMode = isManual ? 'manual' : 'death';
         deathModalShown = true;
+
+        // Clear held combat inputs so pausing/settling never leaves stuck firing or charge
+        mouse.leftDown = false;
+        mouse.rightDown = false;
+        lungeCharging = false;
+        lungeHoldTime = 0;
+        player.puddleHeld = false;
+        for (const k in keys) keys[k] = false;
+
+        recomputeBuildDerived(build);
+
+        const cardEl = document.getElementById('summaryCard');
+        cardEl.classList.toggle('is-manual', isManual);
+        document.getElementById('summaryTitle').textContent = isManual
+          ? '本局结算 · 构筑与属性总览'
+          : '凝胶溃散 · 挑战结束';
+        document.getElementById('summarySub').textContent = isManual
+          ? '随时查看当前完整属性与全部已获取词条（按 Esc 继续战斗 / R 重新开局）'
+          : '按 Enter / R 快速重新开局，或保留当前构筑复活重打本房';
+
+        const btnResume = document.getElementById('btnSummaryResume');
+        const btnRestart = document.getElementById('btnDeathRestart');
+        const btnRevive = document.getElementById('btnDeathRevive');
+        btnResume.classList.toggle('hidden', !isManual);
+        btnRevive.classList.toggle('hidden', isManual);
+        btnRestart.className = isManual ? 'btn' : 'btn btn-primary';
+
+        // 4 top KPI cards
         document.getElementById('deathRoom').textContent = `第 ${currentRoom} 房`;
         document.getElementById('deathKills').textContent = `${runKills}`;
         document.getElementById('deathBestRecall').textContent = `${bestRecallDmg}`;
+        document.getElementById('deathBuildVol').textContent = `${player.gold} 金 · ${getBaseTotalVolume().toFixed(2)}`;
+
+        // Full combat attributes grid
+        document.getElementById('summaryHpLine').textContent = `HP ${Math.round(player.hp)} / ${player.maxHp}`;
+        const lightDmg = getBulletDamage(false, false, 0);
+        const heavyDmg = getBulletDamage(true, build.heavySplitCount > 1, 0);
+        const fireCapTag = build.fireRateMult >= STAT_CAPS.fireRateMult - 0.001 ? ' MAX' : '';
+        const mimicLabel = config.mimic === 'pickaxe' ? '矿镐锁镰'
+          : config.mimic === 'spines' ? '晶虫海胆'
+          : '裸态纯流体';
+        const attrRows = [
+          { k: '子弹直伤', v: `${lightDmg}~${heavyDmg}`, cls: 'c-cyan' },
+          { k: '暴击率 / 暴伤', v: `${Math.round(build.critChance * 100)}% / ${Math.round(build.critDmgMult * 100)}%`, cls: 'c-amber' },
+          { k: '甩胶射速', v: `${build.fireRateMult.toFixed(2)}x${fireCapTag}`, cls: 'c-cyan' },
+          { k: '黏液上限', v: `${build.maxBlobs} 团`, cls: 'c-green' },
+          { k: '分裂 / 弹跳', v: `${build.heavySplitCount} 团 / ${build.projBounces} 跳`, cls: 'c-purple' },
+          { k: '回抽倍率 / 速', v: `${build.recallDmgMult.toFixed(2)}x / ${build.recallSpeedMult.toFixed(2)}x`, cls: 'c-rose' },
+          { k: '绞杀 / 回抽CD', v: `≥${build.shredThreshold}条 / -${Math.round((1 - build.recallCdMult) * 100)}%`, cls: 'c-rose' },
+          { k: '全局增伤 / 承伤', v: `${getGlobalDamageMult().toFixed(2)}x / ${Math.round(build.dmgTakenMult * 100)}%`, cls: 'c-amber' },
+          { k: '半拟态内核', v: mimicLabel, cls: 'c-green' }
+        ];
+        document.getElementById('summaryAttrs').innerHTML = attrRows.map(a =>
+          `<div class="summary-attr"><span class="summary-attr-k">${a.k}</span><span class="summary-attr-v mono ${a.cls}">${a.v}</span></div>`
+        ).join('');
+
+        // Full acquired affixes list
         const totalStacks = build.owned.reduce((acc, o) => acc + o.stacks, 0);
-        document.getElementById('deathBuildVol').textContent = `${totalStacks} 词条 · ${getBaseTotalVolume().toFixed(2)}`;
+        document.getElementById('summaryAffixCount').textContent = `${build.owned.length} 项 · ${totalStacks} 层`;
+        const affixesEl = document.getElementById('summaryAffixes');
+        if (build.owned.length === 0) {
+          affixesEl.innerHTML = '<div class="summary-empty">本局尚未获取任何构筑词条（清完房间或点上方「立即三选一」可获取）</div>';
+        } else {
+          const allDefs = [...UPGRADE_POOL, ...FALLBACK_UPGRADES];
+          affixesEl.innerHTML = build.owned.map(o => {
+            const def = allDefs.find(u => u.id === o.id);
+            const tierCls = (o.curse || (def && def.tier === 'epic')) ? 'tier-epic'
+              : (def && def.tier === 'rare') ? 'tier-rare'
+              : '';
+            const descText = def
+              ? (def.shortNeg ? `${def.short} · ${def.shortNeg}` : def.short)
+              : '已生效构筑词条';
+            return `
+              <div class="summary-affix-item ${tierCls}">
+                <div class="summary-affix-head">
+                  <span>${o.name}</span>
+                  <span class="mono">×${o.stacks}</span>
+                </div>
+                <div class="summary-affix-desc">${descText}</div>
+              </div>
+            `;
+          }).join('');
+        }
+
         document.getElementById('deathModal').classList.remove('hidden');
+      }
+
+      function closeSummaryModal() {
+        if (player.dead) return;
+        deathModalShown = false;
+        document.getElementById('deathModal').classList.add('hidden');
+      }
+
+      function openDeathModal() {
+        openSummaryModal('death');
       }
 
       function reviveCurrentRoom() {
@@ -4091,6 +4299,7 @@
         }
 
         const stateLabel = player.dead ? '凝胶溃散'
+          : (deathModalShown && summaryMode === 'manual') ? '本局结算'
           : pausedForDraft ? '三选一构筑'
           : player.state === 'Puddle' ? '化滩无敌'
           : player.state === 'Lunge' ? '蓄压扑砸'
@@ -4213,7 +4422,7 @@
       viewportBox.addEventListener('pointerenter', () => { mouse.inside = true; });
       viewportBox.addEventListener('pointerleave', () => { mouse.inside = false; });
       canvas.addEventListener('pointerdown', (e) => {
-        if (pausedForDraft || player.dead) return;
+        if (pausedForDraft || player.dead || deathModalShown) return;
         updateMousePos(e);
         if (e.button === 0) {
           mouse.leftDown = true;
@@ -4256,10 +4465,22 @@
 
       window.addEventListener('keydown', (e) => {
         if (deathModalShown) {
-          if (e.code === 'KeyR' || e.code === 'Enter') resetAll();
+          if (e.code === 'Escape' && summaryMode === 'manual') {
+            e.preventDefault();
+            closeSummaryModal();
+          } else if (e.code === 'KeyR') {
+            resetAll();
+          } else if (e.code === 'Enter' && summaryMode === 'death') {
+            resetAll();
+          }
           return;
         }
         if (player.dead) return;
+        if (e.code === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          openSummaryModal('manual');
+          return;
+        }
         if (pausedForDraft) {
           if (e.code === 'Digit1') selectDraftChoice(0);
           else if (e.code === 'Digit2') selectDraftChoice(1);
@@ -4313,13 +4534,29 @@
       });
 
       document.getElementById('btnDraftNow').addEventListener('click', () => {
-        if (!player.dead) openDraftModal(false);
+        if (player.dead) return;
+        if (deathModalShown && summaryMode === 'manual') closeSummaryModal();
+        openDraftModal(false);
       });
       document.getElementById('btnNextWave').addEventListener('click', () => {
         if (player.dead) { reviveCurrentRoom(); return; }
+        if (deathModalShown && summaryMode === 'manual') closeSummaryModal();
         if (pausedForDraft) closeDraftModal(false);
         currentRoom += 1;
         spawnRoomWave(currentRoom);
+      });
+      document.getElementById('btnSettleNow').addEventListener('click', () => {
+        if (deathModalShown && summaryMode === 'manual') {
+          closeSummaryModal();
+        } else if (player.dead) {
+          openSummaryModal('death');
+        } else {
+          openSummaryModal('manual');
+        }
+      });
+      document.getElementById('btnSummaryResume').addEventListener('click', closeSummaryModal);
+      document.getElementById('deathModal').addEventListener('click', (e) => {
+        if (e.target === e.currentTarget && summaryMode === 'manual') closeSummaryModal();
       });
       document.getElementById('btnDeathRestart').addEventListener('click', resetAll);
       document.getElementById('btnDeathRevive').addEventListener('click', reviveCurrentRoom);
