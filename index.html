@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slime Knight · 方案 A 灵动控场战斗原型 V2</title>
+  <title>Slime Knight · 方案 A 肉鸽构筑试玩版 V3</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     body {
@@ -27,12 +27,12 @@
     }
 
     .wrap {
-      max-width: 1220px;
+      max-width: 1260px;
       margin: 0 auto;
-      padding: 14px 16px 20px;
+      padding: 12px 16px 20px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
 
     /* Header */
@@ -59,7 +59,7 @@
     .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 7px;
       align-items: center;
     }
 
@@ -89,18 +89,24 @@
       background: var(--sk-primary);
       opacity: 0.9;
     }
+    .btn-accent {
+      background: rgba(139, 92, 246, 0.22);
+      border-color: rgba(167, 139, 250, 0.45);
+      color: #ddd6fe;
+    }
+    .btn-accent:hover {
+      background: rgba(139, 92, 246, 0.34);
+    }
 
     /* Main Grid */
     .grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 272px;
+      grid-template-columns: minmax(0, 1fr) 290px;
       gap: 12px;
       align-items: start;
     }
-    @media (max-width: 960px) {
-      .grid {
-        grid-template-columns: minmax(0, 1fr);
-      }
+    @media (max-width: 980px) {
+      .grid { grid-template-columns: minmax(0, 1fr); }
     }
 
     .stage-col {
@@ -116,7 +122,7 @@
       overflow: hidden;
       border: 1px solid var(--sk-border);
       background: #0b0c10;
-      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.38);
     }
     canvas {
       display: block;
@@ -134,7 +140,7 @@
       pointer-events: none;
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 7px;
       font-size: 12px;
     }
     .hud-tl { top: 10px; left: 10px; }
@@ -149,42 +155,151 @@
     .pill {
       padding: 4px 10px;
       border-radius: 8px;
-      background: rgba(8, 10, 14, 0.62);
+      background: rgba(8, 10, 14, 0.66);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
       border: 1px solid rgba(255, 255, 255, 0.14);
       color: rgba(255, 255, 255, 0.92);
       font-variant-numeric: tabular-nums;
     }
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    .sep { color: rgba(255, 255, 255, 0.35); margin: 0 5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sep { color: rgba(255, 255, 255, 0.32); margin: 0 5px; }
     .c-cyan { color: #67e8f9; font-weight: 600; }
     .c-amber { color: #fcd34d; font-weight: 600; }
     .c-green { color: #6ee7b7; font-weight: 600; }
     .c-rose { color: #fda4af; font-weight: 600; }
+    .c-purple { color: #d8b4fe; font-weight: 600; }
     .hidden { display: none !important; }
+
+    /* Roguelite 3-Choice Modal Overlay inside Viewport */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 10, 15, 0.80);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 20;
+    }
+    .modal-head {
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .modal-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #fff;
+      margin: 0;
+    }
+    .modal-sub {
+      font-size: 12px;
+      color: var(--sk-muted);
+      margin-top: 4px;
+    }
+    .choice-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      width: 100%;
+      max-width: 780px;
+    }
+    @media (max-width: 700px) {
+      .choice-grid { grid-template-columns: 1fr; }
+    }
+    .upgrade-card {
+      appearance: none;
+      text-align: left;
+      background: linear-gradient(160deg, #1b2030 0%, #12151f 100%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 14px;
+      color: var(--sk-text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+    }
+    .upgrade-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--sk-primary);
+      box-shadow: 0 10px 26px rgba(245, 158, 11, 0.18);
+    }
+    .upgrade-card.curse {
+      border-color: rgba(244, 63, 94, 0.45);
+      background: linear-gradient(160deg, #281620 0%, #141118 100%);
+    }
+    .upgrade-card.curse:hover {
+      border-color: #fb7185;
+      box-shadow: 0 10px 26px rgba(244, 63, 94, 0.25);
+    }
+    .tag-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .cat-tag {
+      padding: 2px 7px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cat-cast { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .cat-recall { background: rgba(244, 63, 94, 0.20); color: #fda4af; }
+    .cat-lunge { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    .cat-reject { background: rgba(168, 85, 247, 0.24); color: #e9d5ff; }
+    .up-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .up-pos {
+      font-size: 12px;
+      color: #d1fae5;
+      line-height: 1.45;
+    }
+    .up-neg {
+      font-size: 12px;
+      color: #fda4af;
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.25);
+      border-radius: 6px;
+      padding: 5px 7px;
+      line-height: 1.4;
+    }
+    .modal-footer {
+      margin-top: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--sk-muted);
+    }
 
     /* Controls Strip */
     .card {
       background: var(--sk-card);
       border: 1px solid var(--sk-border);
       border-radius: 12px;
-      padding: 12px;
+      padding: 11px 12px;
     }
     .controls-strip {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 16px;
+      gap: 8px 14px;
       align-items: center;
       font-size: 12px;
-      padding: 10px 12px;
     }
     .ctrl-item {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       color: var(--sk-muted);
     }
     .kbd {
@@ -216,10 +331,46 @@
       font-weight: 600;
       margin-bottom: 8px;
     }
-    .sec-sub {
+    .sec-sub { font-size: 12px; font-weight: 400; color: var(--sk-muted); }
+
+    /* Live Build Stats Grid */
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
       font-size: 12px;
-      font-weight: 400;
-      color: var(--sk-muted);
+    }
+    .stat-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--sk-border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .stat-k { color: var(--sk-muted); font-size: 12px; }
+    .stat-v { font-weight: 650; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+    /* Owned Build Chips */
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .build-chip {
+      font-size: 12px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--sk-border);
+      background: var(--sk-card-2);
+      color: var(--sk-text);
+    }
+    .build-chip.curse {
+      border-color: rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+      background: rgba(244, 63, 94, 0.10);
     }
 
     .opt-list {
@@ -227,22 +378,16 @@
       grid-template-columns: 1fr;
       gap: 6px;
     }
-    @media (max-width: 960px) {
-      .opt-list {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
+    .opt-list-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
     }
-    @media (max-width: 560px) {
-      .opt-list {
-        grid-template-columns: 1fr;
-      }
-    }
-
     .opt-btn {
       appearance: none;
       width: 100%;
       text-align: left;
-      padding: 7px 10px;
+      padding: 6px 9px;
       border-radius: 8px;
       border: 1px solid var(--sk-border);
       background: transparent;
@@ -251,7 +396,7 @@
       cursor: pointer;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       transition: background 0.15s, border-color 0.15s;
     }
     .opt-btn:hover { background: rgba(255, 255, 255, 0.04); }
@@ -264,66 +409,35 @@
       align-items: flex-start;
       gap: 2px;
     }
-    .opt-desc {
-      color: var(--sk-muted);
-      font-size: 12px;
-    }
+    .opt-desc { color: var(--sk-muted); font-size: 12px; }
     .swatch {
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       flex-shrink: 0;
     }
 
-    /* Sliders */
-    .slider-group {
+    .toggle-list {
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 7px;
       font-size: 12px;
-    }
-    .slider-row {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .slider-label {
-      display: flex;
-      justify-content: space-between;
-      color: var(--sk-muted);
-    }
-    .slider-val {
-      color: var(--sk-text);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--sk-primary);
-      margin: 0;
-      cursor: pointer;
     }
     .toggle-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-top: 8px;
-      border-top: 1px solid var(--sk-border);
+      gap: 8px;
       color: var(--sk-muted);
       cursor: pointer;
     }
+    .toggle-row strong { color: var(--sk-text); font-weight: 500; }
     input[type="checkbox"] {
       accent-color: var(--sk-primary);
       cursor: pointer;
+      width: 15px;
+      height: 15px;
     }
-
-    .notes {
-      font-size: 12px;
-      color: var(--sk-muted);
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .notes strong { color: var(--sk-text); font-weight: 600; }
   </style>
 </head>
 <body>
@@ -331,34 +445,37 @@
     <!-- Header -->
     <div class="header">
       <div>
-        <h1 class="title">Slime Knight · 方案 A「灵动控场流」战斗原型 V2</h1>
-        <p class="subtitle">左键按住连射三段甩胶 · 右键蓄压扑砸吞噬 · Shift 化滩穿敌 · E 全图拉丝暴力回抽 · 零外链独立版</p>
+        <h1 class="title">Slime Knight · 方案 A 肉鸽构筑试玩版 V3</h1>
+        <p class="subtitle">清场三选一 Build 构筑（射速/上限/分裂/回抽/扑砸/排异代价） · 新增 Q 键零干扰扑砸（防 Chrome 右键手势插件冲突）</p>
       </div>
       <div class="toolbar">
-        <button id="btnSpawnWave" class="btn btn-primary">刷新敌群</button>
-        <button id="btnSpawnGolem" class="btn">+ 召唤魔像</button>
+        <button id="btnDraftNow" class="btn btn-accent">✦ 立即三选一 Build</button>
+        <button id="btnNextWave" class="btn btn-primary">下一波敌群</button>
         <button id="btnToggleAI" class="btn">敌人AI: 开启</button>
-        <button id="btnReset" class="btn">重置状态</button>
+        <button id="btnReset" class="btn">重新开局</button>
       </div>
     </div>
 
-    <!-- Main Content -->
+    <!-- Main Layout -->
     <div class="grid">
       <!-- Arena Column -->
       <div class="stage-col">
-        <div class="viewport">
+        <div class="viewport" id="viewportBox">
           <canvas id="arena"></canvas>
 
           <div class="hud-tl">
             <div class="pill mono">
-              体积 <span id="hudVolume" class="c-cyan">1.10</span>
+              第 <span id="hudRoom" class="c-purple">1</span> 房
               <span class="sep">|</span>
-              外放 <span id="hudBlobs" class="c-amber">0</span>/<span id="hudMaxBlobs">10</span>
+              剩余敌人 <span id="hudEnemies" class="c-rose">0</span>
             </div>
             <div class="pill mono">
-              生命 <span id="hudHp" class="c-green">100</span>
+              体积 <span id="hudVolume" class="c-cyan">1.10</span>
               <span class="sep">|</span>
-              最高回流 <span id="hudBestRecall" class="c-rose">0</span>
+              外放 <span id="hudBlobs" class="c-amber">0</span>/<span id="hudMaxBlobs">8</span>
+            </div>
+            <div class="pill mono">
+              生命 <span id="hudHp" class="c-green">100</span>/<span id="hudMaxHp">100</span>
             </div>
           </div>
 
@@ -369,44 +486,90 @@
 
           <div class="hud-bottom">
             <div class="pill">
-              推荐连段：<span class="c-amber">按住左键连甩</span> → <span class="c-cyan">Shift 穿敌绕后</span> → <span class="c-rose">E 暴力抽丝</span> → <span class="c-green">右键扑砸吞噬</span>
+              <span class="c-amber">按住左键</span>连射 · <span class="c-green">Q 键</span>(防插件冲突)/右键 蓄压扑砸 · <span class="c-cyan">Shift</span> 化滩 · <span class="c-rose">E</span> 抽丝收割
             </div>
             <div id="hudComboBanner" class="pill mono hidden"></div>
+          </div>
+
+          <!-- Roguelite 3-Choice Modal -->
+          <div id="upgradeModal" class="modal-overlay hidden">
+            <div class="modal-head">
+              <h2 class="modal-title" id="modalTitle">房间清空 · 选择吞噬进化晶核</h2>
+              <div class="modal-sub" id="modalSub">点击下方任意一张词条加入本次构筑（也可用数字键 1 / 2 / 3 快选）</div>
+            </div>
+            <div id="choiceGrid" class="choice-grid"></div>
+            <div class="modal-footer">
+              <button id="btnReroll" class="btn">刷新词条</button>
+              <button id="btnSkipDraft" class="btn">跳过并恢复 18 生命</button>
+            </div>
           </div>
         </div>
 
         <!-- Controls Legend -->
         <div class="card controls-strip">
           <span class="ctrl-item"><span class="kbd">WASD</span>移动</span>
-          <span class="ctrl-item"><span class="kbd">左键点按/长按</span>三段高压甩胶（零延迟连射）</span>
-          <span class="ctrl-item"><span class="kbd">右键点按/蓄力</span>蓄压扑砸（吞噬残血/晶核）</span>
-          <span class="ctrl-item"><span class="kbd">Shift</span>化滩穿敌留胶（滑行中左键=破滩液锥）</span>
-          <span class="ctrl-item"><span class="kbd">E</span>暴力抽丝回流（撕脱/绞杀破甲）</span>
-          <span class="ctrl-item"><span class="kbd">Space</span>跳跃（落地震散地雾）</span>
+          <span class="ctrl-item"><span class="kbd">左键按住</span>零延迟三段连射</span>
+          <span class="ctrl-item"><span class="kbd">Q</span>(推荐) / <span class="kbd">右键</span>蓄压扑砸吞噬</span>
+          <span class="ctrl-item"><span class="kbd">Shift</span>化滩穿敌（中按左键=破滩液锥）</span>
+          <span class="ctrl-item"><span class="kbd">E</span>暴力抽丝回流</span>
+          <span class="ctrl-item"><span class="kbd">Space</span>跳跃推雾</span>
         </div>
       </div>
 
       <!-- Sidebar -->
       <div class="sidebar">
-        <!-- Color Presets -->
+        <!-- Live Roguelite Build Stats -->
         <div class="card">
           <div class="sec-head">
-            <span>光学配色预设</span>
-            <span class="sec-sub">对齐 UE 工程</span>
+            <span>当前肉鸽 Build 属性</span>
+            <span id="hudBestRecall" class="sec-sub mono">最高回流: 0</span>
           </div>
-          <div class="opt-list">
-            <button data-preset="amber" class="opt-btn preset-btn">
-              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #ffe69a, #f97316 65%, #9a3412);"></span>
-              <span>龙血琥珀琉璃</span>
-            </button>
-            <button data-preset="aqua" class="opt-btn preset-btn">
-              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #ccfbf1, #14b8a6 65%, #0f766e);"></span>
-              <span>冰泉水琉璃</span>
-            </button>
-            <button data-preset="emerald" class="opt-btn preset-btn">
-              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #d9f99d, #10b981 65%, #065f46);"></span>
-              <span>深翠玉琉璃</span>
-            </button>
+          <div class="stat-grid">
+            <div class="stat-box">
+              <span class="stat-k">甩胶射速</span>
+              <span id="stFireRate" class="stat-v c-amber">1.00x</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">最大黏液上限</span>
+              <span id="stMaxBlobs" class="stat-v c-cyan">8 团</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">第3段分裂 / 弹跳</span>
+              <span id="stSplitBounce" class="stat-v">1 团 / 0 跳</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">回抽倍率 / 绞杀</span>
+              <span id="stRecallStat" class="stat-v c-rose">1.00x / ≥3条</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">全局伤害倍率</span>
+              <span id="stDmgMult" class="stat-v c-green">1.00x</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">排异词条数</span>
+              <span id="stCurseCount" class="stat-v c-purple">0 个</span>
+            </div>
+          </div>
+          <div id="ownedChips" class="chip-wrap">
+            <span class="sec-sub">尚未获取词条（清完本房或点上方「立即三选一」）</span>
+          </div>
+        </div>
+
+        <!-- Chrome Right-Click Fix & Settings -->
+        <div class="card">
+          <div class="sec-head">
+            <span>Chrome 手势插件防冲突</span>
+            <span class="sec-sub">推荐用 Q 键扑砸</span>
+          </div>
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <span><strong>禁用右键扑砸</strong>（纯用 Q 键，彻底防右键手势插件误触）</span>
+              <input id="chkDisableRmb" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>交互式地雾尾流（离屏缓存）</span>
+              <input id="chkMist" type="checkbox" checked />
+            </label>
           </div>
         </div>
 
@@ -414,12 +577,12 @@
         <div class="card">
           <div class="sec-head">
             <span>半拟态体内内核</span>
-            <span class="sec-sub">悬浮可见</span>
+            <span class="sec-sub">可与 Build 联动</span>
           </div>
           <div class="opt-list">
             <button data-mimic="pure" class="opt-btn stack mimic-btn">
               <div><strong>裸态纯流体</strong></div>
-              <div class="opt-desc">高频连射甩胶 + 抽丝撕裂</div>
+              <div class="opt-desc">高速连射甩胶 + 抽丝撕裂</div>
             </button>
             <button data-mimic="pickaxe" class="opt-btn stack mimic-btn">
               <div><strong>矿镐断刃（锁镰）</strong></div>
@@ -432,55 +595,26 @@
           </div>
         </div>
 
-        <!-- Live Feel Sliders -->
+        <!-- Optical Presets -->
         <div class="card">
-          <div class="sec-head"><span>实时手感调参</span></div>
-          <div class="slider-group">
-            <label class="slider-row">
-              <div class="slider-label">
-                <span>初始体积 (0.5–3.0)</span>
-                <span id="valVol" class="slider-val">1.10</span>
-              </div>
-              <input id="slVol" type="range" min="0.5" max="3.0" step="0.1" value="1.1" />
-            </label>
-
-            <label class="slider-row">
-              <div class="slider-label">
-                <span>连射甩胶速度</span>
-                <span id="valProjSpd" class="slider-val">920</span>
-              </div>
-              <input id="slProjSpd" type="range" min="550" max="1350" step="20" value="920" />
-            </label>
-
-            <label class="slider-row">
-              <div class="slider-label">
-                <span>回流抽丝速度</span>
-                <span id="valRecallSpd" class="slider-val">1480</span>
-              </div>
-              <input id="slRecallSpd" type="range" min="800" max="2200" step="50" value="1480" />
-            </label>
-
-            <label class="slider-row">
-              <div class="slider-label">
-                <span>场上最大黏液数</span>
-                <span id="valMaxBlobs" class="slider-val">10</span>
-              </div>
-              <input id="slMaxBlobs" type="range" min="5" max="18" step="1" value="10" />
-            </label>
-
-            <label class="toggle-row">
-              <span>交互式地雾尾流（离屏加速）</span>
-              <input id="chkMist" type="checkbox" checked />
-            </label>
+          <div class="sec-head">
+            <span>光学配色预设</span>
+            <span class="sec-sub">对齐 UE 工程</span>
           </div>
-        </div>
-
-        <!-- Notes -->
-        <div class="card notes">
-          <div><strong>V2 键位手感要点</strong></div>
-          <div>• <strong>左键零延迟连发</strong>：按住自动循环 轻→轻→重甩，走位时可全程按住倾泻火力。</div>
-          <div>• <strong>右键扑砸独立</strong>：轻点短距快扑，长按蓄满力可远距重砸并直接吞噬绿血晶虫。</div>
-          <div>• <strong>E 键收割闭环</strong>：单次回流有 ≥3 团黏液穿透/撕脱同一目标时触发「绞杀破甲」。</div>
+          <div class="opt-list-3">
+            <button data-preset="amber" class="opt-btn preset-btn" style="justify-content:center;">
+              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #ffe69a, #f97316 65%, #9a3412);"></span>
+              <span>琥珀</span>
+            </button>
+            <button data-preset="aqua" class="opt-btn preset-btn" style="justify-content:center;">
+              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #ccfbf1, #14b8a6 65%, #0f766e);"></span>
+              <span>冰泉</span>
+            </button>
+            <button data-preset="emerald" class="opt-btn preset-btn" style="justify-content:center;">
+              <span class="swatch" style="background: radial-gradient(circle at 35% 35%, #d9f99d, #10b981 65%, #065f46);"></span>
+              <span>翠玉</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -489,6 +623,7 @@
   <script>
     (() => {
       const canvas = document.getElementById('arena');
+      const viewportBox = document.getElementById('viewportBox');
       const ctx = canvas.getContext('2d');
 
       const WORLD_W = 1200;
@@ -504,7 +639,40 @@
       resizeCanvas();
       window.addEventListener('resize', resizeCanvas);
 
-      // Pre-rendered offscreen soft mist sprite (eliminates 700+ radialGradient allocations per frame!)
+      // --- AGGRESSIVE RIGHT-CLICK SUPPRESSION (Capture Phase on window + canvas) ---
+      // Stops browser context menu and extensions that respect defaultPrevented.
+      // For Chrome mouse-gesture extensions running in isolated worlds, Q key is also bound as zero-interference Hydro-Lunge.
+      function isInsideArena(target) {
+        return target === canvas || (viewportBox && viewportBox.contains(target));
+      }
+      window.addEventListener('contextmenu', (e) => {
+        if (isInsideArena(e.target) || mouse.rightDown) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return false;
+        }
+      }, true);
+      window.addEventListener('auxclick', (e) => {
+        if (e.button === 2 && isInsideArena(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+      window.addEventListener('mousedown', (e) => {
+        if (e.button === 2 && isInsideArena(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+      window.addEventListener('mouseup', (e) => {
+        if (e.button === 2 && (isInsideArena(e.target) || mouse.rightDown)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
+
+      // Offscreen cached soft mist sprite
       const mistSprite = document.createElement('canvas');
       mistSprite.width = 128;
       mistSprite.height = 128;
@@ -518,7 +686,7 @@
         mctx.fillRect(0, 0, 128, 128);
       }
 
-      // Pre-rendered static floor canvas for ultra-low per-frame draw cost
+      // Offscreen cached floor
       const floorCache = document.createElement('canvas');
       floorCache.width = WORLD_W;
       floorCache.height = WORLD_H;
@@ -535,12 +703,8 @@
         fctx.lineWidth = 1;
         const tile = 60;
         fctx.beginPath();
-        for (let x = tile; x < WORLD_W; x += tile) {
-          fctx.moveTo(x, 0); fctx.lineTo(x, WORLD_H);
-        }
-        for (let y = tile; y < WORLD_H; y += tile) {
-          fctx.moveTo(0, y); fctx.lineTo(WORLD_W, y);
-        }
+        for (let x = tile; x < WORLD_W; x += tile) { fctx.moveTo(x, 0); fctx.lineTo(x, WORLD_H); }
+        for (let y = tile; y < WORLD_H; y += tile) { fctx.moveTo(0, y); fctx.lineTo(WORLD_W, y); }
         fctx.stroke();
 
         fctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -548,41 +712,192 @@
         fctx.strokeRect(18, 18, WORLD_W - 36, WORLD_H - 36);
       }
 
-      // Color Presets matching USlimeVolumeComponent
       const PRESETS = {
-        amber: {
-          gel: [245, 118, 28],
-          core: [255, 224, 130],
-          deep: [130, 26, 8],
-          rim: [255, 242, 198],
-          caustic: 'rgba(255, 168, 58, 0.36)'
-        },
-        aqua: {
-          gel: [20, 218, 206],
-          core: [185, 255, 248],
-          deep: [8, 92, 108],
-          rim: [230, 255, 255],
-          caustic: 'rgba(72, 245, 232, 0.34)'
-        },
-        emerald: {
-          gel: [28, 196, 116],
-          core: [195, 255, 175],
-          deep: [8, 86, 52],
-          rim: [228, 255, 224],
-          caustic: 'rgba(75, 240, 148, 0.33)'
-        }
+        amber: { gel: [245, 118, 28], core: [255, 224, 130], deep: [130, 26, 8], rim: [255, 242, 198], caustic: 'rgba(255, 168, 58, 0.36)' },
+        aqua: { gel: [20, 218, 206], core: [185, 255, 248], deep: [8, 92, 108], rim: [230, 255, 255], caustic: 'rgba(72, 245, 232, 0.34)' },
+        emerald: { gel: [28, 196, 116], core: [195, 255, 175], deep: [8, 86, 52], rim: [228, 255, 224], caustic: 'rgba(75, 240, 148, 0.33)' }
       };
 
       const config = {
         presetKey: 'amber',
         mimic: 'pure',
-        baseVolume: 1.1,
-        projSpeed: 920,
-        recallSpeed: 1480,
-        maxBlobs: 10,
         mistEnabled: true,
-        aiEnabled: true
+        aiEnabled: true,
+        disableRmb: false
       };
+
+      // --- ROGUELITE BUILD STATS & UPGRADE CATALOG ---
+      function createBaseBuild() {
+        return {
+          fireRateMult: 1.0,       // Faster attack cadence
+          projSpeedMult: 1.0,
+          projRangeMult: 1.0,
+          maxBlobs: 8,             // Starts modest so Roguelite scaling feels awesome!
+          heavySplitCount: 1,      // 1 -> 3 -> 5
+          projBounces: 0,
+          massCostMult: 1.0,
+
+          recallSpeedMult: 1.0,
+          recallDmgMult: 1.0,
+          shredThreshold: 3,       // 3 -> 2
+          shredBonusMult: 1.6,
+          recallStunSec: 0.0,
+          recallHealPerBlob: 0,
+          recallCdMult: 1.0,
+          ripExplodeRadius: 0,
+          recallBurnDps: 0,
+
+          lungeChargeMult: 1.0,
+          lungeCdMult: 1.0,
+          lungeRadiusMult: 1.0,
+          devourThresholdBonus: 0,
+          devourCanEatGolem: false,
+          devourHealBonus: 0,
+          devourVolMult: 1.0,
+          lungeRingBlobs: 0,
+
+          puddleCdMult: 1.0,
+          puddleDmgMult: 1.0,
+          puddleDoubleCoat: false,
+
+          volumeDmgPerUnit: 0.0,   // Rejection curse: huge damage scaling with volume
+          moveSpeedMult: 1.0,
+          maxHpMult: 1.0,
+          dmgTakenMult: 1.0,
+          curseCount: 0,
+          owned: [] // { id, name, curse, stacks }
+        };
+      }
+
+      let build = createBaseBuild();
+
+      const UPGRADE_POOL = [
+        // 1. 射速与上限类
+        {
+          id: 'rapid_gland', cat: 'cast', catLabel: '射速 / 上限', name: '高压喷腺',
+          pos: '甩胶射速 +28%，连射节奏大幅提速。',
+          apply(b) { b.fireRateMult *= 1.28; }
+        },
+        {
+          id: 'blob_capacity', cat: 'cast', catLabel: '射速 / 上限', name: '扩容质囊',
+          pos: '场上最大外放黏液数 +4 团，可铺设更密集的回抽网。',
+          apply(b) { b.maxBlobs += 4; }
+        },
+        {
+          id: 'heavy_split', cat: 'cast', catLabel: '射速 / 上限', name: '三段裂变',
+          pos: '连射第 3 段重甩额外分裂出 +2 团黏液（每团皆可粘敌并参与回抽）。',
+          apply(b) { b.heavySplitCount += 2; }
+        },
+        {
+          id: 'ricochet_glob', cat: 'cast', catLabel: '射速 / 上限', name: '弹射胶核',
+          pos: '甩出的黏液命中敌人后会向附近目标额外弹跳 +1 次，同时挂上两处黏液。',
+          apply(b) { b.projBounces += 1; }
+        },
+        {
+          id: 'jet_stream', cat: 'cast', catLabel: '射速 / 上限', name: '高速射流',
+          pos: '甩胶弹道速度 +35%、射程 +22%，更容易远距拉扯风筝。',
+          apply(b) { b.projSpeedMult *= 1.35; b.projRangeMult *= 1.22; }
+        },
+
+        // 2. 回抽收割类
+        {
+          id: 'garrote_master', cat: 'recall', catLabel: '回抽收割', name: '绝命绞丝',
+          pos: '「绞杀破甲」所需穿过条数降为 2 条（原 3 条），绞杀爆发倍率 +35%。',
+          maxStacks: 2,
+          apply(b) { b.shredThreshold = Math.max(2, b.shredThreshold - 1); b.shredBonusMult += 0.35; }
+        },
+        {
+          id: 'violent_snap', cat: 'recall', catLabel: '回抽收割', name: '暴力抽吸',
+          pos: 'E 键回抽速度 +35%、全额回抽与撕脱伤害 +32%。',
+          apply(b) { b.recallSpeedMult *= 1.35; b.recallDmgMult *= 1.32; }
+        },
+        {
+          id: 'sticky_stun', cat: 'recall', catLabel: '回抽收割', name: '黏滞冻锁',
+          pos: '被回抽丝线穿透的敌人眩晕 0.75 秒（可叠加时长），强行打断魔像冲撞。',
+          apply(b) { b.recallStunSec += 0.75; }
+        },
+        {
+          id: 'siphon_recall', cat: 'recall', catLabel: '回抽收割', name: '回流虹吸',
+          pos: '每抽回 1 团黏液回复 2 点生命，且回抽冷却 -25%。',
+          apply(b) { b.recallHealPerBlob += 2; b.recallCdMult *= 0.75; }
+        },
+        {
+          id: 'rip_nova', cat: 'recall', catLabel: '回抽收割', name: '过载丝爆',
+          pos: '从敌人身上硬撕下黏液时，触发一次高伤范围液爆，清群极快。',
+          apply(b) { b.ripExplodeRadius = b.ripExplodeRadius === 0 ? 78 : b.ripExplodeRadius + 28; }
+        },
+
+        // 3. 扑砸与吞噬类
+        {
+          id: 'spring_coil', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '瞬压弹簧',
+          pos: '扑砸蓄力速度 +65%、扑砸冷却 -30%，高频贴脸重砸。',
+          apply(b) { b.lungeChargeMult *= 1.65; b.lungeCdMult *= 0.70; }
+        },
+        {
+          id: 'abyss_maw', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '巨口吞噬',
+          pos: '扑砸范围 +35%、直接吞噬斩杀线 +35 血量，且可直接吞噬残血重甲魔像！',
+          apply(b) { b.lungeRadiusMult *= 1.35; b.devourThresholdBonus += 35; b.devourCanEatGolem = true; }
+        },
+        {
+          id: 'digest_regen', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '消化再生',
+          pos: '每次吞噬敌人或晶核额外回复 +10 生命，且体积成长收益 +55%。',
+          apply(b) { b.devourHealBonus += 10; b.devourVolMult *= 1.55; }
+        },
+        {
+          id: 'aftershock_blobs', cat: 'lunge', catLabel: '扑砸 / 吞噬', name: '余震液环',
+          pos: '扑砸落地瞬间向四周震出 4 团地面黏液，落地秒按 E 直接全场爆抽！',
+          apply(b) { b.lungeRingBlobs += 4; }
+        },
+
+        // 4. 体积与排异代价类（高收益 + 排异博弈）
+        {
+          id: 'curse_titan', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】巨兽质核', curse: true,
+          pos: '当前每 1.0 体积提供 +38% 全局伤害，且立刻获得 +0.35 体积。',
+          neg: '排异代价：基础移动速度 -14%（更依赖化滩与扑砸位移）。',
+          apply(b) {
+            b.volumeDmgPerUnit += 0.38;
+            b.moveSpeedMult *= 0.86;
+            b.curseCount += 1;
+            player.extraVolume = Math.min(2.6, player.extraVolume + 0.35);
+          }
+        },
+        {
+          id: 'curse_overdrive', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】狂暴分泌', curse: true,
+          pos: '甩胶射速 +55%、最大外放黏液数 +6 团，弹幕铺场极度爽快！',
+          neg: '排异代价：外放质量消耗加倍（连续狂甩本体会迅速缩水，必须勤按 E 回抽）。',
+          apply(b) {
+            b.fireRateMult *= 1.55;
+            b.maxBlobs += 6;
+            b.massCostMult *= 1.75;
+            b.curseCount += 1;
+          }
+        },
+        {
+          id: 'curse_dragonblood', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】龙血沸核', curse: true,
+          pos: '所有回抽伤害 +65%，且回抽命中的敌人会被龙血灼烧（每秒 18 伤害，持续 3 秒）。',
+          neg: '排异代价：最大生命上限 -25%（高爆玻璃大炮）。',
+          apply(b) {
+            b.recallDmgMult *= 1.65;
+            b.recallBurnDps += 18;
+            b.maxHpMult *= 0.75;
+            b.curseCount += 1;
+            player.maxHp = Math.max(40, Math.round(100 * b.maxHpMult));
+            player.hp = Math.min(player.hp, player.maxHp);
+          }
+        },
+        {
+          id: 'curse_parasite', cat: 'reject', catLabel: '体积 · 排异', name: '【排异】寄生晶壳', curse: true,
+          pos: 'Shift 化滩冷却 -45%、穿敌伤害 ×3 且一次穿过直接挂上 2 团黏液！',
+          neg: '排异代价：受到敌人攻击时伤害 +20%。',
+          apply(b) {
+            b.puddleCdMult *= 0.55;
+            b.puddleDmgMult *= 3.0;
+            b.puddleDoubleCoat = true;
+            b.dmgTakenMult *= 1.20;
+            b.curseCount += 1;
+          }
+        }
+      ];
 
       const rgba = (rgb, a) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
       const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -593,7 +908,7 @@
         return l > 1e-5 ? [x / l, y / l] : [1, 0];
       };
 
-      // Lightweight Interactive Ground Mist Field
+      // Interactive Ground Mist
       const MIST_COLS = 30;
       const MIST_ROWS = 19;
       const mist = [];
@@ -618,8 +933,7 @@
         const r2 = radius * radius;
         for (let i = 0; i < mist.length; i++) {
           const m = mist[i];
-          const dx = m.x - px;
-          const dy = m.y - py;
+          const dx = m.x - px, dy = m.y - py;
           const d2 = dx * dx + dy * dy;
           if (d2 < r2) {
             const d = Math.sqrt(d2) || 1;
@@ -644,41 +958,41 @@
         }
       }
 
-      // Input state (V2: LMB = zero-latency continuous cast, RMB = charged lunge slam)
+      // Input state
       const keys = {};
       const mouse = {
         x: WORLD_W * 0.65,
         y: WORLD_H * 0.5,
         leftDown: false,
-        rightDown: false,
-        rightHoldTime: 0
+        rightDown: false
       };
+      let lungeCharging = false;
+      let lungeHoldTime = 0;
 
       let time = 0;
       let hitstop = 0;
+      let pausedForDraft = false;
+      let currentRoom = 1;
+      let roomClearDelay = 0;
+      let currentChoices = [];
       let shake = { x: 0, y: 0, mag: 0 };
       let bestRecallDmg = 0;
       let currentRecallDmg = 0;
       let recallBannerTimer = 0;
 
-      // FPS counter
-      let fpsFrames = 0;
-      let fpsAccum = 0;
-      let displayedFps = 60;
+      let fpsFrames = 0, fpsAccum = 0, displayedFps = 60;
 
       const player = {
-        x: WORLD_W * 0.38,
-        y: WORLD_H * 0.5,
-        z: 0,
+        x: WORLD_W * 0.36, y: WORLD_H * 0.5, z: 0,
         vx: 0, vy: 0, vz: 0,
         aimX: 1, aimY: 0,
-        hp: 100,
-        maxHp: 100,
+        hp: 100, maxHp: 100,
+        baseVolume: 1.1,
         extraVolume: 0,
         squashX: 1, squashY: 1,
         wobble: 0, wobblePhase: 0,
-        coil: 0, // Right-click lunge charge [0..1]
-        state: 'Normal', // 'Normal' | 'Puddle' | 'Lunge'
+        coil: 0,
+        state: 'Normal',
         stateTimer: 0,
         puddleElapsed: 0,
         puddleCooldown: 0,
@@ -706,6 +1020,7 @@
       };
 
       const projectiles = [];
+      const enemyShots = [];
       const blobs = [];
       const spikes = [];
       const droplets = [];
@@ -715,7 +1030,7 @@
       const floatTexts = [];
 
       function getBaseTotalVolume() {
-        return clamp(config.baseVolume + player.extraVolume, 0.5, 3.6);
+        return clamp(player.baseVolume + player.extraVolume, 0.5, 4.0);
       }
       function getOutMass() {
         let m = 0;
@@ -724,72 +1039,202 @@
         return m;
       }
       function getActiveBodyVolume() {
-        return Math.max(0.38, getBaseTotalVolume() - getOutMass());
+        return Math.max(0.32, getBaseTotalVolume() - getOutMass());
       }
       function getBodyRadius() {
         return 22 * Math.cbrt(getActiveBodyVolume());
       }
+      function getGlobalDamageMult() {
+        return 1.0 + getActiveBodyVolume() * build.volumeDmgPerUnit;
+      }
 
-      // Enemy spawning
-      function spawnEnemy(type, x, y) {
+      // --- ROOM & WAVE SYSTEM ---
+      function spawnEnemy(type, x, y, hpScale = 1) {
         if (type === 'golem') {
+          const hp = Math.round(250 * hpScale);
           enemies.push({
-            id: Math.random(),
-            type: 'golem',
-            x, y, vx: 0, vy: 0,
-            r: 30,
-            hp: 260, maxHp: 260,
-            speed: 88,
-            flash: 0,
-            coatCount: 0,
-            aiTimer: 1.5 + Math.random() * 1.5,
-            windup: 0,
-            chargeDirX: 0, chargeDirY: 0,
-            charging: 0,
-            recallHitsThisCast: 0,
-            shredTimer: 0
+            id: Math.random(), type: 'golem',
+            x, y, vx: 0, vy: 0, r: 30,
+            hp, maxHp: hp, speed: 88,
+            flash: 0, coatCount: 0,
+            aiTimer: 1.4 + Math.random() * 1.2,
+            windup: 0, chargeDirX: 0, chargeDirY: 0, charging: 0,
+            recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0
+          });
+        } else if (type === 'spitter') {
+          const hp = Math.round(95 * hpScale);
+          enemies.push({
+            id: Math.random(), type: 'spitter',
+            x, y, vx: 0, vy: 0, r: 19,
+            hp, maxHp: hp, speed: 108,
+            flash: 0, coatCount: 0,
+            aiTimer: 1.2 + Math.random() * 1.2,
+            windup: 0, chargeDirX: 0, chargeDirY: 0, charging: 0,
+            recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0
           });
         } else {
+          const hp = Math.round(80 * hpScale);
           enemies.push({
-            id: Math.random(),
-            type: 'crawler',
-            x, y, vx: 0, vy: 0,
-            r: 17,
-            hp: 85, maxHp: 85,
-            speed: 148 + Math.random() * 25,
-            flash: 0,
-            coatCount: 0,
+            id: Math.random(), type: 'crawler',
+            x, y, vx: 0, vy: 0, r: 17,
+            hp, maxHp: hp, speed: 148 + Math.random() * 25,
+            flash: 0, coatCount: 0,
             aiTimer: 0.6 + Math.random() * 1.0,
-            windup: 0,
-            chargeDirX: 0, chargeDirY: 0,
-            charging: 0,
-            recallHitsThisCast: 0,
-            shredTimer: 0
+            windup: 0, chargeDirX: 0, chargeDirY: 0, charging: 0,
+            recallHitsThisCast: 0, shredTimer: 0, stunTimer: 0, burnTimer: 0, burnDps: 0, burnTick: 0
           });
         }
       }
 
-      function spawnWave() {
+      function spawnRoomWave(roomNum) {
         enemies.length = 0;
-        const pts = [
-          [WORLD_W * 0.72, WORLD_H * 0.28, 'crawler'],
-          [WORLD_W * 0.78, WORLD_H * 0.44, 'crawler'],
-          [WORLD_W * 0.74, WORLD_H * 0.68, 'crawler'],
-          [WORLD_W * 0.60, WORLD_H * 0.24, 'crawler'],
-          [WORLD_W * 0.62, WORLD_H * 0.76, 'crawler'],
-          [WORLD_W * 0.80, WORLD_H * 0.54, 'golem']
-        ];
-        for (const [x, y, t] of pts) {
-          spawnEnemy(t, x + (Math.random() - 0.5) * 35, y + (Math.random() - 0.5) * 35);
+        enemyShots.length = 0;
+        roomClearDelay = 0;
+        const hpScale = 1 + (roomNum - 1) * 0.22;
+        const crawlers = Math.min(9, 3 + roomNum);
+        const spitters = roomNum >= 2 ? Math.min(4, Math.floor(roomNum * 0.7)) : 1;
+        const golems = roomNum >= 2 ? Math.min(3, Math.floor((roomNum + 1) / 2)) : 1;
+
+        function randSafePos() {
+          for (let tries = 0; tries < 20; tries++) {
+            const x = 120 + Math.random() * (WORLD_W - 240);
+            const y = 90 + Math.random() * (WORLD_H - 180);
+            if (dist(x, y, player.x, player.y) > 260) return [x, y];
+          }
+          return [WORLD_W * 0.78, WORLD_H * 0.5];
+        }
+
+        for (let i = 0; i < crawlers; i++) {
+          const [x, y] = randSafePos();
+          spawnEnemy('crawler', x, y, hpScale);
+        }
+        for (let i = 0; i < spitters; i++) {
+          const [x, y] = randSafePos();
+          spawnEnemy('spitter', x, y, hpScale);
+        }
+        for (let i = 0; i < golems; i++) {
+          const [x, y] = randSafePos();
+          spawnEnemy('golem', x, y, hpScale);
+        }
+        addText(WORLD_W * 0.5, 95, `第 ${roomNum} 房 · 敌群来袭`, '#fcd34d', 1.4);
+      }
+
+      // --- ROGUELITE 3-CHOICE DRAFT UI ---
+      function rollUpgrades(count = 3) {
+        const eligible = UPGRADE_POOL.filter(u => {
+          if (!u.maxStacks) return true;
+          const found = build.owned.find(o => o.id === u.id);
+          return !found || found.stacks < u.maxStacks;
+        });
+        const shuffled = eligible.slice().sort(() => Math.random() - 0.5);
+        // Ensure nice variety: try to include at most 1 curse unless pool is tiny
+        const picks = [];
+        let curses = 0;
+        for (const u of shuffled) {
+          if (picks.length >= count) break;
+          if (u.curse && curses >= 1 && shuffled.length > count + 2) continue;
+          picks.push(u);
+          if (u.curse) curses++;
+        }
+        while (picks.length < count && shuffled.length > picks.length) {
+          const cand = shuffled.find(x => !picks.includes(x));
+          if (cand) picks.push(cand); else break;
+        }
+        return picks;
+      }
+
+      function openDraftModal(isRoomClear = true) {
+        pausedForDraft = true;
+        mouse.leftDown = false;
+        mouse.rightDown = false;
+        lungeCharging = false;
+        lungeHoldTime = 0;
+        player.puddleHeld = false;
+
+        document.getElementById('modalTitle').textContent = isRoomClear
+          ? `第 ${currentRoom} 房清空 · 选择吞噬进化晶核`
+          : '测试抽卡 · 选择肉鸽 Build 词条';
+        document.getElementById('modalSub').textContent = '点击任意词条立即生效（或按键盘 1 / 2 / 3 快速选择）';
+
+        renderDraftChoices(rollUpgrades(3), isRoomClear);
+        document.getElementById('upgradeModal').classList.remove('hidden');
+      }
+
+      function renderDraftChoices(choices, isRoomClear) {
+        currentChoices = choices.map(u => ({ u, isRoomClear }));
+        const grid = document.getElementById('choiceGrid');
+        grid.innerHTML = '';
+        choices.forEach((u, idx) => {
+          const btn = document.createElement('button');
+          btn.className = `upgrade-card ${u.curse ? 'curse' : ''}`;
+          const existing = build.owned.find(o => o.id === u.id);
+          const stackBadge = existing ? `Lv.${existing.stacks + 1}` : `#${idx + 1}`;
+          btn.innerHTML = `
+            <div class="tag-row">
+              <span class="cat-tag cat-${u.cat}">${u.catLabel}</span>
+              <span class="mono" style="color:var(--sk-muted)">${stackBadge}</span>
+            </div>
+            <div class="up-name">${u.name}</div>
+            <div class="up-pos">${u.pos}</div>
+            ${u.neg ? `<div class="up-neg">${u.neg}</div>` : ''}
+          `;
+          btn.addEventListener('click', () => selectDraftChoice(idx));
+          grid.appendChild(btn);
+        });
+      }
+
+      function selectDraftChoice(idx) {
+        const entry = currentChoices[idx];
+        if (!entry) return;
+        const { u, isRoomClear } = entry;
+        u.apply(build);
+        const existing = build.owned.find(o => o.id === u.id);
+        if (existing) existing.stacks += 1;
+        else build.owned.push({ id: u.id, name: u.name, curse: !!u.curse, stacks: 1 });
+
+        closeDraftModal(isRoomClear);
+        addText(player.x, player.y - 42, `获得: ${u.name}`, u.curse ? '#e9d5ff' : '#fcd34d', 1.25);
+        syncBuildPanel();
+      }
+
+      function closeDraftModal(advanceRoom) {
+        pausedForDraft = false;
+        document.getElementById('upgradeModal').classList.add('hidden');
+        if (advanceRoom) {
+          currentRoom += 1;
+          spawnRoomWave(currentRoom);
+        }
+      }
+
+      function syncBuildPanel() {
+        document.getElementById('stFireRate').textContent = `${build.fireRateMult.toFixed(2)}x`;
+        document.getElementById('stMaxBlobs').textContent = `${build.maxBlobs} 团`;
+        document.getElementById('stSplitBounce').textContent = `${build.heavySplitCount} 团 / ${build.projBounces} 跳`;
+        document.getElementById('stRecallStat').textContent = `${build.recallDmgMult.toFixed(2)}x / ≥${build.shredThreshold}条`;
+        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x`;
+        document.getElementById('stCurseCount').textContent = `${build.curseCount} 个`;
+
+        const wrap = document.getElementById('ownedChips');
+        if (build.owned.length === 0) {
+          wrap.innerHTML = '<span class="sec-sub">尚未获取词条（清完本房或点上方「立即三选一」）</span>';
+        } else {
+          wrap.innerHTML = build.owned.map(o =>
+            `<span class="build-chip ${o.curse ? 'curse' : ''}">${o.name}${o.stacks > 1 ? ` ×${o.stacks}` : ''}</span>`
+          ).join('');
         }
       }
 
       function resetAll() {
+        build = createBaseBuild();
+        currentRoom = 1;
+        pausedForDraft = false;
+        document.getElementById('upgradeModal').classList.add('hidden');
         player.x = WORLD_W * 0.36;
         player.y = WORLD_H * 0.5;
         player.z = 0;
         player.vx = player.vy = player.vz = 0;
-        player.hp = player.maxHp;
+        player.maxHp = 100;
+        player.hp = 100;
         player.extraVolume = 0;
         player.state = 'Normal';
         player.comboStep = 0;
@@ -801,8 +1246,10 @@
         player.pickaxeOut = false;
         mouse.leftDown = false;
         mouse.rightDown = false;
-        mouse.rightHoldTime = 0;
+        lungeCharging = false;
+        lungeHoldTime = 0;
         projectiles.length = 0;
+        enemyShots.length = 0;
         blobs.length = 0;
         spikes.length = 0;
         droplets.length = 0;
@@ -811,15 +1258,14 @@
         floatTexts.length = 0;
         bestRecallDmg = 0;
         initMist();
-        spawnWave();
+        spawnRoomWave(1);
+        syncBuildPanel();
       }
 
       // FX Helpers
-      function addShake(mag) {
-        shake.mag = Math.min(18, Math.max(shake.mag, mag));
-      }
+      function addShake(mag) { shake.mag = Math.min(18, Math.max(shake.mag, mag)); }
       function addText(x, y, text, color, scale = 1) {
-        floatTexts.push({ x, y, vy: -52 - Math.random() * 24, text, color, scale, age: 0, life: 0.78 });
+        floatTexts.push({ x, y, vy: -52 - Math.random() * 24, text, color, scale, age: 0, life: 0.82 });
       }
       function spawnSplash(x, y, dirX, dirY, count, speedMul = 1, crown = false) {
         const baseAng = Math.atan2(dirY, dirX);
@@ -832,27 +1278,18 @@
           droplets.push({
             x: x + Math.cos(ang) * (4 + Math.random() * 8),
             y: y + Math.sin(ang) * (4 + Math.random() * 8),
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd,
-            r: 2.5 + Math.random() * 4.5,
-            age: 0,
-            life: 0.28 + Math.random() * 0.28
+            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+            r: 2.5 + Math.random() * 4.5, age: 0, life: 0.28 + Math.random() * 0.28
           });
         }
-        if (crown) {
-          shockwaves.push({ x, y, r: 8, maxR: 54 * speedMul, age: 0, life: 0.26, thick: 6 });
-        }
+        if (crown) shockwaves.push({ x, y, r: 8, maxR: 54 * speedMul, age: 0, life: 0.26, thick: 6 });
       }
 
       function enforceBlobLimit() {
-        while (blobs.length > config.maxBlobs) {
+        while (blobs.length > build.maxBlobs) {
           const oldest = blobs.shift();
-          if (oldest && oldest.attachedEnemy) {
-            oldest.attachedEnemy.coatCount = Math.max(0, oldest.attachedEnemy.coatCount - 1);
-          }
-          if (oldest && oldest.hasPickaxe) {
-            player.pickaxeOut = false;
-          }
+          if (oldest && oldest.attachedEnemy) oldest.attachedEnemy.coatCount = Math.max(0, oldest.attachedEnemy.coatCount - 1);
+          if (oldest && oldest.hasPickaxe) player.pickaxeOut = false;
         }
       }
 
@@ -865,7 +1302,7 @@
           offsetY: attachedEnemy ? (y - attachedEnemy.y) * 0.55 : 0,
           hasPickaxe,
           age: 0,
-          life: attachedEnemy ? 9.0 : 12.0,
+          life: attachedEnemy ? 10.0 : 13.0,
           recalling: false,
           recallTension: 0,
           vx: 0, vy: 0,
@@ -877,12 +1314,12 @@
         return b;
       }
 
-      function damageEnemy(enemy, dmg, knockX, knockY, knockForce, labelColor = '#ffffff', isCrit = false) {
+      function damageEnemy(enemy, rawDmg, knockX, knockY, knockForce, labelColor = '#ffffff', isCrit = false) {
         if (enemy.hp <= 0) return;
-        const mult = enemy.shredTimer > 0 ? 1.3 : 1.0;
-        const finalDmg = Math.round(dmg * mult);
+        const shredMult = enemy.shredTimer > 0 ? 1.32 : 1.0;
+        const finalDmg = Math.max(1, Math.round(rawDmg * getGlobalDamageMult() * shredMult));
         enemy.hp -= finalDmg;
-        enemy.flash = 0.14;
+        enemy.flash = 0.13;
         const resist = enemy.type === 'golem' ? 0.35 : 1.0;
         enemy.vx += knockX * knockForce * resist;
         enemy.vy += knockY * knockForce * resist;
@@ -891,15 +1328,14 @@
           enemy.y - enemy.r - 6,
           isCrit ? `${finalDmg}!` : `${finalDmg}`,
           labelColor,
-          isCrit ? 1.28 : 1.0
+          isCrit ? 1.26 : 1.0
         );
 
         if (enemy.hp <= 0) {
           cores.push({
             x: enemy.x, y: enemy.y,
-            vx: (Math.random() - 0.5) * 120,
-            vy: (Math.random() - 0.5) * 120,
-            value: enemy.type === 'golem' ? 0.32 : 0.14,
+            vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 120,
+            value: enemy.type === 'golem' ? 0.32 : (enemy.type === 'spitter' ? 0.18 : 0.14),
             r: enemy.type === 'golem' ? 13 : 9,
             age: 0
           });
@@ -915,11 +1351,20 @@
         }
       }
 
-      // --- V2 COMBAT ACTIONS ---
+      function hurtPlayer(rawDmg, knockX, knockY) {
+        if (player.invulnTimer > 0 || player.state === 'Puddle' || player.state === 'Lunge') return;
+        const dmg = Math.max(1, Math.round(rawDmg * build.dmgTakenMult));
+        player.hp = Math.max(1, player.hp - dmg);
+        player.invulnTimer = 0.62;
+        player.vx += knockX * 320;
+        player.vy += knockY * 320;
+        addText(player.x, player.y - 32, `-${dmg}`, '#f87171', 1.12);
+        addShake(6.5);
+      }
 
-      // 1. LMB (Zero-latency tap or continuous auto-fire): 3-step Viscous Cast
+      // --- COMBAT ACTIONS ---
       function performSlimeCast() {
-        if (player.attackCooldown > 0 || player.state === 'Lunge' || mouse.rightDown) return;
+        if (pausedForDraft || player.attackCooldown > 0 || player.state === 'Lunge' || lungeCharging) return;
 
         if (player.state === 'Puddle') {
           performPuddleBreakSpike();
@@ -933,57 +1378,69 @@
         const isHeavy = step === 2;
         const volScale = Math.cbrt(getActiveBodyVolume());
 
-        const launchPickaxe = (config.mimic === 'pickaxe' && isHeavy && !player.pickaxeOut);
-        if (launchPickaxe) player.pickaxeOut = true;
-
-        const spd = config.projSpeed * (isHeavy ? 0.92 : 1.06);
-        const range = (isHeavy ? 345 : 290) * (0.85 + 0.22 * volScale);
+        const spd = 920 * build.projSpeedMult * (isHeavy ? 0.92 : 1.06);
+        const range = (isHeavy ? 345 : 290) * build.projRangeMult * (0.85 + 0.22 * volScale);
         const projRadius = (isHeavy ? 15 : 10.5) * (0.82 + 0.25 * volScale);
-        const mass = isHeavy ? 0.11 : 0.065;
+        const mass = (isHeavy ? 0.10 : 0.06) * build.massCostMult;
 
         const startX = player.x + dx * (getBodyRadius() * 0.72);
         const startY = player.y + dy * (getBodyRadius() * 0.72);
 
-        const perpX = -dy, perpY = dx;
-        const sideBias = step === 0 ? -0.14 : (step === 1 ? 0.14 : 0);
+        const count = isHeavy ? build.heavySplitCount : 1;
+        const baseAng = Math.atan2(dy, dx);
+        const spreadTotal = count > 1 ? Math.min(0.85, (count - 1) * 0.22) : 0;
 
-        projectiles.push({
-          x: startX, y: startY,
-          vx: (dx + perpX * sideBias * 0.35) * spd,
-          vy: (dy + perpY * sideBias * 0.35) * spd,
-          r: projRadius,
-          mass,
-          dmg: isHeavy ? 28 : 16,
-          isHeavy,
-          hasPickaxe: launchPickaxe,
-          spin: 0,
-          traveled: 0,
-          maxRange: range,
-          tetherAlive: true,
-          hitIds: new Set()
-        });
+        for (let k = 0; k < count; k++) {
+          const isCenter = k === Math.floor(count / 2);
+          const launchPickaxe = (config.mimic === 'pickaxe' && isHeavy && isCenter && !player.pickaxeOut);
+          if (launchPickaxe) player.pickaxeOut = true;
 
-        player.vx -= dx * (isHeavy ? 105 : 48);
-        player.vy -= dy * (isHeavy ? 105 : 48);
-        player.squashX = isHeavy ? 1.42 : 1.25;
+          let ang = baseAng;
+          if (count > 1) {
+            ang = baseAng - spreadTotal * 0.5 + (spreadTotal * k) / (count - 1);
+          } else {
+            const sideBias = step === 0 ? -0.055 : (step === 1 ? 0.055 : 0);
+            ang += sideBias;
+          }
+
+          projectiles.push({
+            x: startX, y: startY,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            r: count > 1 ? projRadius * 0.88 : projRadius,
+            mass: mass / Math.sqrt(count),
+            dmg: isHeavy ? (count > 1 ? 23 : 28) : 16,
+            isHeavy,
+            hasPickaxe: launchPickaxe,
+            spin: 0,
+            traveled: 0,
+            maxRange: range,
+            tetherAlive: isCenter,
+            bouncesLeft: build.projBounces,
+            hitIds: new Set()
+          });
+        }
+
+        player.vx -= dx * (isHeavy ? 100 : 44);
+        player.vy -= dy * (isHeavy ? 100 : 44);
+        player.squashX = isHeavy ? 1.42 : 1.24;
         player.squashY = isHeavy ? 0.72 : 0.82;
-        player.wobble = isHeavy ? 0.45 : 0.26;
+        player.wobble = isHeavy ? 0.44 : 0.24;
 
         pushMist(startX, startY, 95, dx * 240, dy * 240, 45, 0.22);
         spawnSplash(startX, startY, dx, dy, isHeavy ? 8 : 4, 0.72, false);
 
         player.comboStep = (step + 1) % 3;
         player.comboResetTimer = 0.78;
-        player.attackCooldown = isHeavy ? 0.30 : 0.17;
+        player.attackCooldown = (isHeavy ? 0.30 : 0.175) / build.fireRateMult;
       }
 
-      // 2. Puddle-Break Spike (LMB during Shift Puddle)
       function performPuddleBreakSpike() {
         const [dx, dy] = norm(mouse.x - player.x, mouse.y - player.y);
         player.aimX = dx; player.aimY = dy;
         endPuddle();
 
-        const len = 168 * (0.85 + 0.25 * Math.cbrt(getActiveBodyVolume()));
+        const len = 170 * (0.85 + 0.25 * Math.cbrt(getActiveBodyVolume()));
         spikes.push({ x: player.x, y: player.y, dx, dy, len, width: 32, age: 0, life: 0.24 });
 
         let hitAny = false;
@@ -994,30 +1451,29 @@
           const across = Math.abs(relX * (-dy) + relY * dx);
           if (along > -10 && along < len + e.r && across < 26 + e.r) {
             damageEnemy(e, 38, dx, dy, 460, '#67e8f9', true);
-            createBlob(e.x, e.y, 13, 0.08, e, false);
+            createBlob(e.x, e.y, 13, 0.08 * build.massCostMult, e, false);
             spawnSplash(e.x, e.y, dx, dy, 10, 1.05, false);
             hitAny = true;
           }
         }
-        createBlob(player.x + dx * (len * 0.78), player.y + dy * (len * 0.78), 16, 0.08, null, false);
+        createBlob(player.x + dx * (len * 0.78), player.y + dy * (len * 0.78), 16, 0.08 * build.massCostMult, null, false);
 
         player.vx = dx * 260;
         player.vy = dy * 260;
         player.squashX = 1.65;
         player.squashY = 0.60;
         player.wobble = 0.55;
-        player.attackCooldown = 0.30;
+        player.attackCooldown = 0.28 / build.fireRateMult;
         if (hitAny) {
-          hitstop = 0.048;
+          hitstop = 0.046;
           addShake(7.5);
           addText(player.x, player.y - 38, '破滩突刺!', '#67e8f9', 1.15);
         }
         pushMist(player.x + dx * 60, player.y + dy * 60, 140, dx * 480, dy * 480, 90, 0.45);
       }
 
-      // 3. RMB (Quick tap OR Charged hold): Hydro-Lunge / Devour Slam
       function performHydroLunge(chargePower) {
-        if (player.state === 'Lunge' || player.lungeCooldown > 0) return;
+        if (pausedForDraft || player.state === 'Lunge' || player.lungeCooldown > 0) return;
         if (player.state === 'Puddle') endPuddle();
 
         const power = clamp(chargePower, 0, 1);
@@ -1028,7 +1484,7 @@
         player.state = 'Lunge';
         player.stateTimer = 0;
         player.lungeDur = lerp(0.15, 0.27, power);
-        player.invulnTimer = Math.max(player.invulnTimer, player.lungeDur + 0.04);
+        player.invulnTimer = Math.max(player.invulnTimer, player.lungeDur + 0.05);
         player.squashX = 1.58;
         player.squashY = 0.64;
         player.coil = 0;
@@ -1039,9 +1495,9 @@
       function finishHydroLungeImpact() {
         const volScale = Math.cbrt(getActiveBodyVolume());
         const power = player.lungePower;
-        const slamR = lerp(74, 108, power) * (0.85 + 0.30 * volScale);
+        const slamR = lerp(74, 108, power) * build.lungeRadiusMult * (0.85 + 0.30 * volScale);
         const dmgBase = lerp(24, 44, power);
-        const devourThreshold = lerp(30, 48, power);
+        const devourThreshold = lerp(32, 50, power) + build.devourThresholdBonus;
 
         shockwaves.push({ x: player.x, y: player.y, r: 12, maxR: slamR * 1.16, age: 0, life: 0.30, thick: lerp(6, 10, power) });
         spawnSplash(player.x, player.y, 0, -1, Math.round(lerp(12, 20, power)), lerp(0.95, 1.25, power), true);
@@ -1053,42 +1509,55 @@
         player.z = 0;
         player.vz = 0;
 
+        // Aftershock ring blobs upgrade!
+        if (build.lungeRingBlobs > 0) {
+          for (let k = 0; k < build.lungeRingBlobs; k++) {
+            const ang = (k / build.lungeRingBlobs) * Math.PI * 2 + time;
+            const bx = clamp(player.x + Math.cos(ang) * (slamR * 0.85), 28, WORLD_W - 28);
+            const by = clamp(player.y + Math.sin(ang) * (slamR * 0.85), 28, WORLD_H - 28);
+            createBlob(bx, by, 14, 0.055 * build.massCostMult, null, false);
+          }
+        }
+
         let devoured = false;
         for (const e of enemies) {
           if (e.hp <= 0) continue;
           if (dist(player.x, player.y, e.x, e.y) < slamR + e.r) {
             const [kx, ky] = norm(e.x - player.x, e.y - player.y);
-            if (e.type === 'crawler' && e.hp <= devourThreshold) {
+            const canEat = (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= devourThreshold;
+            if (canEat) {
               e.hp = 0;
-              player.extraVolume = Math.min(2.2, player.extraVolume + 0.20);
-              player.hp = Math.min(player.maxHp, player.hp + 8);
-              addText(e.x, e.y - 24, '吞噬 +体积!', '#4ade80', 1.25);
+              const volGain = (e.type === 'golem' ? 0.36 : 0.20) * build.devourVolMult;
+              const healGain = 8 + build.devourHealBonus;
+              player.extraVolume = Math.min(2.6, player.extraVolume + volGain);
+              player.hp = Math.min(player.maxHp, player.hp + healGain);
+              addText(e.x, e.y - 24, `吞噬 +${volGain.toFixed(2)}体积!`, '#4ade80', 1.28);
               devoured = true;
             } else {
               damageEnemy(e, Math.round(dmgBase * volScale), kx, ky, lerp(320, 480, power), '#fde047', power > 0.45);
-              createBlob(e.x, e.y, 13, 0.075, e, false);
+              createBlob(e.x, e.y, 13, 0.075 * build.massCostMult, e, false);
             }
           }
         }
         for (let i = cores.length - 1; i >= 0; i--) {
           const c = cores[i];
-          if (dist(player.x, player.y, c.x, c.y) < slamR * 1.35) {
-            player.extraVolume = Math.min(2.2, player.extraVolume + c.value);
-            player.hp = Math.min(player.maxHp, player.hp + 6);
-            addText(c.x, c.y - 16, `吞噬 +${c.value.toFixed(2)}`, '#4ade80', 1.1);
+          if (dist(player.x, player.y, c.x, c.y) < slamR * 1.45) {
+            const vg = c.value * build.devourVolMult;
+            player.extraVolume = Math.min(2.6, player.extraVolume + vg);
+            player.hp = Math.min(player.maxHp, player.hp + 6 + build.devourHealBonus);
+            addText(c.x, c.y - 16, `吞噬 +${vg.toFixed(2)}`, '#4ade80', 1.1);
             cores.splice(i, 1);
             devoured = true;
           }
         }
-        if (devoured) hitstop = 0.052;
+        if (devoured) { hitstop = 0.052; syncBuildPanel(); }
         player.state = 'Normal';
-        player.lungeCooldown = 0.52;
-        player.attackCooldown = 0.16;
+        player.lungeCooldown = 0.52 * build.lungeCdMult;
+        player.attackCooldown = 0.14;
       }
 
-      // 4. Space: Jump (matches UE5 Space key, with mist landing wave!)
       function performJump() {
-        if (player.z > 0.5 || player.state === 'Lunge') return;
+        if (pausedForDraft || player.z > 0.5 || player.state === 'Lunge') return;
         if (player.state === 'Puddle') endPuddle();
         player.vz = 360;
         player.squashX = 0.78;
@@ -1096,9 +1565,8 @@
         pushMist(player.x, player.y, 85, 0, 0, 120, 0.22);
       }
 
-      // 5. Shift: Puddle Slide
       function startPuddle() {
-        if (player.state === 'Puddle' || player.state === 'Lunge' || player.puddleCooldown > 0 || player.z > 4) return;
+        if (pausedForDraft || player.state === 'Puddle' || player.state === 'Lunge' || player.puddleCooldown > 0 || player.z > 4) return;
         let dx = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
         let dy = (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
         if (dx === 0 && dy === 0) [dx, dy] = norm(mouse.x - player.x, mouse.y - player.y);
@@ -1110,29 +1578,28 @@
         player.puddleDirX = dx;
         player.puddleDirY = dy;
         player.puddleHitSet.clear();
-        player.invulnTimer = 0.26;
+        player.invulnTimer = 0.28;
         pushMist(player.x, player.y, 120, -dx * 220, -dy * 220, 90, 0.35);
       }
 
       function endPuddle() {
         if (player.state !== 'Puddle') return;
         player.state = 'Normal';
-        player.puddleCooldown = 0.45;
+        player.puddleCooldown = 0.45 * build.puddleCdMult;
         player.wobble = 0.42;
       }
 
-      // 6. E: Violent Recall (Signature Slime Finisher!)
       function triggerRecall() {
-        if (player.recallCooldown > 0) return;
+        if (pausedForDraft || player.recallCooldown > 0) return;
         const recallable = blobs.filter(b => !b.recalling);
         if (recallable.length === 0) {
           shockwaves.push({ x: player.x, y: player.y, r: 90, maxR: 12, age: 0, life: 0.22, thick: 4, inward: true });
           pushMist(player.x, player.y, 180, 0, 0, -340, 0.15);
-          player.recallCooldown = 0.35;
+          player.recallCooldown = 0.32 * build.recallCdMult;
           return;
         }
 
-        player.recallCooldown = 0.42;
+        player.recallCooldown = 0.42 * build.recallCdMult;
         currentRecallDmg = 0;
         for (const e of enemies) e.recallHitsThisCast = 0;
 
@@ -1142,21 +1609,49 @@
             e.coatCount = Math.max(0, e.coatCount - 1);
             e.recallHitsThisCast += 1;
             const [toP_x, toP_y] = norm(player.x - e.x, player.y - e.y);
-            const ripDmg = b.hasPickaxe ? 44 : 26;
+            const isShred = e.recallHitsThisCast >= build.shredThreshold;
+            const ripBase = (b.hasPickaxe ? 44 : 26) * build.recallDmgMult;
+            const ripDmg = isShred ? Math.round(ripBase * build.shredBonusMult) : Math.round(ripBase);
+
+            if (isShred) {
+              e.shredTimer = 3.2;
+              addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
+            }
+            if (build.recallStunSec > 0) {
+              e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
+              e.windup = 0;
+            }
+            if (build.recallBurnDps > 0) {
+              e.burnTimer = 3.0;
+              e.burnDps = build.recallBurnDps;
+            }
+
             damageEnemy(e, ripDmg, toP_x, toP_y, 290, '#fda4af', true);
             currentRecallDmg += ripDmg;
             spawnSplash(e.x, e.y, toP_x, toP_y, 9, 1.0, false);
+
+            // Rip Nova explosion upgrade!
+            if (build.ripExplodeRadius > 0) {
+              shockwaves.push({ x: e.x, y: e.y, r: 10, maxR: build.ripExplodeRadius, age: 0, life: 0.22, thick: 5 });
+              for (const other of enemies) {
+                if (other !== e && other.hp > 0 && dist(e.x, e.y, other.x, other.y) < build.ripExplodeRadius + other.r) {
+                  const [ox, oy] = norm(other.x - e.x, other.y - e.y);
+                  damageEnemy(other, Math.round(20 * build.recallDmgMult), ox, oy, 160, '#fb923c', false);
+                }
+              }
+            }
+
             b.hitEnemies.add(e.id);
             b.attachedEnemy = null;
           }
           b.recalling = true;
-          b.recallTension = 0.072;
+          b.recallTension = 0.068;
         }
 
         shockwaves.push({ x: player.x, y: player.y, r: 160, maxR: 16, age: 0, life: 0.28, thick: 5, inward: true });
         pushMist(player.x, player.y, 320, 0, 0, -480, 0.20);
         addShake(5.0);
-        hitstop = Math.max(hitstop, 0.032);
+        hitstop = Math.max(hitstop, 0.030);
       }
 
       function fireSpineBurst() {
@@ -1164,14 +1659,14 @@
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2 + time * 2.0;
           const dx = Math.cos(ang), dy = Math.sin(ang);
-          spikes.push({ x: player.x, y: player.y, dx, dy, len: 105, width: 12, age: 0, life: 0.18 });
+          spikes.push({ x: player.x, y: player.y, dx, dy, len: 112, width: 12, age: 0, life: 0.18 });
           for (const e of enemies) {
             if (e.hp <= 0) continue;
             const relX = e.x - player.x, relY = e.y - player.y;
             const along = relX * dx + relY * dy;
             const across = Math.abs(relX * (-dy) + relY * dx);
-            if (along > 0 && along < 110 + e.r && across < 16 + e.r) {
-              damageEnemy(e, 14, dx, dy, 180, '#a7f3d0', false);
+            if (along > 0 && along < 116 + e.r && across < 16 + e.r) {
+              damageEnemy(e, 16, dx, dy, 180, '#a7f3d0', false);
             }
           }
         }
@@ -1179,6 +1674,7 @@
 
       // --- UPDATE LOOP ---
       function update(dt) {
+        if (pausedForDraft) return;
         time += dt;
         if (hitstop > 0) {
           hitstop = Math.max(0, hitstop - dt);
@@ -1201,20 +1697,20 @@
         player.invulnTimer = Math.max(0, player.invulnTimer - dt);
         if (recallBannerTimer > 0) recallBannerTimer = Math.max(0, recallBannerTimer - dt);
 
-        // Continuous auto-fire while LMB is held!
-        if (mouse.leftDown && player.state === 'Normal' && !mouse.rightDown && player.attackCooldown <= 0) {
+        // Auto-fire LMB
+        if (mouse.leftDown && player.state === 'Normal' && !lungeCharging && player.attackCooldown <= 0) {
           performSlimeCast();
         }
 
-        // RMB Hydro-Lunge charge buildup
-        if (mouse.rightDown && player.state === 'Normal' && player.lungeCooldown <= 0) {
-          mouse.rightHoldTime += dt;
-          player.coil = clamp(mouse.rightHoldTime / 0.42, 0.12, 1);
+        // Q or RMB Hydro-Lunge charging
+        if (lungeCharging && player.state === 'Normal' && player.lungeCooldown <= 0) {
+          lungeHoldTime += dt * build.lungeChargeMult;
+          player.coil = clamp(lungeHoldTime / 0.42, 0.14, 1);
         } else {
           player.coil = lerp(player.coil, 0, Math.min(1, dt * 16));
         }
 
-        // Jump Z-axis physics
+        // Jump Z physics
         if (player.z > 0 || player.vz > 0) {
           player.vz -= 1280 * dt;
           player.z += player.vz * dt;
@@ -1224,7 +1720,6 @@
             player.squashX = 1.34;
             player.squashY = 0.72;
             player.wobble = Math.max(player.wobble, 0.35);
-            // Landing wave pushes ground mist like GroundMist.usf Landing!
             pushMist(player.x, player.y, 165, 0, 0, 380, 0.52);
             shockwaves.push({ x: player.x, y: player.y, r: 10, maxR: 62, age: 0, life: 0.24, thick: 4 });
           }
@@ -1257,13 +1752,11 @@
               break;
             }
           }
-          if (collided || player.stateTimer >= player.lungeDur) {
-            finishHydroLungeImpact();
-          }
+          if (collided || player.stateTimer >= player.lungeDur) finishHydroLungeImpact();
         } else if (player.state === 'Puddle') {
           player.puddleElapsed += dt;
           const burst = player.puddleElapsed < 0.28;
-          const speed = burst ? 660 : 510;
+          const speed = (burst ? 660 : 510) * Math.max(0.82, build.moveSpeedMult);
           if (hasInput) {
             const steerRate = burst ? 4.5 : 8.5;
             const [nx, ny] = norm(lerp(player.puddleDirX, inX, Math.min(1, dt * steerRate)), lerp(player.puddleDirY, inY, Math.min(1, dt * steerRate)));
@@ -1273,31 +1766,29 @@
           player.vy = player.puddleDirY * speed;
           player.x += player.vx * dt;
           player.y += player.vy * dt;
-
           pushMist(player.x, player.y, 110, player.vx * 0.55, player.vy * 0.55, 40, 0.26);
 
           player.puddleTrailTimer -= dt;
           if (player.puddleTrailTimer <= 0) {
             player.puddleTrailTimer = 0.13;
-            createBlob(player.x - player.puddleDirX * 18, player.y - player.puddleDirY * 18, 13, 0.055, null, false);
+            createBlob(player.x - player.puddleDirX * 18, player.y - player.puddleDirY * 18, 13, 0.05 * build.massCostMult, null, false);
           }
 
           const pr = getBodyRadius() * 1.18;
           for (const e of enemies) {
             if (e.hp > 0 && !player.puddleHitSet.has(e.id) && dist(player.x, player.y, e.x, e.y) < pr + e.r) {
               player.puddleHitSet.add(e.id);
-              createBlob(e.x, e.y, 12, 0.06, e, false);
-              damageEnemy(e, 10, player.puddleDirX, player.puddleDirY, 80, '#5eead4', false);
-              addText(e.x, e.y - e.r - 22, '浸润!', '#5eead4', 0.95);
+              createBlob(e.x, e.y, 12, 0.055 * build.massCostMult, e, false);
+              if (build.puddleDoubleCoat) createBlob(e.x + 10, e.y - 8, 12, 0.05 * build.massCostMult, e, false);
+              damageEnemy(e, Math.round(10 * build.puddleDmgMult), player.puddleDirX, player.puddleDirY, 80, '#5eead4', build.puddleDmgMult > 1.5);
+              addText(e.x, e.y - e.r - 22, build.puddleDoubleCoat ? '双重浸润!' : '浸润!', '#5eead4', 0.95);
               spawnSplash(e.x, e.y, player.puddleDirX, player.puddleDirY, 6, 0.7, false);
             }
           }
 
-          if (!player.puddleHeld && player.puddleElapsed >= 0.28) {
-            endPuddle();
-          }
+          if (!player.puddleHeld && player.puddleElapsed >= 0.28) endPuddle();
         } else {
-          const moveSpeed = mouse.rightDown ? 175 : (mouse.leftDown ? 295 : 345);
+          const moveSpeed = (lungeCharging ? 175 : (mouse.leftDown ? 295 : 345)) * build.moveSpeedMult;
           const targetVx = hasInput ? inX * moveSpeed : 0;
           const targetVy = hasInput ? inY * moveSpeed : 0;
           player.vx = lerp(player.vx, targetVx, Math.min(1, dt * 13));
@@ -1306,9 +1797,7 @@
           player.y += player.vy * dt;
 
           const spd = Math.hypot(player.vx, player.vy);
-          if (spd > 35 && player.z < 4) {
-            pushMist(player.x, player.y, 75, player.vx * 0.35, player.vy * 0.35, 18, 0.08);
-          }
+          if (spd > 35 && player.z < 4) pushMist(player.x, player.y, 75, player.vx * 0.35, player.vy * 0.35, 18, 0.08);
         }
 
         const pad = getBodyRadius() + 18;
@@ -1320,7 +1809,7 @@
         player.wobble *= Math.exp(-dt * 5.2);
         player.wobblePhase += dt * 26;
 
-        // Pickup cores
+        // Cores pickup
         for (let i = cores.length - 1; i >= 0; i--) {
           const c = cores[i];
           c.age += dt;
@@ -1329,28 +1818,28 @@
           c.x = clamp(c.x + c.vx * dt, 30, WORLD_W - 30);
           c.y = clamp(c.y + c.vy * dt, 30, WORLD_H - 30);
           const d = dist(player.x, player.y, c.x, c.y);
-          if (d < 90) {
+          if (d < 95) {
             const [mx, my] = norm(player.x - c.x, player.y - c.y);
-            c.x += mx * 280 * dt;
-            c.y += my * 280 * dt;
+            c.x += mx * 300 * dt;
+            c.y += my * 300 * dt;
           }
           if (d < getBodyRadius() + c.r + 6) {
-            player.extraVolume = Math.min(2.2, player.extraVolume + c.value);
-            player.hp = Math.min(player.maxHp, player.hp + 6);
+            const vg = c.value * build.devourVolMult;
+            player.extraVolume = Math.min(2.6, player.extraVolume + vg);
+            player.hp = Math.min(player.maxHp, player.hp + 6 + build.devourHealBonus);
             player.wobble = Math.max(player.wobble, 0.5);
             player.squashX = 1.24; player.squashY = 1.24;
-            addText(c.x, c.y - 16, `吞噬 +${c.value.toFixed(2)}`, '#4ade80', 1.1);
+            addText(c.x, c.y - 16, `吞噬 +${vg.toFixed(2)}`, '#4ade80', 1.1);
             cores.splice(i, 1);
+            syncBuildPanel();
           }
         }
 
-        // Projectiles
+        // Player Projectiles (with ricochet bounce upgrade!)
         for (let i = projectiles.length - 1; i >= 0; i--) {
           const p = projectiles[i];
-          const stepX = p.vx * dt;
-          const stepY = p.vy * dt;
-          p.x += stepX;
-          p.y += stepY;
+          const stepX = p.vx * dt, stepY = p.vy * dt;
+          p.x += stepX; p.y += stepY;
           p.traveled += Math.hypot(stepX, stepY);
           p.spin += dt * 18;
 
@@ -1359,12 +1848,9 @@
             for (let k = 1; k <= 3; k++) {
               const t = k / 4;
               droplets.push({
-                x: lerp(player.x, p.x, t),
-                y: lerp(player.y, p.y, t),
-                vx: (Math.random() - 0.5) * 85,
-                vy: (Math.random() - 0.5) * 85,
-                r: 2.2 + Math.random() * 2,
-                age: 0, life: 0.24
+                x: lerp(player.x, p.x, t), y: lerp(player.y, p.y, t),
+                vx: (Math.random() - 0.5) * 85, vy: (Math.random() - 0.5) * 85,
+                r: 2.2 + Math.random() * 2, age: 0, life: 0.24
               });
             }
           }
@@ -1373,13 +1859,37 @@
           for (const e of enemies) {
             if (e.hp <= 0 || p.hitIds.has(e.id)) continue;
             if (dist(p.x, p.y, e.x, e.y) < p.r + e.r) {
+              p.hitIds.add(e.id);
               const [dx, dy] = norm(p.vx, p.vy);
               damageEnemy(e, p.dmg, dx, dy, p.isHeavy ? 250 : 120, '#fde68a', p.isHeavy);
               spawnSplash(p.x, p.y, dx, dy, p.isHeavy ? 11 : 6, p.isHeavy ? 1.05 : 0.8, p.isHeavy);
               pushMist(p.x, p.y, 90, dx * 280, dy * 280, 90, 0.35);
-              hitstop = Math.max(hitstop, p.isHeavy ? 0.034 : 0.016);
-              addShake(p.isHeavy ? 5.2 : 2.3);
-              createBlob(p.x, p.y, p.isHeavy ? 15 : 11, p.mass, e, p.hasPickaxe);
+              hitstop = Math.max(hitstop, p.isHeavy ? 0.030 : 0.014);
+              addShake(p.isHeavy ? 4.8 : 2.1);
+
+              // Stick a blob on hit enemy
+              createBlob(p.x, p.y, p.isHeavy ? 15 : 11, p.mass, e, p.bouncesLeft <= 0 && p.hasPickaxe);
+
+              // Ricochet bounce!
+              if (p.bouncesLeft > 0) {
+                let nearest = null, bestD = 260;
+                for (const other of enemies) {
+                  if (other.hp > 0 && !p.hitIds.has(other.id)) {
+                    const od = dist(p.x, p.y, other.x, other.y);
+                    if (od < bestD) { bestD = od; nearest = other; }
+                  }
+                }
+                if (nearest) {
+                  p.bouncesLeft -= 1;
+                  const spd = Math.hypot(p.vx, p.vy);
+                  const [bx, by] = norm(nearest.x - p.x, nearest.y - p.y);
+                  p.vx = bx * spd; p.vy = by * spd;
+                  p.traveled = 0;
+                  p.maxRange = bestD + 60;
+                  break;
+                }
+              }
+
               landed = true;
               break;
             }
@@ -1397,6 +1907,23 @@
           if (landed) projectiles.splice(i, 1);
         }
 
+        // Enemy Spitter Projectiles
+        for (let i = enemyShots.length - 1; i >= 0; i--) {
+          const s = enemyShots[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.age += dt;
+          if (s.age > 3.2 || s.x < 18 || s.x > WORLD_W - 18 || s.y < 18 || s.y > WORLD_H - 18) {
+            enemyShots.splice(i, 1);
+            continue;
+          }
+          if (player.z < 14 && dist(s.x, s.y, player.x, player.y) < s.r + getBodyRadius() - 3) {
+            const [kx, ky] = norm(s.vx, s.vy);
+            hurtPlayer(10, kx, ky);
+            enemyShots.splice(i, 1);
+          }
+        }
+
         // Blobs & Recall
         let spineBurstTriggered = false;
         for (let i = blobs.length - 1; i >= 0; i--) {
@@ -1404,18 +1931,12 @@
           b.age += dt;
 
           if (b.recalling) {
-            if (b.recallTension > 0) {
-              b.recallTension -= dt;
-              continue;
-            }
+            if (b.recallTension > 0) { b.recallTension -= dt; continue; }
             const [tx, ty] = norm(player.x - b.x, player.y - b.y);
-            const spd = config.recallSpeed * (b.hasPickaxe ? 1.12 : 1.0);
+            const spd = 1480 * build.recallSpeedMult * (b.hasPickaxe ? 1.12 : 1.0);
             const prevX = b.x, prevY = b.y;
-            b.vx = tx * spd;
-            b.vy = ty * spd;
-            b.x += b.vx * dt;
-            b.y += b.vy * dt;
-
+            b.vx = tx * spd; b.vy = ty * spd;
+            b.x += b.vx * dt; b.y += b.vy * dt;
             pushMist(b.x, b.y, 70, b.vx * 0.4, b.vy * 0.4, 20, 0.14);
 
             const sliceRadius = b.hasPickaxe ? b.r + 22 : b.r + 6;
@@ -1424,19 +1945,26 @@
               const segX = b.x - prevX, segY = b.y - prevY;
               const segLen2 = segX * segX + segY * segY || 1;
               const t = clamp(((e.x - prevX) * segX + (e.y - prevY) * segY) / segLen2, 0, 1);
-              const nearX = prevX + segX * t;
-              const nearY = prevY + segY * t;
+              const nearX = prevX + segX * t, nearY = prevY + segY * t;
               if (dist(nearX, nearY, e.x, e.y) < sliceRadius + e.r) {
                 b.hitEnemies.add(e.id);
                 e.recallHitsThisCast += 1;
-                const isShred = e.recallHitsThisCast >= 3;
-                const baseDmg = b.hasPickaxe ? 42 : 24;
-                const dmg = isShred ? Math.round(baseDmg * 1.6) : baseDmg;
+                const isShred = e.recallHitsThisCast >= build.shredThreshold;
+                const baseDmg = (b.hasPickaxe ? 42 : 24) * build.recallDmgMult;
+                const dmg = isShred ? Math.round(baseDmg * build.shredBonusMult) : Math.round(baseDmg);
                 if (isShred) {
-                  e.shredTimer = 3.0;
+                  e.shredTimer = 3.2;
                   addText(e.x, e.y - e.r - 28, '绞杀破甲!', '#f43f5e', 1.32);
-                  hitstop = Math.max(hitstop, 0.045);
-                  addShake(8.5);
+                  hitstop = Math.max(hitstop, 0.040);
+                  addShake(8.0);
+                }
+                if (build.recallStunSec > 0) {
+                  e.stunTimer = Math.max(e.stunTimer, build.recallStunSec);
+                  e.windup = 0;
+                }
+                if (build.recallBurnDps > 0) {
+                  e.burnTimer = 3.0;
+                  e.burnDps = build.recallBurnDps;
                 }
                 damageEnemy(e, dmg, tx, ty, 240, isShred ? '#fb7185' : '#fda4af', isShred || b.hasPickaxe);
                 currentRecallDmg += dmg;
@@ -1446,9 +1974,11 @@
 
             if (dist(b.x, b.y, player.x, player.y) < getBodyRadius() + 18) {
               if (b.hasPickaxe) player.pickaxeOut = false;
-              player.wobble = Math.min(0.95, player.wobble + 0.34);
-              player.squashX = 1.28;
-              player.squashY = 0.82;
+              if (build.recallHealPerBlob > 0) {
+                player.hp = Math.min(player.maxHp, player.hp + build.recallHealPerBlob);
+              }
+              player.wobble = Math.min(0.95, player.wobble + 0.32);
+              player.squashX = 1.28; player.squashY = 0.82;
               if (config.mimic === 'spines' && !spineBurstTriggered) {
                 spineBurstTriggered = true;
                 fireSpineBurst();
@@ -1460,10 +1990,7 @@
           } else {
             if (b.attachedEnemy) {
               if (b.attachedEnemy.hp <= 0) b.attachedEnemy = null;
-              else {
-                b.x = b.attachedEnemy.x + b.offsetX;
-                b.y = b.attachedEnemy.y + b.offsetY;
-              }
+              else { b.x = b.attachedEnemy.x + b.offsetX; b.y = b.attachedEnemy.y + b.offsetY; }
             }
             if (b.age >= b.life) {
               if (b.attachedEnemy) b.attachedEnemy.coatCount = Math.max(0, b.attachedEnemy.coatCount - 1);
@@ -1479,6 +2006,18 @@
           if (e.hp <= 0) { enemies.splice(i, 1); continue; }
           e.flash = Math.max(0, e.flash - dt);
           e.shredTimer = Math.max(0, e.shredTimer - dt);
+          e.stunTimer = Math.max(0, e.stunTimer - dt);
+
+          // Dragon blood burn DoT
+          if (e.burnTimer > 0) {
+            e.burnTimer -= dt;
+            e.burnTick += dt;
+            if (e.burnTick >= 0.5) {
+              e.burnTick = 0;
+              damageEnemy(e, Math.round(e.burnDps * 0.5), 0, 0, 0, '#fb923c', false);
+              if (e.hp <= 0) { enemies.splice(i, 1); continue; }
+            }
+          }
 
           let groundSlow = false;
           for (const b of blobs) {
@@ -1487,13 +2026,31 @@
               break;
             }
           }
-          const slowMul = (e.coatCount > 0 ? Math.max(0.45, 1 - e.coatCount * 0.18) : 1) * (groundSlow ? 0.72 : 1);
+          const slowMul = (e.coatCount > 0 ? Math.max(0.42, 1 - e.coatCount * 0.18) : 1) * (groundSlow ? 0.72 : 1);
 
-          if (config.aiEnabled) {
+          if (config.aiEnabled && e.stunTimer <= 0) {
             const dToP = dist(e.x, e.y, player.x, player.y);
             const [tx, ty] = norm(player.x - e.x, player.y - e.y);
 
-            if (e.charging > 0) {
+            if (e.type === 'spitter') {
+              // Ranged Crystal Spitter keeps mid-distance & fires aimed crystal bolts
+              e.aiTimer -= dt;
+              const desiredMove = dToP < 230 ? -1 : (dToP > 380 ? 1 : 0);
+              e.vx = lerp(e.vx, tx * e.speed * desiredMove * slowMul, Math.min(1, dt * 4));
+              e.vy = lerp(e.vy, ty * e.speed * desiredMove * slowMul, Math.min(1, dt * 4));
+              if (e.windup > 0) {
+                e.windup -= dt;
+                if (e.windup <= 0) {
+                  const [sx, sy] = norm(player.x - e.x, player.y - e.y);
+                  enemyShots.push({ x: e.x + sx * 18, y: e.y + sy * 18, vx: sx * 390, vy: sy * 390, r: 7, age: 0 });
+                  e.aiTimer = 1.9 + Math.random() * 0.7;
+                }
+              } else if (e.aiTimer <= 0 && dToP < 560) {
+                e.windup = 0.45;
+                e.chargeDirX = tx;
+                e.chargeDirY = ty;
+              }
+            } else if (e.charging > 0) {
               e.charging -= dt;
               const spd = e.type === 'golem' ? 420 : 380;
               e.vx = lerp(e.vx, e.chargeDirX * spd * slowMul, Math.min(1, dt * 12));
@@ -1510,8 +2067,7 @@
               e.aiTimer -= dt;
               if (e.aiTimer <= 0 && dToP < (e.type === 'golem' ? 250 : 190)) {
                 e.windup = e.type === 'golem' ? 0.62 : 0.38;
-                e.chargeDirX = tx;
-                e.chargeDirY = ty;
+                e.chargeDirX = tx; e.chargeDirY = ty;
               } else {
                 const desired = e.speed * slowMul;
                 e.vx = lerp(e.vx, tx * desired, Math.min(1, dt * 4.5));
@@ -1519,8 +2075,8 @@
               }
             }
           } else {
-            e.vx *= Math.exp(-dt * 8);
-            e.vy *= Math.exp(-dt * 8);
+            e.vx *= Math.exp(-dt * 10);
+            e.vy *= Math.exp(-dt * 10);
           }
 
           for (let j = 0; j < enemies.length; j++) {
@@ -1538,42 +2094,32 @@
           e.x = clamp(e.x + e.vx * dt, e.r + 18, WORLD_W - e.r - 18);
           e.y = clamp(e.y + e.vy * dt, e.r + 18, WORLD_H - e.r - 18);
 
-          if (player.state !== 'Puddle' && player.state !== 'Lunge' && player.z < 12 && player.invulnTimer <= 0) {
-            if (dist(e.x, e.y, player.x, player.y) < e.r + getBodyRadius() - 2) {
-              const dmg = e.type === 'golem' ? 14 : 7;
-              player.hp = Math.max(10, player.hp - dmg);
-              player.invulnTimer = 0.65;
-              const [kx, ky] = norm(player.x - e.x, player.y - e.y);
-              player.vx += kx * 340;
-              player.vy += ky * 340;
-              addText(player.x, player.y - 32, `-${dmg}`, '#f87171', 1.1);
-              addShake(6);
-            }
+          if (player.z < 12 && dist(e.x, e.y, player.x, player.y) < e.r + getBodyRadius() - 2) {
+            const [kx, ky] = norm(player.x - e.x, player.y - e.y);
+            hurtPlayer(e.type === 'golem' ? 14 : 7, kx, ky);
           }
         }
 
-        for (let i = spikes.length - 1; i >= 0; i--) {
-          spikes[i].age += dt;
-          if (spikes[i].age >= spikes[i].life) spikes.splice(i, 1);
+        // Room Clear Detection -> Open Roguelite 3-Choice Draft!
+        if (enemies.length === 0) {
+          roomClearDelay += dt;
+          if (roomClearDelay >= 0.75) {
+            roomClearDelay = 0;
+            openDraftModal(true);
+          }
         }
-        for (let i = shockwaves.length - 1; i >= 0; i--) {
-          shockwaves[i].age += dt;
-          if (shockwaves[i].age >= shockwaves[i].life) shockwaves.splice(i, 1);
-        }
+
+        for (let i = spikes.length - 1; i >= 0; i--) { spikes[i].age += dt; if (spikes[i].age >= spikes[i].life) spikes.splice(i, 1); }
+        for (let i = shockwaves.length - 1; i >= 0; i--) { shockwaves[i].age += dt; if (shockwaves[i].age >= shockwaves[i].life) shockwaves.splice(i, 1); }
         for (let i = droplets.length - 1; i >= 0; i--) {
-          const d = droplets[i];
-          d.age += dt;
+          const d = droplets[i]; d.age += dt;
           if (d.age >= d.life) { droplets.splice(i, 1); continue; }
-          d.vx *= Math.exp(-dt * 6.5);
-          d.vy *= Math.exp(-dt * 6.5);
-          d.x += d.vx * dt;
-          d.y += d.vy * dt;
+          d.vx *= Math.exp(-dt * 6.5); d.vy *= Math.exp(-dt * 6.5);
+          d.x += d.vx * dt; d.y += d.vy * dt;
         }
         for (let i = floatTexts.length - 1; i >= 0; i--) {
-          const ft = floatTexts[i];
-          ft.age += dt;
-          ft.y += ft.vy * dt;
-          ft.vy *= Math.exp(-dt * 3.5);
+          const ft = floatTexts[i]; ft.age += dt;
+          ft.y += ft.vy * dt; ft.vy *= Math.exp(-dt * 3.5);
           if (ft.age >= ft.life) floatTexts.splice(i, 1);
         }
 
@@ -1632,7 +2178,6 @@
         ctx.beginPath();
         ctx.ellipse(-rx * 0.32, -ry * 0.34, rx * 0.26, ry * 0.13, -0.5, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.restore();
       }
 
@@ -1641,8 +2186,7 @@
         if (d < 8) return;
         const [dx, dy] = norm(bx - ax, by - ay);
         const px = -dy, py = dx;
-        const midX = (ax + bx) * 0.5;
-        const midY = (ay + by) * 0.5;
+        const midX = (ax + bx) * 0.5, midY = (ay + by) * 0.5;
         const midW = Math.max(1.2, thickness * clamp(1 - d / 360, 0.18, 0.55));
 
         ctx.save();
@@ -1664,8 +2208,7 @@
         ctx.strokeStyle = bright ? 'rgba(255,255,255,0.92)' : rgba(preset.rim, 0.72);
         ctx.lineWidth = bright ? 1.8 : 1.0;
         ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(bx, by);
+        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
         ctx.stroke();
         ctx.restore();
       }
@@ -1701,7 +2244,7 @@
         const rx = baseR * player.squashX * speedStretch * (1 + wob) * (isPuddle ? 1.18 : 1) * (1 + player.coil * 0.16) * airScale;
         const ry = baseR * player.squashY / Math.sqrt(speedStretch) * (1 - wob) * (isPuddle ? 0.76 : 1) * coilSquash * airScale;
 
-        // Ground shadow & caustics stay anchored at ground (player.x, player.y)
+        // Ground shadow + caustics
         ctx.save();
         ctx.translate(player.x, player.y);
         ctx.rotate(moveAng);
@@ -1710,7 +2253,6 @@
         ctx.beginPath();
         ctx.ellipse(3, 8, rx * 1.08 * shadowScale, ry * 0.92 * shadowScale, 0, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.fillStyle = preset.caustic;
         ctx.globalAlpha = shadowScale;
         ctx.beginPath();
@@ -1718,11 +2260,10 @@
         ctx.fill();
         ctx.restore();
 
-        // Body lifted by player.z
         ctx.save();
         ctx.translate(player.x, player.y - player.z);
 
-        // RMB Hydro-Lunge directional pressure gauge
+        // Hydro-Lunge directional pressure gauge
         if (player.coil > 0.08) {
           const aimAng = Math.atan2(player.aimY, player.aimX);
           ctx.save();
@@ -1735,12 +2276,11 @@
           ctx.lineWidth = 3.5 + player.coil * 5.5;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(baseR * 0.7, 0);
-          ctx.lineTo(lineLen, 0);
+          ctx.moveTo(baseR * 0.7, 0); ctx.lineTo(lineLen, 0);
           ctx.stroke();
 
           if (player.coil >= 0.75) {
-            ctx.strokeStyle = rgba(preset.rim, 0.8);
+            ctx.strokeStyle = rgba(preset.rim, 0.82);
             ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.arc(0, 0, baseR * (1.28 + Math.sin(time * 28) * 0.06), 0, Math.PI * 2);
@@ -1772,8 +2312,7 @@
         for (let i = 0; i <= pts; i++) {
           const a = (i / pts) * Math.PI * 2;
           const ripple = 1 + Math.sin(a * 3 + time * 4.5) * (0.03 + player.wobble * 0.08) + Math.cos(a * 2 - time * 3.1) * 0.025;
-          const px = Math.cos(a) * rx * ripple;
-          const py = Math.sin(a) * ry * ripple;
+          const px = Math.cos(a) * rx * ripple, py = Math.sin(a) * ry * ripple;
           if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
         ctx.closePath();
@@ -1790,7 +2329,7 @@
         ctx.lineWidth = player.invulnTimer > 0 ? 2.6 : 1.8;
         ctx.stroke();
 
-        // Internal suspended loot
+        // Suspended loot & curse crystals inside transparent body!
         if (config.mimic === 'pickaxe' && !player.pickaxeOut) {
           drawPickaxeIcon(0, 0, player.mimicAngle - moveAng, baseR / 24);
         } else if (config.mimic === 'spines') {
@@ -1812,6 +2351,18 @@
           ctx.restore();
         }
 
+        // Visual suspended Roguelite crystal shards inside body!
+        const visualShards = Math.min(6, build.owned.length);
+        for (let s = 0; s < visualShards; s++) {
+          const sa = (s / Math.max(1, visualShards)) * Math.PI * 2 - time * 1.1;
+          const sx = Math.cos(sa) * rx * 0.42;
+          const sy = Math.sin(sa) * ry * 0.42;
+          ctx.fillStyle = build.owned[s].curse ? 'rgba(233, 213, 255, 0.85)' : 'rgba(254, 240, 138, 0.82)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
         for (const bb of player.bubbles) {
           const ba = bb.ang + time * bb.spd;
           const bx = Math.cos(ba) * rx * bb.r * (1 - player.coil * 0.45);
@@ -1826,23 +2377,24 @@
         ctx.beginPath();
         ctx.ellipse(-rx * 0.3, -ry * 0.34, rx * 0.28, ry * 0.12, -0.45, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.restore();
       }
 
       function drawEnemies(preset) {
+        const devourLine = 42 + build.devourThresholdBonus;
         for (const e of enemies) {
           ctx.save();
           ctx.translate(e.x, e.y);
 
           if (e.windup > 0) {
             const wAlpha = 0.25 + (1 - e.windup / 0.62) * 0.5;
-            ctx.strokeStyle = `rgba(244, 63, 94, ${wAlpha.toFixed(2)})`;
+            ctx.strokeStyle = e.type === 'spitter' ? `rgba(192, 132, 252, ${wAlpha.toFixed(2)})` : `rgba(244, 63, 94, ${wAlpha.toFixed(2)})`;
             ctx.lineWidth = e.type === 'golem' ? 4 : 2.5;
             ctx.setLineDash([6, 6]);
             ctx.beginPath();
             ctx.moveTo(0, 0);
-            ctx.lineTo(e.chargeDirX * (e.type === 'golem' ? 165 : 115), e.chargeDirY * (e.type === 'golem' ? 165 : 115));
+            ctx.lineTo(e.chargeDirX * (e.type === 'golem' ? 165 : (e.type === 'spitter' ? 240 : 115)),
+                       e.chargeDirY * (e.type === 'golem' ? 165 : (e.type === 'spitter' ? 240 : 115)));
             ctx.stroke();
             ctx.setLineDash([]);
           }
@@ -1864,12 +2416,27 @@
               if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
             ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-
+            ctx.fill(); ctx.stroke();
             ctx.fillStyle = e.windup > 0 ? '#fb7185' : '#f59e0b';
             ctx.beginPath();
             ctx.arc(0, 0, 7, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (e.type === 'spitter') {
+            ctx.fillStyle = e.flash > 0 ? '#ffffff' : '#4a2e63';
+            ctx.strokeStyle = e.shredTimer > 0 ? '#fb7185' : '#c084fc';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2 + time * 0.8;
+              const rad = e.r * (k % 2 === 0 ? 1.15 : 0.75);
+              const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+              if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#e9d5ff';
+            ctx.beginPath();
+            ctx.arc(0, 0, 5, 0, Math.PI * 2);
             ctx.fill();
           } else {
             const ang = Math.atan2(player.y - e.y, player.x - e.x);
@@ -1883,28 +2450,45 @@
             ctx.lineTo(-e.r * 1.05, 0);
             ctx.lineTo(-e.r * 0.6, e.r * 0.95);
             ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
+            ctx.fill(); ctx.stroke();
             ctx.rotate(-ang);
           }
 
+          // Stun ring
+          if (e.stunTimer > 0) {
+            ctx.strokeStyle = '#fde047';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, -e.r - 4, 7, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          // Burn aura
+          if (e.burnTimer > 0) {
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.8)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, e.r + 6, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          // Coated ring
           if (e.coatCount > 0) {
-            ctx.strokeStyle = rgba(preset.core, 0.75);
+            ctx.strokeStyle = rgba(preset.core, 0.78);
             ctx.lineWidth = 2 + Math.min(3, e.coatCount);
             ctx.beginPath();
             ctx.arc(0, 0, e.r + 3, 0, Math.PI * 2);
             ctx.stroke();
           }
 
+          // HP bar (turns emerald green when within direct devour threshold!)
           const bw = e.type === 'golem' ? 54 : 34;
           const bh = 4;
           const by = -e.r - 12;
-          ctx.fillStyle = 'rgba(0,0,0,0.6)';
+          ctx.fillStyle = 'rgba(0,0,0,0.65)';
           ctx.fillRect(-bw / 2, by, bw, bh);
           const pct = clamp(e.hp / e.maxHp, 0, 1);
-          ctx.fillStyle = (e.type === 'crawler' && e.hp <= 42) ? '#4ade80' : '#f43f5e';
+          const canDevour = (e.type !== 'golem' || build.devourCanEatGolem) && e.hp <= devourLine;
+          ctx.fillStyle = canDevour ? '#4ade80' : '#f43f5e';
           ctx.fillRect(-bw / 2, by, bw * pct, bh);
-
           ctx.restore();
         }
       }
@@ -1940,7 +2524,6 @@
           ctx.beginPath();
           ctx.arc(0, 0, c.r * 2.2, 0, Math.PI * 2);
           ctx.fill();
-
           ctx.fillStyle = '#bbf7d0';
           ctx.strokeStyle = '#22c55e';
           ctx.lineWidth = 1.6;
@@ -1950,8 +2533,7 @@
           ctx.lineTo(0, c.r * pulse);
           ctx.lineTo(-c.r * 0.75 * pulse, 0);
           ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
+          ctx.fill(); ctx.stroke();
           ctx.restore();
         }
 
@@ -1968,6 +2550,19 @@
         }
 
         drawEnemies(preset);
+
+        // Enemy crystal bolts
+        for (const s of enemyShots) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.fillStyle = '#e9d5ff';
+          ctx.strokeStyle = '#a855f7';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, s.r, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
 
         for (const b of blobs) {
           if (b.recalling) {
@@ -2067,18 +2662,23 @@
         ctx.restore();
 
         // HUD DOM updates
+        document.getElementById('hudRoom').textContent = currentRoom;
+        document.getElementById('hudEnemies').textContent = enemies.length;
         document.getElementById('hudVolume').textContent = getActiveBodyVolume().toFixed(2);
         document.getElementById('hudBlobs').textContent = blobs.length;
-        document.getElementById('hudMaxBlobs').textContent = config.maxBlobs;
+        document.getElementById('hudMaxBlobs').textContent = build.maxBlobs;
         document.getElementById('hudHp').textContent = Math.round(player.hp);
-        document.getElementById('hudBestRecall').textContent = bestRecallDmg;
+        document.getElementById('hudMaxHp').textContent = player.maxHp;
+        document.getElementById('hudBestRecall').textContent = `最高回流: ${bestRecallDmg}`;
         document.getElementById('hudFps').textContent = `${displayedFps} FPS`;
+        document.getElementById('stDmgMult').textContent = `${getGlobalDamageMult().toFixed(2)}x`;
 
-        const stateLabel = player.state === 'Puddle' ? '化滩滑行 (穿敌+无敌)'
+        const stateLabel = pausedForDraft ? '三选一构筑中'
+          : player.state === 'Puddle' ? '化滩滑行 (穿敌+无敌)'
           : player.state === 'Lunge' ? '蓄压扑砸'
           : player.z > 2 ? '跳跃滞空'
-          : mouse.rightDown ? (player.coil >= 0.75 ? '右键蓄满! 松手重砸' : '右键蓄压中...')
-          : mouse.leftDown ? '左键连射中'
+          : lungeCharging ? (player.coil >= 0.75 ? '蓄满! 松手重砸' : '压缩蓄压中...')
+          : mouse.leftDown ? '连射中'
           : '常态';
         document.getElementById('hudStatePill').textContent = stateLabel;
 
@@ -2091,7 +2691,7 @@
         }
       }
 
-      // --- INPUT BINDINGS (V2) ---
+      // --- INPUT BINDINGS ---
       function updateMousePos(e) {
         const rect = canvas.getBoundingClientRect();
         mouse.x = clamp(((e.clientX - rect.left) / rect.width) * WORLD_W, 0, WORLD_W);
@@ -2100,43 +2700,66 @@
 
       canvas.addEventListener('pointermove', updateMousePos);
       canvas.addEventListener('pointerdown', (e) => {
+        if (pausedForDraft) return;
         updateMousePos(e);
         if (e.button === 0) {
           mouse.leftDown = true;
-          performSlimeCast(); // ZERO-LATENCY instant shot on press!
+          performSlimeCast();
         } else if (e.button === 2) {
-          mouse.rightDown = true;
-          mouse.rightHoldTime = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!config.disableRmb) {
+            mouse.rightDown = true;
+            lungeCharging = true;
+            lungeHoldTime = 0;
+          }
         }
       });
       window.addEventListener('pointerup', (e) => {
         if (e.button === 0) {
           mouse.leftDown = false;
-        } else if (e.button === 2 && mouse.rightDown) {
-          mouse.rightDown = false;
-          const power = clamp(mouse.rightHoldTime / 0.42, 0, 1);
-          mouse.rightHoldTime = 0;
-          performHydroLunge(power);
+        } else if (e.button === 2) {
+          if (mouse.rightDown) {
+            e.preventDefault();
+            mouse.rightDown = false;
+            if (lungeCharging) {
+              lungeCharging = false;
+              const power = clamp(lungeHoldTime / 0.42, 0, 1);
+              lungeHoldTime = 0;
+              performHydroLunge(power);
+            }
+          }
         }
       });
-      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
       window.addEventListener('blur', () => {
         mouse.leftDown = false;
         mouse.rightDown = false;
+        lungeCharging = false;
+        lungeHoldTime = 0;
         player.puddleHeld = false;
         for (const k in keys) keys[k] = false;
       });
 
       window.addEventListener('keydown', (e) => {
+        if (pausedForDraft) {
+          if (e.code === 'Digit1') selectDraftChoice(0);
+          else if (e.code === 'Digit2') selectDraftChoice(1);
+          else if (e.code === 'Digit3') selectDraftChoice(2);
+          return;
+        }
         if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
           e.preventDefault();
         }
+        if (e.repeat) return;
         keys[e.code] = true;
         if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
           player.puddleHeld = true;
           startPuddle();
         } else if (e.code === 'KeyE') {
           triggerRecall();
+        } else if (e.code === 'KeyQ') {
+          lungeCharging = true;
+          lungeHoldTime = 0;
         } else if (e.code === 'Space') {
           performJump();
         }
@@ -2145,6 +2768,11 @@
         keys[e.code] = false;
         if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
           player.puddleHeld = false;
+        } else if (e.code === 'KeyQ' && lungeCharging) {
+          lungeCharging = false;
+          const power = clamp(lungeHoldTime / 0.42, 0, 1);
+          lungeHoldTime = 0;
+          performHydroLunge(power);
         }
       });
 
@@ -2159,22 +2787,17 @@
       }
 
       document.querySelectorAll('.preset-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          config.presetKey = btn.dataset.preset;
-          syncButtonStates();
-        });
+        btn.addEventListener('click', () => { config.presetKey = btn.dataset.preset; syncButtonStates(); });
       });
       document.querySelectorAll('.mimic-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          config.mimic = btn.dataset.mimic;
-          player.pickaxeOut = false;
-          syncButtonStates();
-        });
+        btn.addEventListener('click', () => { config.mimic = btn.dataset.mimic; player.pickaxeOut = false; syncButtonStates(); });
       });
 
-      document.getElementById('btnSpawnWave').addEventListener('click', spawnWave);
-      document.getElementById('btnSpawnGolem').addEventListener('click', () => {
-        spawnEnemy('golem', WORLD_W * (0.65 + Math.random() * 0.2), WORLD_H * (0.25 + Math.random() * 0.5));
+      document.getElementById('btnDraftNow').addEventListener('click', () => openDraftModal(false));
+      document.getElementById('btnNextWave').addEventListener('click', () => {
+        if (pausedForDraft) closeDraftModal(false);
+        currentRoom += 1;
+        spawnRoomWave(currentRoom);
       });
       document.getElementById('btnToggleAI').addEventListener('click', (e) => {
         config.aiEnabled = !config.aiEnabled;
@@ -2182,30 +2805,28 @@
       });
       document.getElementById('btnReset').addEventListener('click', resetAll);
 
-      document.getElementById('slVol').addEventListener('input', (e) => {
-        config.baseVolume = parseFloat(e.target.value);
-        document.getElementById('valVol').textContent = config.baseVolume.toFixed(2);
+      document.getElementById('btnReroll').addEventListener('click', () => {
+        const isRoomClear = currentChoices[0] ? currentChoices[0].isRoomClear : false;
+        renderDraftChoices(rollUpgrades(3), isRoomClear);
       });
-      document.getElementById('slProjSpd').addEventListener('input', (e) => {
-        config.projSpeed = parseFloat(e.target.value);
-        document.getElementById('valProjSpd').textContent = config.projSpeed;
+      document.getElementById('btnSkipDraft').addEventListener('click', () => {
+        const isRoomClear = currentChoices[0] ? currentChoices[0].isRoomClear : false;
+        player.hp = Math.min(player.maxHp, player.hp + 18);
+        closeDraftModal(isRoomClear);
       });
-      document.getElementById('slRecallSpd').addEventListener('input', (e) => {
-        config.recallSpeed = parseFloat(e.target.value);
-        document.getElementById('valRecallSpd').textContent = config.recallSpeed;
-      });
-      document.getElementById('slMaxBlobs').addEventListener('input', (e) => {
-        config.maxBlobs = parseInt(e.target.value, 10);
-        document.getElementById('valMaxBlobs').textContent = config.maxBlobs;
-        enforceBlobLimit();
+
+      document.getElementById('chkDisableRmb').addEventListener('change', (e) => {
+        config.disableRmb = e.target.checked;
       });
       document.getElementById('chkMist').addEventListener('change', (e) => {
         config.mistEnabled = e.target.checked;
       });
 
+      // Boot
       initMist();
-      spawnWave();
+      spawnRoomWave(1);
       syncButtonStates();
+      syncBuildPanel();
 
       let lastTs = performance.now();
       function loop(ts) {
