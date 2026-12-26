@@ -1100,6 +1100,7 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
         MyLoc.Y = Clamped.Y;
     }
     const float HalfH = CollisionCapsule ? CollisionCapsule->GetScaledCapsuleHalfHeight() : 54.f;
+    if (GM) GroundZ = GM->GetArenaFloorZ();
     MyLoc.Z = static_cast<double>(GroundZ) + static_cast<double>(HalfH);
     SetActorLocation(MyLoc);
 

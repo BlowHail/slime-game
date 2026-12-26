@@ -156,7 +156,7 @@ public:
 
     FVector ClampToArena(const FVector& Pos, float PaddingCm = 40.f) const;
     FVector FindSafeSpawnPosition(float MinDistFromPlayerCm = 380.f) const;
-    float SampleGroundZ(const FVector& QueryPos) const;
+    float GetArenaFloorZ() const { return static_cast<float>(ArenaCenter.Z); }
 
 private:
     EZMRogueRunState RunState = EZMRogueRunState::Combat;

@@ -1,6 +1,9 @@
 #include "ZMPlayerController.h"
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueEnemy.h"
+#include "SlimeCombatComponent.h"
+#include "Engine/World.h"
 
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -33,6 +36,10 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     if (Slime && Slime->IsPuddleSliding())
     {
         Slime->PreparePuddleMovement(DeltaTime);
+    }
+    else if (Slime && Slime->UsesArenaWalking())
+    {
+        Slime->PrepareArenaWalking(DeltaTime);
     }
     if (!IsLocalPlayerController() || !Slime) return;
 
@@ -174,29 +181,64 @@ FVector AZMPlayerController::ResolveAimDirection(const AZMPlayerCharacter* Slime
     return Slime ? Slime->GetActorForwardVector().GetSafeNormal2D() : FVector::ForwardVector;
 }
 
+bool AZMPlayerController::ShowArenaReticle() const
+{
+    const auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    const auto* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    return GM && !bFreeLook && Slime && !Slime->IsDead() && !GM->IsInputBlockedByModal();
+}
+
+EMouseCursor::Type AZMPlayerController::GetMouseCursor() const
+{
+    return ShowArenaReticle() ? EMouseCursor::None : Super::GetMouseCursor();
+}
+
 bool AZMPlayerController::GetCursorGroundDirection(FVector& OutDirection) const
+{
+    float X, Y;
+    return GetMousePosition(X, Y) && GetAimDirectionAtScreen(FVector2D(X, Y), OutDirection);
+}
+
+bool AZMPlayerController::GetAimDirectionAtScreen(FVector2D ScreenPosition, FVector& OutDirection) const
 {
     const APawn* Controlled = GetPawn();
     if (!Controlled) return false;
 
     FVector RayOrigin, RayDir;
-    if (!DeprojectMousePositionToWorld(RayOrigin, RayDir) || FMath::Abs(RayDir.Z) < 1e-4)
-        return false;
+    if (!DeprojectScreenPositionToWorld(ScreenPosition.X, ScreenPosition.Y, RayOrigin, RayDir)
+        || FMath::Abs(RayDir.Z) < 1e-4) return false;
 
+    const AZMPlayerCharacter* Slime = Cast<AZMPlayerCharacter>(Controlled);
+    const bool bArena = !bFreeLook && Slime && Slime->GetCombatSystem()
+        && GetWorld()->GetAuthGameMode<AZMRogueGameMode>();
     double PlaneZ = Controlled->GetActorLocation().Z;
-    if (const auto* Char = Cast<ACharacter>(Controlled); Char && Char->GetCapsuleComponent())
+    if (bArena)
+    {
+        // Only correct parallax for a live capsule actually under this pixel.
+        // There is no nearest-enemy search, lock or projectile steering.
+        PlaneZ = Slime->GetCombatSystem()->GetOwnerBodyCenter().Z;
+        FHitResult Hit;
+        if (GetWorld()->LineTraceSingleByObjectType(Hit, RayOrigin, RayOrigin + RayDir * 20000.0,
+            FCollisionObjectQueryParams(ECC_Pawn), FCollisionQueryParams(SCENE_QUERY_STAT(SlimeAim), false, Controlled)))
+        {
+            const auto* Enemy = Cast<AZMRogueEnemy>(Hit.GetActor());
+            if (Enemy && Enemy->GetCurrentHealth() > 0.f)
+            {
+                OutDirection = (Enemy->GetActorLocation() - Controlled->GetActorLocation()).GetSafeNormal2D();
+                if (!OutDirection.IsNearlyZero()) return true;
+            }
+        }
+    }
+    else if (const auto* Char = Cast<ACharacter>(Controlled); Char && Char->GetCapsuleComponent())
     {
         PlaneZ -= Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     }
 
     const double T = (PlaneZ - RayOrigin.Z) / RayDir.Z;
     if (T <= 0.0) return false;
-
-    const FVector HitPoint = RayOrigin + RayDir * T;
-    FVector Delta = HitPoint - Controlled->GetActorLocation();
+    FVector Delta = RayOrigin + RayDir * T - Controlled->GetActorLocation();
     Delta.Z = 0.0;
     if (Delta.SizeSquared2D() <= 16.0) return false;
-
     OutDirection = Delta.GetSafeNormal2D();
     return true;
 }
@@ -243,7 +285,12 @@ void AZMPlayerController::Move(const FInputActionValue& Value)
             if (Slime->TryEnterPassage(MoveVector, false)) return;
             const float Scale = Slime->GetMoveInputScale();
             if (Scale <= 0.f) return;
-            Controlled->AddMovementInput(MoveVector, Scale);
+            // Arena speed modifiers belong to MaxSpeed. Values above one
+            // would be clamped away on the input vector.
+            if (Slime->UsesArenaWalking())
+                Controlled->AddMovementInput(MoveVector.GetClampedToMaxSize(1.0));
+            else
+                Controlled->AddMovementInput(MoveVector, Scale);
             return;
         }
         Controlled->AddMovementInput(MoveVector);

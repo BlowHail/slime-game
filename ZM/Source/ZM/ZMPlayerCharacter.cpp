@@ -17,6 +17,7 @@
 #include "SlimePassage.h"
 #include "SlimeVolumeComponent.h"
 #include "ZMInteractionSamplerComponent.h"
+#include "ZMRogueGameMode.h"
 
 AZMPlayerCharacter::AZMPlayerCharacter()
 {
@@ -77,6 +78,29 @@ void AZMPlayerCharacter::TeleportSucceeded(bool bIsATest)
 void AZMPlayerCharacter::BeginPlay()
 {
     Super::BeginPlay();
+    bArenaControls = GetWorld()->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    if (bArenaControls)
+    {
+        // Preserve the width of the old camera at the player while narrowing the lens.
+        OverheadDistance *= FMath::Tan(FMath::DegreesToRadians(FollowCamera->FieldOfView * 0.5f))
+            / FMath::Tan(FMath::DegreesToRadians(ArenaFOV * 0.5f));
+        FollowCamera->SetFieldOfView(ArenaFOV);
+        CameraBoom->bInheritPitch = false;
+        FRotator View = CameraBoom->GetRelativeRotation();
+        View.Pitch = -50.f;
+        CameraBoom->SetRelativeRotation(View);
+        CameraBoom->bEnableCameraLag = false;
+        bUseMovementFraming = false;
+        ArenaBaseSpeed = GetCharacterMovement()->MaxWalkSpeed;
+        // A tap travels 294 cm (about 60% of the initial light shot range).
+        PuddleDurationSeconds = 0.28f;
+        PuddleInvulnerableSeconds = PuddleDurationSeconds;
+        PuddleCooldownSeconds = 0.45f;
+        PuddleSlideSpeed = 1050.f;
+        PuddleHoldSlideSpeed = 810.f;
+        PuddleSteeringRateDeg = 270.f;
+        PuddleHoldSteeringRateDeg = 490.f;
+    }
     SetFreeCamera(false);
     CurrentHealth = GetMaxHealth();
     SlimeVolumeControl->AddTickPrerequisiteActor(this);
@@ -333,10 +357,37 @@ float AZMPlayerCharacter::GetDevourRadiusCm() const
     return BaseDevourRadiusCm * Scale;
 }
 
+void AZMPlayerCharacter::PrepareArenaWalking(float DeltaSeconds)
+{
+    UCharacterMovementComponent* Movement = GetCharacterMovement();
+    if (!UsesArenaWalking() || !Movement->IsMovingOnGround() || DeltaSeconds <= 0.f) return;
+
+    // Filter once, after all input actions, before CharacterMovement sweeps.
+    // Use its post-collision velocity so a blocked direction never stores momentum.
+    const FVector Input = ConsumeMovementInputVector().GetClampedToMaxSize2D(1.0);
+    const float TargetSpeed = ArenaBaseSpeed * GetMoveInputScale();
+    const float Alpha = 1.f - FMath::Pow(1.f - GroundResponse / 60.f, DeltaSeconds * 60.f);
+    FVector Next = FMath::Lerp(Movement->Velocity, Input * TargetSpeed, Alpha);
+    Next.Z = 0;
+    if (Input.IsNearlyZero() && Next.SizeSquared2D() < 1.0) Next = FVector::ZeroVector;
+
+    // Encode the filtered speed as the analog cap too, to avoid a second
+    // acceleration pass. Keep full input available above the base walk speed.
+    Movement->MaxWalkSpeed = FMath::Max(ArenaBaseSpeed, TargetSpeed);
+    Movement->Velocity.X = Next.X;
+    Movement->Velocity.Y = Next.Y;
+    AddMovementInput(Next.GetSafeNormal2D(), FMath::Min(1.f, float(Next.Size2D()) / Movement->MaxWalkSpeed));
+}
+
 float AZMPlayerCharacter::GetMoveInputScale() const
 {
     if (bIsDead) return 0.f;
     const float BuildMoveMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MoveSpeedMultiplier, 0.5f, 1.6f) : 1.f;
+    if (UsesArenaWalking())
+    {
+        if (bLungeCharging) return BuildMoveMult * (175.f / 345.f);
+        return BuildMoveMult * (bAttackHeld ? 295.f / 345.f : 1.f);
+    }
     switch (ActionState)
     {
     case ESlimeActionState::PuddleSlide:
@@ -788,13 +839,21 @@ bool AZMPlayerCharacter::RequestRecall()
         return false;
     }
 
-    CancelLungeCharge();
     if (ActionState == ESlimeActionState::PuddleSlide) EndPuddleSlide();
-    if (ActionState == ESlimeActionState::Attacking) EndAttack(false);
-
-    AttackBufferRemaining = 0.f;
-    RecallElapsedSeconds = 0.f;
-    SetActionState(ESlimeActionState::Recalling);
+    if (bArenaControls)
+    {
+        // Returning droplets own their flight. Neither attacks nor charge
+        // should have to wait for the recall animation to complete.
+        RecallCooldownRemaining = GetRecallCooldownDuration();
+    }
+    else
+    {
+        CancelLungeCharge();
+        if (ActionState == ESlimeActionState::Attacking) EndAttack(false);
+        AttackBufferRemaining = 0.f;
+        RecallElapsedSeconds = 0.f;
+        SetActionState(ESlimeActionState::Recalling);
+    }
     const float Vol = SlimeVolumeControl->GetCurrentVolume();
     OnRecallRequested.Broadcast(GetActorLocation(), Vol);
 

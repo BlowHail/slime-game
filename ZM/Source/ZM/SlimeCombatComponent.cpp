@@ -11,6 +11,7 @@
 #include "SlimeVolumeComponent.h"
 #include "ZMDamageable.h"
 #include "ZMPlayerCharacter.h"
+#include "ZMRogueGameMode.h"
 
 USlimeCombatComponent::USlimeCombatComponent()
 {
@@ -288,6 +289,11 @@ bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGrou
     UWorld* World = GetWorld();
     if (!World) return false;
     FHitResult Hit;
+    if (const auto* Arena = World->GetAuthGameMode<AZMRogueGameMode>())
+    {
+        OutGroundZ = Arena->GetArenaFloorZ();
+        return true;
+    }
     FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeBlobFloor), false, GetOwner());
     const FVector Start = QueryPos + FVector(0.0, 0.0, 90.0);
     const FVector End = QueryPos - FVector(0.0, 0.0, 220.0);
@@ -901,6 +907,7 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
 {
     UWorld* World = GetWorld();
     if (!World || Projectiles.IsEmpty()) return;
+    const bool bArena = World->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
 
     const FVector OwnerCenter = GetOwnerBodyCenter();
     FLinearColor Gel, Core;
@@ -935,8 +942,8 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
             }
         }
 
-        // Sweep for combat targets first (never let floor geometry steal a target hit),
-        // then check vertical wall blockers with a floor-safe radius.
+        // A vertical capsule sweeps the same horizontal disc all the way up to
+        // the widest part of an arena enemy. Walls still use the low gel height.
         FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeGlobSweep), false, GetOwner());
         for (const TWeakObjectPtr<AActor>& Ignored : P.HitActors)
         {
@@ -947,18 +954,27 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
         TargetObjParams.AddObjectTypesToQuery(ECC_Pawn);
         TargetObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
 
+        const FCollisionShape TargetShape = bArena
+            ? FCollisionShape::MakeCapsule(P.RadiusCm, P.RadiusCm + 62.f)
+            : FCollisionShape::MakeSphere(P.RadiusCm);
+        FHitResult WallHit;
+        const float WallRadius = FMath::Min(P.RadiusCm * 0.65f, 14.f);
+        const bool bWall = World->SweepSingleByObjectType(WallHit, PrevPos, NextPos, FQuat::Identity,
+            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(WallRadius), Params)
+            && WallHit.bBlockingHit && WallHit.ImpactNormal.Z < 0.7f;
+
         FHitResult TargetHit;
         bool bHitCombatTarget = false;
         TArray<FHitResult> TargetHits;
-        if (World->SweepMultiByObjectType(TargetHits, PrevPos, NextPos, FQuat::Identity, TargetObjParams, FCollisionShape::MakeSphere(P.RadiusCm), Params))
+        if (World->SweepMultiByObjectType(TargetHits, PrevPos, NextPos, FQuat::Identity, TargetObjParams, TargetShape, Params))
         {
             for (const FHitResult& H : TargetHits)
             {
-                if (IsValidCombatTarget(H.GetActor()))
+                if (bArena && bWall && H.Time >= WallHit.Time) continue;
+                if ((!bHitCombatTarget || H.Time < TargetHit.Time) && IsValidCombatTarget(H.GetActor()))
                 {
                     TargetHit = H;
                     bHitCombatTarget = true;
-                    break;
                 }
             }
         }
@@ -968,7 +984,8 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
         if (bHitCombatTarget)
         {
             AActor* HitActor = TargetHit.GetActor();
-            const FVector ImpactLoc = TargetHit.bBlockingHit ? FVector(TargetHit.ImpactPoint) : HitActor->GetActorLocation();
+            FVector ImpactLoc = TargetHit.bStartPenetrating ? PrevPos : FVector(TargetHit.ImpactPoint);
+            if (bArena) ImpactLoc.Z = PrevPos.Z;
             const FVector ImpactNorm = TargetHit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -HitDir);
 
             P.HitActors.Add(HitActor);
@@ -1009,7 +1026,7 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
                     P.Damage *= (1.0f + FMath::Max(0.f, BuildStats.BounceDamageBonusPct));
                     const double Speed = P.Vel.Size();
                     const FVector BounceDir = (BestNext->GetActorLocation() - ImpactLoc).GetSafeNormal2D();
-                    P.Pos = ImpactLoc + BounceDir * 12.0;
+                    P.Pos = ImpactLoc;
                     P.Vel = BounceDir * Speed;
                     P.TraveledCm = 0.f;
                     P.MaxRangeCm = static_cast<float>(FMath::Sqrt(BestDistSq)) + 90.f;
@@ -1017,27 +1034,17 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
                 }
             }
 
-            if (!bBounced)
-            {
-                bLanded = true;
-            }
+            if (bBounced) continue; // Preserve the new origin, never advance along the old segment.
+            bLanded = true;
         }
-        else
+        else if (bWall)
         {
-            FHitResult WallHit;
-            FCollisionObjectQueryParams WallObjParams;
-            WallObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
-            const float WallSweepRadius = FMath::Min(P.RadiusCm * 0.65f, 14.f);
-            if (World->SweepSingleByObjectType(WallHit, PrevPos, NextPos, FQuat::Identity, WallObjParams, FCollisionShape::MakeSphere(WallSweepRadius), Params) &&
-                WallHit.bBlockingHit && WallHit.ImpactNormal.Z < 0.7f)
+            SpawnFieldBlob(WallHit.ImpactPoint - HitDir * 14.0, P.bIsHeavy ? 26.f : 20.f, P.Mass, nullptr, P.bHasPickaxe, WallHit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -HitDir));
+            if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
-                SpawnFieldBlob(WallHit.ImpactPoint - HitDir * 14.0, P.bIsHeavy ? 26.f : 20.f, P.Mass, nullptr, P.bHasPickaxe, WallHit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -HitDir));
-                if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
-                {
-                    Vfx->SpawnImpactSplash(WallHit.ImpactPoint, -HitDir, P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 5, P.bIsHeavy, Gel, Core);
-                }
-                bLanded = true;
+                Vfx->SpawnImpactSplash(WallHit.ImpactPoint, -HitDir, P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 5, P.bIsHeavy, Gel, Core);
             }
+            bLanded = true;
         }
 
         if (!bLanded)

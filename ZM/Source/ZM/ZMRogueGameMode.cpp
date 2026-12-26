@@ -74,7 +74,13 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
         PlayerStartLocation = Player->GetActorLocation();
         if (bAutoCenterOnPlayerSpawn)
         {
-            const float GroundZ = SampleGroundZ(PlayerStartLocation);
+            // The arena is one combat plane. Anchor it once to static geometry
+            // below the player, never to a pawn, pickup or pillar at a random spawn.
+            FHitResult Hit;
+            const bool bFloor = GetWorld()->LineTraceSingleByObjectType(Hit, PlayerStartLocation,
+                PlayerStartLocation - FVector(0, 0, 600), FCollisionObjectQueryParams(ECC_WorldStatic),
+                FCollisionQueryParams(SCENE_QUERY_STAT(RogueFloor), false, Player));
+            const double GroundZ = bFloor && Hit.ImpactNormal.Z > 0.7 ? Hit.ImpactPoint.Z : ArenaCenter.Z;
             ArenaCenter = FVector(PlayerStartLocation.X, PlayerStartLocation.Y, static_cast<double>(GroundZ));
         }
         bRunInitialized = true;
@@ -91,25 +97,6 @@ AZMPlayerCharacter* AZMRogueGameMode::GetSlimePlayer() const
         return Cast<AZMPlayerCharacter>(PC->GetPawn());
     }
     return nullptr;
-}
-
-float AZMRogueGameMode::SampleGroundZ(const FVector& QueryPos) const
-{
-    UWorld* World = GetWorld();
-    if (!World) return static_cast<float>(ArenaCenter.Z);
-    FHitResult Hit;
-    FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueGroundZ), false);
-    if (AZMPlayerCharacter* Player = GetSlimePlayer())
-    {
-        Params.AddIgnoredActor(Player);
-    }
-    const FVector Start(QueryPos.X, QueryPos.Y, QueryPos.Z + 300.0);
-    const FVector End(QueryPos.X, QueryPos.Y, QueryPos.Z - 600.0);
-    if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_WorldStatic, Params))
-    {
-        return static_cast<float>(Hit.ImpactPoint.Z);
-    }
-    return static_cast<float>(ArenaCenter.Z);
 }
 
 FVector AZMRogueGameMode::ClampToArena(const FVector& Pos, float PaddingCm) const
@@ -134,12 +121,11 @@ FVector AZMRogueGameMode::FindSafeSpawnPosition(float MinDistFromPlayerCm) const
         const FVector Cand(X, Y, ArenaCenter.Z);
         if (FVector::Dist2D(Cand, PlayerPos) >= static_cast<double>(MinDistFromPlayerCm))
         {
-            return FVector(X, Y, static_cast<double>(SampleGroundZ(Cand)));
+            return Cand;
         }
     }
 
-    const FVector Fallback = ClampToArena(ArenaCenter + FVector(ArenaHalfExtentX * 0.65, 0.0, 0.0), 120.f);
-    return FVector(Fallback.X, Fallback.Y, static_cast<double>(SampleGroundZ(Fallback)));
+    return ClampToArena(ArenaCenter + FVector(ArenaHalfExtentX * 0.65, 0.0, 0.0), 120.f);
 }
 
 float AZMRogueGameMode::GetRoomHpScale(int32 RoomNum) const
@@ -366,7 +352,7 @@ AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVecto
     if (!World) return nullptr;
 
     FVector SpawnPos = ClampToArena(WorldPos, 80.f);
-    const float FloorZ = SampleGroundZ(SpawnPos);
+    const float FloorZ = GetArenaFloorZ();
     SpawnPos.Z = static_cast<double>(FloorZ) + 60.0;
 
     FActorSpawnParameters Params;
@@ -376,6 +362,26 @@ AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVecto
     {
         const int32 Tier = FMath::Max(1, CurrentRoom / 5);
         Enemy->InitEnemy(Type, HpScale, FloorZ, Tier, OwnerBoss);
+        // Keep the actual capsule clear of solid scenery, including summoned adds.
+        const float R = Enemy->GetTargetRadiusCm_Implementation();
+        const auto IsClear = [this, R](const FVector& Point)
+        {
+            return !GetWorld()->OverlapAnyTestByObjectType(Point + FVector(0, 0, R + 3.f),
+                FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(R));
+        };
+        SpawnPos.Z = FloorZ;
+        if (!IsClear(SpawnPos))
+        {
+            for (int32 I = 0; I < 24; ++I)
+            {
+                const double Angle = I * UE_DOUBLE_PI / 4.0;
+                const double Distance = (1 + I / 8) * (R + 50.0);
+                const FVector Candidate = ClampToArena(SpawnPos + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0) * Distance, R + 16.f);
+                if (!IsClear(Candidate)) continue;
+                Enemy->SetActorLocation(FVector(Candidate.X, Candidate.Y, Enemy->GetActorLocation().Z));
+                break;
+            }
+        }
         ActiveEnemies.Add(Enemy);
     }
     return Enemy;
@@ -405,7 +411,7 @@ AZMRogueHazard* AZMRogueGameMode::SpawnBossHazard(EZMRogueHazardKind Kind, const
 
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    const FVector GroundPos(Origin.X, Origin.Y, static_cast<double>(SampleGroundZ(Origin)) + 4.0);
+    const FVector GroundPos(Origin.X, Origin.Y, static_cast<double>(GetArenaFloorZ()) + 4.0);
     AZMRogueHazard* Hazard = World->SpawnActor<AZMRogueHazard>(AZMRogueHazard::StaticClass(), GroundPos, FRotator::ZeroRotator, Params);
     if (Hazard)
     {
@@ -424,7 +430,7 @@ void AZMRogueGameMode::SpawnCoinDrops(const FVector& Origin, EZMRogueEnemyType E
     const int32 RoomBonus = FMath::Max(0, (CurrentRoom - 1) / 3);
     const int32 DropCount = bIsBoss ? 14 : ((EnemyType == EZMRogueEnemyType::Golem) ? 4 : 2);
     const int32 CoinVal = bIsBoss ? (8 + RoomBonus * 2) : (((EnemyType == EZMRogueEnemyType::Crawler) ? 2 : 3) + RoomBonus);
-    const float GroundZ = SampleGroundZ(Origin);
+    const float GroundZ = GetArenaFloorZ();
 
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -446,7 +452,7 @@ void AZMRogueGameMode::SpawnCoreDrop(const FVector& Origin, float VolumeValue, f
     UWorld* World = GetWorld();
     if (!World) return;
 
-    const float GroundZ = SampleGroundZ(Origin);
+    const float GroundZ = GetArenaFloorZ();
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     const FVector SpawnPos(Origin.X, Origin.Y, static_cast<double>(GroundZ));

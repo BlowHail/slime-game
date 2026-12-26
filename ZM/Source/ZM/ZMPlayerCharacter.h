@@ -39,6 +39,11 @@ class ZM_API AZMPlayerCharacter : public ACharacter
 
 public:
     AZMPlayerCharacter();
+    void PrepareArenaWalking(float DeltaSeconds);
+    bool UsesArenaWalking() const
+    {
+        return bArenaControls && !bCrossing && !IsPuddleSliding() && !IsHydroLunging();
+    }
     virtual void TeleportSucceeded(bool bIsATest) override;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction")
@@ -250,6 +255,15 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, Category="Camera", meta=(Units="cm", ClampMin="100"))
     float OverheadDistance = 580.f;
+
+    UPROPERTY(EditDefaultsOnly, Category="Camera|Arena", meta=(ClampMin="15", ClampMax="65", Units="deg"))
+    float ArenaFOV = 25.f;
+
+    bool bArenaControls = false;
+    float ArenaBaseSpeed = 650.f;
+
+    UPROPERTY(EditDefaultsOnly, Category="Slime|Arena", meta=(ClampMin="1", ClampMax="40"))
+    float GroundResponse = 13.f;
 
     /** Enable for rooms with a fixed overhead view. Free look always bypasses this framing. */
     UPROPERTY(EditDefaultsOnly, Category="Camera")

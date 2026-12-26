@@ -10,6 +10,7 @@
 #include "Styling/CoreStyle.h"
 #include "Widgets/SWeakWidget.h"
 #include "ZMPlayerCharacter.h"
+#include "ZMPlayerController.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueGameMode.h"
 #include "ZMRogueHazard.h"
@@ -325,4 +326,25 @@ void AZMRogueHUD::DrawHUD()
     DrawWorldEnemyOverlays(GM, Player);
     DrawPlayerLungeGauge(Player);
     DrawWorldFloatingTexts(GM);
+
+    const auto* PC = Cast<AZMPlayerController>(PlayerOwner);
+    float X, Y;
+    if (PC && PC->ShowArenaReticle() && PC->GetMousePosition(X, Y))
+    {
+        const float Scale = FMath::Clamp(Canvas->SizeY / 900.f, 0.85f, 2.f);
+        const float Charge = Player && Player->IsChargingLunge() ? Player->GetLungeChargeAlpha() : 0.f;
+        const float R = (7.f + 5.f * Charge) * Scale;
+        const FLinearColor Tint = Charge > 0.75f ? FLinearColor(1.f, .82f, .2f) : FLinearColor(.5f, 1.f, .9f);
+        const FLinearColor Rim(.015f, .04f, .05f, .85f);
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const FVector2D D(I == 0 ? 1 : I == 1 ? -1 : 0, I == 2 ? 1 : I == 3 ? -1 : 0);
+            const FVector2D A = FVector2D(X,Y) + D * (R - 3.f * Scale);
+            const FVector2D B = FVector2D(X,Y) + D * (R + 2.f * Scale);
+            DrawLine(A.X, A.Y, B.X, B.Y, Rim, 3.5f * Scale);
+            DrawLine(A.X, A.Y, B.X, B.Y, Tint, 1.7f * Scale);
+        }
+        DrawRect(Rim, X-2*Scale, Y-2*Scale, 4*Scale, 4*Scale);
+        DrawRect(Tint, X-Scale, Y-Scale, 2*Scale, 2*Scale);
+    }
 }

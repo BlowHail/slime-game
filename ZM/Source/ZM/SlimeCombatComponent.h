@@ -27,6 +27,7 @@ class ZM_API USlimeCombatComponent : public UActorComponent
 
 public:
     USlimeCombatComponent();
+    FVector GetOwnerBodyCenter() const;
 
     /** Active Roguelite build modifiers (editable in Details for live tuning & driven by future run upgrades). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Build")
@@ -291,7 +292,6 @@ private:
     USlimeVolumeComponent* GetVolumeComponent() const;
     USlimeCombatVfxComponent* GetVfxComponent() const;
     FVector GetOwnerFootLocation() const;
-    FVector GetOwnerBodyCenter() const;
     float GetActiveVolumeSafe() const;
     bool bRogueGrowth = false;
     float Nutrition = 0.f;

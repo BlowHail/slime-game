@@ -63,6 +63,12 @@ public:
     UFUNCTION(BlueprintPure, Category="Slime|Input")
     bool GetCursorGroundDirection(FVector& OutDirection) const;
 
+    UFUNCTION(BlueprintPure, Category="Slime|Input")
+    bool GetAimDirectionAtScreen(FVector2D ScreenPosition, FVector& OutDirection) const;
+
+    bool ShowArenaReticle() const;
+    virtual EMouseCursor::Type GetMouseCursor() const override;
+
 private:
     void ApplyCameraMode();
     void ToggleFreeLook(FKey Key, FInputActionValue Value);
