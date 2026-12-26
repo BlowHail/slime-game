@@ -64,7 +64,7 @@ float USlimeCombatComponent::GetActiveVolumeSafe() const
 
 float USlimeCombatComponent::GetGlobalDamageMult() const
 {
-    return BuildStats.GetGlobalDamageMultiplier(GetActiveVolumeSafe());
+    return BuildStats.GetGlobalDamageMultiplier(GetActiveVolumeSafe()) * (1.f + GetGrowthDamageBonus());
 }
 
 void USlimeCombatComponent::GetFluidColors(FLinearColor& OutGel, FLinearColor& OutCore) const
@@ -81,6 +81,38 @@ void USlimeCombatComponent::GetFluidColors(FLinearColor& OutGel, FLinearColor& O
     }
 }
 
+float USlimeCombatComponent::GainNutrition(float RawReward, bool bFromCore)
+{
+    USlimeVolumeComponent* Volume = GetVolumeComponent();
+    if (!Volume || !FMath::IsFinite(RawReward) || RawReward <= 0.f) return 0.f;
+    float Growth = RawReward * FMath::Clamp(BuildStats.DevourVolumeMultiplier, 0.5f, 2.8f);
+    if (bRogueGrowth)
+    {
+        // Use the change in the curve, preserving volume from other sources.
+        // 1000 nutrition grants 1.5 extra volume; damage keeps growing at the particle cap.
+        const auto BodyGain = [](float N) { return 3.f * N / (1000.f + N); };
+        const float Previous = BodyGain(Nutrition);
+        Nutrition += Growth * (bFromCore ? 40.f : 100.f);
+        Growth = BodyGain(Nutrition) - Previous;
+    }
+    const float Before = Volume->GetBaseVolume();
+    Volume->AddPermanentVolume(Growth);
+    return Volume->GetBaseVolume() - Before;
+}
+
+void USlimeCombatComponent::ResetBuildStats()
+{
+    Nutrition = 0.f;
+    bRogueGrowth = false;
+    BuildStats = FSlimeBuildStats();
+    CastCooldownRemaining = 0.f;
+    ComboResetRemaining = 0.f;
+    NextComboStep = 0;
+    CurrentRecallDamageAccum = 0.f;
+    CurrentRecallCountAccum = 0;
+    ClearAllFieldFluid();
+}
+
 void USlimeCombatComponent::SetMimicCore(ESlimeMimicCore NewCore)
 {
     MimicCore = NewCore;
@@ -90,6 +122,73 @@ void USlimeCombatComponent::SetMimicCore(ESlimeMimicCore NewCore)
         for (FSlimeProjectile& P : Projectiles) P.bHasPickaxe = false;
         for (FSlimeFieldBlob& B : FieldBlobs) B.bHasPickaxe = false;
     }
+}
+
+void USlimeCombatComponent::GetUnrecalledBlobPositions(TArray<FVector>& OutPositions) const
+{
+    OutPositions.Reset();
+    for (const FSlimeFieldBlob& B : FieldBlobs)
+    {
+        if (!B.bRecalling)
+        {
+            OutPositions.Add(B.Pos);
+        }
+    }
+}
+
+int32 USlimeCombatComponent::PullAndConsumeUnrecalledBlobs(const FVector& TargetPos, float PullSpeedCmPerSec, float AbsorbRadiusCm, float DeltaSeconds)
+{
+    int32 Consumed = 0;
+    const float SafeDt = FMath::Clamp(DeltaSeconds, 0.f, 0.05f);
+    for (int32 I = FieldBlobs.Num() - 1; I >= 0; --I)
+    {
+        FSlimeFieldBlob& B = FieldBlobs[I];
+        if (B.bRecalling) continue;
+
+        if (AActor* Attached = B.AttachedTarget.Get())
+        {
+            DecrementTargetCoat(Attached);
+            B.AttachedTarget = nullptr;
+        }
+
+        FVector ToTarget = TargetPos - B.Pos;
+        ToTarget.Z = 0.0;
+        const double Dist2D = ToTarget.Size();
+        if (Dist2D > 1.0)
+        {
+            const FVector Dir = ToTarget / Dist2D;
+            const double Step = FMath::Min(Dist2D, static_cast<double>(PullSpeedCmPerSec) * static_cast<double>(SafeDt));
+            B.Pos += Dir * Step;
+        }
+
+        if (FVector::Dist2D(B.Pos, TargetPos) <= static_cast<double>(AbsorbRadiusCm + B.RadiusCm))
+        {
+            if (B.bHasPickaxe) bPickaxeOut = false;
+            FieldBlobs.RemoveAtSwap(I);
+            ++Consumed;
+        }
+    }
+    if (Consumed > 0)
+    {
+        SyncMassAndVisuals();
+    }
+    return Consumed;
+}
+
+bool USlimeCombatComponent::IsOverlappingGroundBlob(const FVector& WorldPos, float ExtraRadiusCm) const
+{
+    for (const FSlimeFieldBlob& B : FieldBlobs)
+    {
+        if (!B.bRecalling && !B.AttachedTarget.IsValid())
+        {
+            const double MaxDist = static_cast<double>(B.RadiusCm * 1.25f + ExtraRadiusCm);
+            if (FVector::DistSquared2D(WorldPos, B.Pos) <= MaxDist * MaxDist)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 int32 USlimeCombatComponent::GetReadyRecallBlobCount() const
@@ -104,10 +203,23 @@ int32 USlimeCombatComponent::GetReadyRecallBlobCount() const
 
 float USlimeCombatComponent::GetOutMassVolume() const
 {
-    float Total = 0.f;
-    for (const FSlimeProjectile& P : Projectiles) Total += P.Mass;
-    for (const FSlimeFieldBlob& B : FieldBlobs) Total += B.Mass;
-    return Total;
+    float Shots = 0.f;
+    float Skills = 0.f;
+    for (const FSlimeProjectile& P : Projectiles) Shots += P.Mass;
+    for (const FSlimeFieldBlob& B : FieldBlobs)
+    {
+        if (B.bCastImpact) Shots += B.Mass;
+        else Skills += B.Mass;
+    }
+    // Re-evaluate against the current base so growth and partial recalls never refund
+    // more than was actually deducted. No change to projectile or hit counts.
+    if (Shots > 0.f)
+    {
+        const USlimeVolumeComponent* Body = GetVolumeComponent();
+        const float Base = Body ? Body->GetBaseVolume() : 1.f;
+        Shots = FMath::Min(Shots, Base * FMath::Clamp(MaxShotMassFraction, 0.f, 1.f));
+    }
+    return Skills + Shots;
 }
 
 bool USlimeCombatComponent::IsValidCombatTarget(AActor* Actor) const
@@ -126,16 +238,18 @@ bool USlimeCombatComponent::IsValidCombatTarget(AActor* Actor) const
 }
 
 float USlimeCombatComponent::ApplyCombatDamage(AActor* Target, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
-    const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps)
+    const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps, bool bIsSplit)
 {
     if (!IsValid(Target) || BaseDamage <= 0.f) return 0.f;
 
     const float CritProb = FMath::Clamp(BuildStats.CritChance, 0.f, 0.85f);
     const bool bRolledCrit = (CritProb > 0.f) && (FMath::FRand() < CritProb);
-    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, 3.8f) : 1.0f;
+    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, 3.4f) : 1.0f;
     const float FinalDamage = BaseDamage * GetGlobalDamageMult() * CritMult;
     const FVector SafeDir = HitDir.GetSafeNormal2D();
+    const bool bEffectiveCrit = bIsCrit || bRolledCrit;
 
+    float Applied = 0.f;
     if (Target->GetClass()->ImplementsInterface(UZMDamageable::StaticClass()))
     {
         FSlimeDamageInfo Info;
@@ -145,19 +259,28 @@ float USlimeCombatComponent::ApplyCombatDamage(AActor* Target, float BaseDamage,
         Info.StunSeconds = StunSec;
         Info.BurnDamagePerSecond = BurnDps;
         Info.BurnDurationSeconds = BurnDps > 0.f ? 3.0f : 0.f;
-        Info.bIsCrit = bIsCrit || bRolledCrit;
+        Info.bIsCrit = bEffectiveCrit;
         Info.bIsRecallHit = bIsRecall;
         Info.bTriggeredArmorShred = bTriggeredShred;
+        Info.bIsSplitProjectile = bIsSplit;
         Info.InstigatorActor = GetOwner();
-        return IZMDamageable::Execute_ReceiveSlimeDamage(Target, Info);
+        Applied = IZMDamageable::Execute_ReceiveSlimeDamage(Target, Info);
+    }
+    else
+    {
+        AController* InstigatorCtrl = nullptr;
+        if (const APawn* OwnerPawn = Cast<APawn>(GetOwner()))
+        {
+            InstigatorCtrl = OwnerPawn->GetController();
+        }
+        Applied = UGameplayStatics::ApplyDamage(Target, FinalDamage, InstigatorCtrl, GetOwner(), nullptr);
     }
 
-    AController* InstigatorCtrl = nullptr;
-    if (const APawn* OwnerPawn = Cast<APawn>(GetOwner()))
+    if (Applied > 0.f)
     {
-        InstigatorCtrl = OwnerPawn->GetController();
+        OnDamageDealt.Broadcast(Target, HitLoc, Applied, bRolledCrit, bIsRecall, bTriggeredShred);
     }
-    return UGameplayStatics::ApplyDamage(Target, FinalDamage, InstigatorCtrl, GetOwner(), nullptr);
+    return Applied;
 }
 
 bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGroundZ) const
@@ -220,7 +343,7 @@ void USlimeCombatComponent::EnforceBlobCap()
     }
 }
 
-void USlimeCombatComponent::SpawnFieldBlob(const FVector& WorldPos, float RadiusCm, float Mass, AActor* AttachTarget, bool bHasPickaxe)
+void USlimeCombatComponent::SpawnFieldBlob(const FVector& WorldPos, float RadiusCm, float Mass, AActor* AttachTarget, bool bHasPickaxe, const FVector& ImpactNormal)
 {
     EnforceBlobCap();
 
@@ -228,6 +351,8 @@ void USlimeCombatComponent::SpawnFieldBlob(const FVector& WorldPos, float Radius
     B.RadiusCm = FMath::Clamp(RadiusCm, 12.f, 45.f);
     B.Mass = FMath::Max(0.f, Mass);
     B.Age = 0.f;
+    B.bCastImpact = !ImpactNormal.IsNearlyZero();
+    B.ImpactNormal = ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
     B.bHasPickaxe = bHasPickaxe;
     B.bRecalling = false;
     B.RecallTensionRemaining = 0.f;
@@ -328,6 +453,8 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         FSlimeProjectile P;
         P.Pos = Origin;
         P.Vel = ShotDir * Speed;
+        P.TailDirection = ShotDir;
+        P.RipplePhase = K * 2.4f;
         P.RadiusCm = Count > 1 ? BaseRadius * 0.88f : BaseRadius;
         P.Mass = BaseMass / FMath::Sqrt(static_cast<float>(Count));
         P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0);
@@ -335,6 +462,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         P.MaxRangeCm = Range;
         P.BouncesLeft = FMath::Clamp(BuildStats.ProjectileBounces, 0, 5);
         P.bIsHeavy = bHeavy;
+        P.bIsSplit = (Count > 1);
         P.bHasPickaxe = bLaunchPickaxe;
         P.bTetherAlive = bCenter;
         Projectiles.Add(MoveTemp(P));
@@ -396,8 +524,9 @@ bool USlimeCombatComponent::ExecutePuddleBreakSpike(const FVector& AimDir)
             HitSet.Add(Target);
             bHitAny = true;
 
-            ApplyCombatDamage(Target, PuddleBreakSpikeDamage, Dir, 680.f, H.ImpactPoint, true, false, false, 0.2f, 0.f);
-            SpawnFieldBlob(H.ImpactPoint, 20.f, LightBlobMass * BuildStats.MassCostMultiplier, Target, false);
+            const float ScaledSpikeDmg = BuildStats.GetEffectiveCastDamage(PuddleBreakSpikeDamage, true, 0) * 1.15f;
+            ApplyCombatDamage(Target, ScaledSpikeDmg, Dir, 680.f, H.ImpactPoint, true, false, false, 0.2f, 0.f);
+            SpawnFieldBlob(H.ImpactPoint, 20.f, SkillBlobMass * BuildStats.MassCostMultiplier, Target, false);
             if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
                 Vfx->SpawnImpactSplash(H.ImpactPoint, Dir, 110.f, 10, false, Gel, Core);
@@ -406,19 +535,18 @@ bool USlimeCombatComponent::ExecutePuddleBreakSpike(const FVector& AimDir)
     }
 
     // Leave a forward ground puddle at the spear tip.
-    SpawnFieldBlob(FootOrigin + Dir * (static_cast<double>(Length) * 0.78), 24.f, LightBlobMass * BuildStats.MassCostMultiplier, nullptr, false);
+    SpawnFieldBlob(FootOrigin + Dir * (static_cast<double>(Length) * 0.78), 24.f, SkillBlobMass * BuildStats.MassCostMultiplier, nullptr, false);
     NotifyNearbyGroundMist(FootOrigin + Dir * 90.0, 1.25f);
     CastCooldownRemaining = (HeavyCastCooldownSeconds * 0.9f) / BuildStats.GetEffectiveFireRateMultiplier();
     SyncMassAndVisuals();
     return bHitAny;
 }
 
-void USlimeCombatComponent::TickPuddleCombat(float Dt, const FVector& SlideDir, bool bResetHitList)
+void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bResetHitList)
 {
     if (bResetHitList)
     {
         PuddleSlideHitActors.Reset();
-        PuddleTrailTimer = 0.04f;
     }
 
     UWorld* World = GetWorld();
@@ -427,22 +555,16 @@ void USlimeCombatComponent::TickPuddleCombat(float Dt, const FVector& SlideDir, 
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
 
-    PuddleTrailTimer -= Dt;
-    if (PuddleTrailTimer <= 0.f)
-    {
-        PuddleTrailTimer = FMath::Max(0.05f, PuddleTrailIntervalSeconds);
-        SpawnFieldBlob(FootPos - SafeDir * 28.0, 20.f, (LightBlobMass * 0.85f) * BuildStats.MassCostMultiplier, nullptr, false);
-    }
-
-    // Coat any enemies passed through while puddle-sliding.
+    // The grounded movement sampler owns the trail. Contact damage never creates
+    // a recallable blob, so sliding cannot evict shots from the field cap.
     TArray<FOverlapResult> Overlaps;
-    FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimePuddleCoat), false, GetOwner());
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimePuddleContact), false, GetOwner());
     FCollisionObjectQueryParams ObjParams;
     ObjParams.AddObjectTypesToQuery(ECC_Pawn);
     ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-    const float CoatRadius = 56.f * FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
+    const float ContactRadius = 56.f * FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
 
-    if (World->OverlapMultiByObjectType(Overlaps, FootPos + FVector(0.0, 0.0, 28.0), FQuat::Identity, ObjParams, FCollisionShape::MakeSphere(CoatRadius), Params))
+    if (World->OverlapMultiByObjectType(Overlaps, FootPos + FVector(0.0, 0.0, 28.0), FQuat::Identity, ObjParams, FCollisionShape::MakeSphere(ContactRadius), Params))
     {
         FLinearColor Gel, Core;
         GetFluidColors(Gel, Core);
@@ -452,14 +574,18 @@ void USlimeCombatComponent::TickPuddleCombat(float Dt, const FVector& SlideDir, 
             AActor* Target = Ov.GetActor();
             if (!IsValidCombatTarget(Target) || PuddleSlideHitActors.Contains(Target)) continue;
             PuddleSlideHitActors.Add(Target);
+            // Mark existing coats only. Losing the last marked coat loses the bonus.
+            if (TargetCoatCounts.Contains(Target))
+            {
+                for (FSlimeFieldBlob& Blob : FieldBlobs)
+                {
+                    if (!Blob.bRecalling && Blob.AttachedTarget.Get() == Target)
+                        Blob.PrimedUntilAge = Blob.Age + SlidePrimeSeconds;
+                }
+            }
 
             const FVector TargetLoc = Target->GetActorLocation();
-            SpawnFieldBlob(TargetLoc, 19.f, LightBlobMass * BuildStats.MassCostMultiplier, Target, false);
-            if (BuildStats.bPuddleDoubleCoat)
-            {
-                SpawnFieldBlob(TargetLoc + FVector(16.0, -12.0, 6.0), 18.f, (LightBlobMass * 0.85f) * BuildStats.MassCostMultiplier, Target, false);
-            }
-            const float SlideDmg = PuddleContactDamage * FMath::Clamp(BuildStats.PuddleDamageMultiplier, 0.5f, 5.f);
+            const float SlideDmg = (PuddleContactDamage + FMath::Max(0.f, BuildStats.CastFlatDamageBonus) * 0.7f) * FMath::Clamp(BuildStats.PuddleDamageMultiplier, 0.5f, 5.f);
             ApplyCombatDamage(Target, SlideDmg, SafeDir, 160.f, TargetLoc, BuildStats.PuddleDamageMultiplier > 1.5f, false, false, 0.f, 0.f);
 
             if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
@@ -468,6 +594,15 @@ void USlimeCombatComponent::TickPuddleCombat(float Dt, const FVector& SlideDir, 
             }
         }
     }
+}
+
+bool USlimeCombatComponent::CanDevourTarget(AActor* Target, float ChargePower) const
+{
+    if (!IsValid(Target) || !Target->GetClass()->ImplementsInterface(UZMDamageable::StaticClass())) return false;
+    const float MaxHP = IZMDamageable::Execute_GetTargetMaxHealth(Target);
+    const float Threshold = BaseDevourHpThreshold + 18.f * FMath::Clamp(ChargePower, 0.f, 1.f)
+        + BuildStats.DevourThresholdBonus + MaxHP * (0.20f + FMath::Clamp(BuildStats.DevourHealthPctBonus, 0.f, 0.45f));
+    return IZMDamageable::Execute_CanBeDevoured(Target, Threshold, BuildStats.bDevourCanEatHeavy);
 }
 
 bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& OutVolumeGained, float& OutHealGained)
@@ -481,12 +616,10 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
     const float Power = FMath::Clamp(ChargePower, 0.f, 1.f);
     const float VolScale = FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
     const float SlamRadius = FMath::Lerp(BaseLungeSlamRadiusCm, MaxChargeLungeSlamRadiusCm, Power)
-        * FMath::Clamp(BuildStats.LungeRadiusMultiplier, 0.5f, 1.75f)
+        * FMath::Clamp(BuildStats.LungeRadiusMultiplier, 0.5f, 2.1f)
         * (0.85f + 0.30f * VolScale);
-    const float SlamDamage = (FMath::Lerp(MinLungeDamage, MaxLungeDamage, Power) + FMath::Max(0.f, BuildStats.CastFlatDamageBonus) * 0.75f)
+    const float SlamDamage = (FMath::Lerp(MinLungeDamage, MaxLungeDamage, Power) + FMath::Max(0.f, BuildStats.CastFlatDamageBonus) * 1.15f)
         * (1.0f + FMath::Max(0.f, BuildStats.LungeDamageBonusPct)) * VolScale;
-    const float DevourThreshold = BaseDevourHpThreshold + Power * 18.f + BuildStats.DevourThresholdBonus;
-
     const FVector FootPos = GetOwnerFootLocation();
     FLinearColor Gel, Core;
     GetFluidColors(Gel, Core);
@@ -501,12 +634,12 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
     // Optional aftershock ground blob ring.
     if (BuildStats.LungeRingBlobCount > 0)
     {
-        const int32 RingCount = FMath::Clamp(BuildStats.LungeRingBlobCount, 0, 8);
+        const int32 RingCount = FMath::Clamp(BuildStats.LungeRingBlobCount, 0, 12);
         for (int32 K = 0; K < RingCount; ++K)
         {
             const float Angle = (2.f * PI * static_cast<float>(K)) / static_cast<float>(RingCount);
             const FVector Offset(FMath::Cos(Angle) * SlamRadius * 0.8f, FMath::Sin(Angle) * SlamRadius * 0.8f, 0.0);
-            SpawnFieldBlob(FootPos + Offset, 22.f, LightBlobMass * BuildStats.MassCostMultiplier, nullptr, false);
+            SpawnFieldBlob(FootPos + Offset, 22.f, SkillBlobMass * BuildStats.MassCostMultiplier, nullptr, false);
         }
     }
 
@@ -529,32 +662,21 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
             const FVector TargetLoc = Target->GetActorLocation();
             const FVector KnockDir = (TargetLoc - FootPos).GetSafeNormal2D();
 
-            bool bDevoured = false;
-            if (Target->GetClass()->ImplementsInterface(UZMDamageable::StaticClass()) &&
-                IZMDamageable::Execute_CanBeDevoured(Target, DevourThreshold, BuildStats.bDevourCanEatHeavy))
+            const bool bDevoured = CanDevourTarget(Target, Power);
+            if (bDevoured)
             {
                 const float RawVol = IZMDamageable::Execute_ConsumeByDevour(Target, GetOwner());
-                const float GainedVol = RawVol * FMath::Clamp(BuildStats.DevourVolumeMultiplier, 0.5f, 3.f);
+                const float GainedVol = GainNutrition(RawVol, false);
                 OutVolumeGained += GainedVol;
-                OutHealGained += 8.f + BuildStats.DevourHealBonus;
-                bDevoured = true;
+                OutHealGained += (bRogueGrowth ? 10.f : 8.f) + BuildStats.DevourHealBonus;
                 bDevouredAny = true;
                 OnEnemyDevoured.Broadcast(Target, GainedVol);
             }
-
-            if (!bDevoured)
+            else
             {
                 ApplyCombatDamage(Target, SlamDamage, KnockDir, FMath::Lerp(480.f, 760.f, Power), TargetLoc, Power > 0.45f, false, false, 0.15f, 0.f);
-                SpawnFieldBlob(TargetLoc, 21.f, (LightBlobMass * 1.15f) * BuildStats.MassCostMultiplier, Target, false);
+                SpawnFieldBlob(TargetLoc, 21.f, (SkillBlobMass * 1.15f) * BuildStats.MassCostMultiplier, Target, false);
             }
-        }
-    }
-
-    if (OutVolumeGained > 0.f)
-    {
-        if (USlimeVolumeComponent* Vol = GetVolumeComponent())
-        {
-            Vol->AddPermanentVolume(OutVolumeGained);
         }
     }
 
@@ -582,7 +704,7 @@ void USlimeCombatComponent::TriggerRipNova(const FVector& Center, AActor* Ignore
             if (!IsValidCombatTarget(Other) || Other == IgnoredActor || HitSet.Contains(Other)) continue;
             HitSet.Add(Other);
             const FVector Dir = (Other->GetActorLocation() - Center).GetSafeNormal2D();
-            ApplyCombatDamage(Other, 20.f * BuildStats.GetRecallHitMultiplier(1), Dir, 260.f, Other->GetActorLocation(), false, true, false, 0.f, BuildStats.RecallBurnDps);
+            CurrentRecallDamageAccum += ApplyCombatDamage(Other, 20.f * BuildStats.GetRecallHitMultiplier(1), Dir, 260.f, Other->GetActorLocation(), false, true, false, 0.f, BuildStats.RecallBurnDps);
         }
     }
 
@@ -629,15 +751,63 @@ void USlimeCombatComponent::FireCrystalSpineBurst()
                 AActor* Target = H.GetActor();
                 if (!IsValidCombatTarget(Target) || Damaged.Contains(Target)) continue;
                 Damaged.Add(Target);
-                ApplyCombatDamage(Target, 16.f, Dir, 280.f, H.ImpactPoint, false, true, false, 0.f, 0.f);
+                const float SpineDmg = (20.f + FMath::Max(0.f, BuildStats.CastFlatDamageBonus) * 0.85f) * (0.5f + 0.5f * FMath::Clamp(BuildStats.RecallDamageMultiplier, 0.5f, 6.5f));
+                ApplyCombatDamage(Target, SpineDmg, Dir, 280.f, H.ImpactPoint, false, true, false, 0.f, 0.f);
             }
         }
     }
 }
 
+int32 USlimeCombatComponent::GetShredRequirement(AActor* Target) const
+{
+    const bool bPrimed = IsValid(Target) && TargetCoatCounts.Contains(Target) &&
+        FieldBlobs.ContainsByPredicate([Target](const FSlimeFieldBlob& Blob)
+        {
+            return !Blob.bRecalling && Blob.PrimedUntilAge > Blob.Age && Blob.AttachedTarget.Get() == Target;
+        });
+    return FMath::Max(1, BuildStats.ShredThreshold - (bPrimed ? 1 : 0));
+}
+
+void USlimeCombatComponent::ResolveRecallHit(FSlimeFieldBlob& Blob, AActor* Target,
+    const FVector& Direction, const FVector& HitPos, bool bRip)
+{
+    // A droplet can rip its host and slice other enemies, but never hit the same actor twice.
+    const int32 Passed = FMath::Min(3, Blob.RecallHitActors.Num());
+    Blob.RecallHitActors.Add(Target);
+    const int32 Hits = ++TargetRecallHitsThisCast.FindOrAdd(Target);
+    const int32 Threshold = FMath::Max(1, BuildStats.ShredThreshold - (PrimedThisRecall.Contains(Target) ? 1 : 0));
+    const bool bBreak = Hits == Threshold;
+    const float Base = (bRip ? RecallRipDamage : RecallSliceDamage) + (Blob.bHasPickaxe ? PickaxeRecallBonusDamage : 0.f);
+    const float Damage = Base * BuildStats.GetRecallHitMultiplier(Hits) * (1.f + 0.15f * Passed)
+        * (Hits >= Threshold ? BuildStats.ShredBonusMultiplier : 1.f);
+    const float Applied = ApplyCombatDamage(Target, Damage, Direction, bRip ? 420.f : 380.f, HitPos,
+        bRip || bBreak || Blob.bHasPickaxe, true, bBreak, BuildStats.RecallStunSeconds, BuildStats.RecallBurnDps);
+    CurrentRecallDamageAccum += Applied;
+    if (Applied <= 0.f)
+    {
+        --TargetRecallHitsThisCast.FindChecked(Target);
+        return;
+    }
+    if (bBreak && !bRecallShredHitstopUsed)
+    {
+        bRecallShredHitstopUsed = true;
+        if (AZMPlayerCharacter* Player = Cast<AZMPlayerCharacter>(GetOwner()))
+        {
+            if (FieldBlobs.Num() <= 18) Player->TriggerHitstop(0.030f);
+            Player->AddCameraPunch(Direction * 16.0);
+        }
+    }
+}
+
+bool USlimeCombatComponent::HasRecallInFlight() const
+{
+    return FieldBlobs.ContainsByPredicate([](const FSlimeFieldBlob& Blob) { return Blob.bRecalling; });
+}
+
 int32 USlimeCombatComponent::TriggerViolentRecall()
 {
-    if (!GetOwner()) return 0;
+    const int32 ReadyCount = GetReadyRecallBlobCount();
+    if (!GetOwner() || ReadyCount == 0 || HasRecallInFlight()) return 0;
 
     TargetRecallHitsThisCast.Reset();
     CurrentRecallDamageAccum = 0.f;
@@ -648,28 +818,38 @@ int32 USlimeCombatComponent::TriggerViolentRecall()
     FLinearColor Gel, Core;
     GetFluidColors(Gel, Core);
 
+    // Snapshot the window before detaching any blobs (order-independent).
+    PrimedThisRecall.Reset();
+    for (const FSlimeFieldBlob& Blob : FieldBlobs)
+    {
+        if (Blob.PrimedUntilAge > Blob.Age && Blob.AttachedTarget.IsValid())
+            PrimedThisRecall.Add(Blob.AttachedTarget);
+    }
+    OnRecallStarted.Broadcast(ReadyCount);
+
+    // V8.0 Viscous Barrier: recalling >= 5 blobs grants shield.
+    if (BuildStats.ShieldPerTrigger > 0.f && ReadyCount >= 5)
+    {
+        if (AZMPlayerCharacter* PlayerChar = Cast<AZMPlayerCharacter>(GetOwner()))
+        {
+            PlayerChar->AddShield(BuildStats.ShieldPerTrigger);
+        }
+    }
+
     int32 RecalledCount = 0;
     for (FSlimeFieldBlob& B : FieldBlobs)
     {
         if (B.bRecalling) continue;
         ++RecalledCount;
+        B.bLiftFromTarget = B.AttachedTarget.IsValid();
 
         if (AActor* Target = B.AttachedTarget.Get())
         {
             DecrementTargetCoat(Target);
             if (IsValidCombatTarget(Target))
             {
-                int32& HitCount = TargetRecallHitsThisCast.FindOrAdd(Target);
-                HitCount += 1;
-                const bool bShred = (HitCount >= BuildStats.ShredThreshold);
-                const float HitMult = BuildStats.GetRecallHitMultiplier(HitCount);
-                const float BaseRip = RecallRipDamage + (B.bHasPickaxe ? PickaxeRecallBonusDamage : 0.f);
-                const float Dmg = BaseRip * HitMult * (bShred ? BuildStats.ShredBonusMultiplier : 1.f);
                 const FVector PullDir = (OwnerCenter - Target->GetActorLocation()).GetSafeNormal2D();
-
-                const float Applied = ApplyCombatDamage(Target, Dmg, PullDir, 420.f, B.Pos, true, true, bShred, BuildStats.RecallStunSeconds, BuildStats.RecallBurnDps);
-                CurrentRecallDamageAccum += Applied;
-                B.RecallHitActors.Add(Target);
+                ResolveRecallHit(B, Target, PullDir, B.Pos, true);
 
                 if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
                 {
@@ -710,6 +890,9 @@ void USlimeCombatComponent::ClearAllFieldFluid()
     PuddleSlideHitActors.Reset();
     TargetRecallHitsThisCast.Reset();
     TargetCoatCounts.Reset();
+    PrimedThisRecall.Reset();
+    CurrentRecallDamageAccum = 0.f;
+    CurrentRecallCountAccum = 0;
     bPickaxeOut = false;
     SyncMassAndVisuals();
 }
@@ -726,6 +909,16 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
     for (int32 I = Projectiles.Num() - 1; I >= 0; --I)
     {
         FSlimeProjectile& P = Projectiles[I];
+        const float PreviousAge = P.FlightAge;
+        P.FlightAge += Dt;
+        if (PreviousAge < 0.208f && P.FlightAge >= 0.208f && P.DetachTime >= 0.f)
+        {
+            if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+            {
+                Vfx->ShedGelDrops(P.Pos - P.Vel.GetSafeNormal() * (P.RadiusCm * 2.2f), P.Vel);
+            }
+        }
+        P.TailDirection = FMath::Lerp(P.TailDirection, P.Vel.GetSafeNormal(), 1.f - FMath::Exp(-18.f * Dt));
         const FVector PrevPos = P.Pos;
         const FVector Step = P.Vel * Dt;
         const FVector NextPos = PrevPos + Step;
@@ -734,83 +927,114 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
         if (P.bTetherAlive && FVector::DistSquared2D(OwnerCenter, NextPos) > FMath::Square(230.0))
         {
             P.bTetherAlive = false;
+            P.DetachTime = P.FlightAge;
+            P.BreakPoint = FMath::Lerp(OwnerCenter, PrevPos, 0.48);
+            if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+            {
+                Vfx->ShedGelDrops(P.BreakPoint, P.Vel);
+            }
         }
 
-        // Sweep for enemies or world blockers along the projectile segment.
-        FHitResult Hit;
+        // Sweep for combat targets first (never let floor geometry steal a target hit),
+        // then check vertical wall blockers with a floor-safe radius.
         FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeGlobSweep), false, GetOwner());
         for (const TWeakObjectPtr<AActor>& Ignored : P.HitActors)
         {
             if (AActor* A = Ignored.Get()) Params.AddIgnoredActor(A);
         }
 
-        bool bLanded = false;
-        if (World->SweepSingleByChannel(Hit, PrevPos, NextPos, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(P.RadiusCm), Params))
+        FCollisionObjectQueryParams TargetObjParams;
+        TargetObjParams.AddObjectTypesToQuery(ECC_Pawn);
+        TargetObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+        FHitResult TargetHit;
+        bool bHitCombatTarget = false;
+        TArray<FHitResult> TargetHits;
+        if (World->SweepMultiByObjectType(TargetHits, PrevPos, NextPos, FQuat::Identity, TargetObjParams, FCollisionShape::MakeSphere(P.RadiusCm), Params))
         {
-            AActor* HitActor = Hit.GetActor();
-            const FVector HitDir = P.Vel.GetSafeNormal2D();
-            if (IsValidCombatTarget(HitActor))
+            for (const FHitResult& H : TargetHits)
             {
-                P.HitActors.Add(HitActor);
-                ApplyCombatDamage(HitActor, P.Damage, HitDir, P.bIsHeavy ? 420.f : 200.f, Hit.ImpactPoint, P.bIsHeavy, false, false, 0.f, 0.f);
-                if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+                if (IsValidCombatTarget(H.GetActor()))
                 {
-                    Vfx->SpawnImpactSplash(Hit.ImpactPoint, HitDir, P.bIsHeavy ? 115.f : 80.f, P.bIsHeavy ? 11 : 6, P.bIsHeavy, Gel, Core);
-                }
-
-                // Stick a blob onto the hit enemy.
-                const bool bDropPickaxeHere = (P.BouncesLeft <= 0 && P.bHasPickaxe);
-                SpawnFieldBlob(Hit.ImpactPoint, P.bIsHeavy ? 23.f : 18.f, P.Mass, HitActor, bDropPickaxeHere);
-
-                // Optional ricochet jump to a nearby enemy.
-                bool bBounced = false;
-                if (P.BouncesLeft > 0)
-                {
-                    TArray<FOverlapResult> Nearby;
-                    FCollisionObjectQueryParams ObjParams;
-                    ObjParams.AddObjectTypesToQuery(ECC_Pawn);
-                    ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-                    AActor* BestNext = nullptr;
-                    double BestDistSq = FMath::Square(420.0);
-                    if (World->OverlapMultiByObjectType(Nearby, Hit.ImpactPoint, FQuat::Identity, ObjParams, FCollisionShape::MakeSphere(420.f), Params))
-                    {
-                        for (const FOverlapResult& Ov : Nearby)
-                        {
-                            AActor* Cand = Ov.GetActor();
-                            if (!IsValidCombatTarget(Cand) || P.HitActors.Contains(Cand)) continue;
-                            const double D2 = FVector::DistSquared2D(Hit.ImpactPoint, Cand->GetActorLocation());
-                            if (D2 < BestDistSq)
-                            {
-                                BestDistSq = D2;
-                                BestNext = Cand;
-                            }
-                        }
-                    }
-                    if (BestNext)
-                    {
-                        P.BouncesLeft -= 1;
-                        P.Damage *= (1.0f + FMath::Max(0.f, BuildStats.BounceDamageBonusPct));
-                        const double Speed = P.Vel.Size();
-                        const FVector BounceDir = (BestNext->GetActorLocation() - Hit.ImpactPoint).GetSafeNormal2D();
-                        P.Pos = Hit.ImpactPoint + BounceDir * 12.0;
-                        P.Vel = BounceDir * Speed;
-                        P.TraveledCm = 0.f;
-                        P.MaxRangeCm = static_cast<float>(FMath::Sqrt(BestDistSq)) + 90.f;
-                        bBounced = true;
-                    }
-                }
-
-                if (!bBounced)
-                {
-                    bLanded = true;
+                    TargetHit = H;
+                    bHitCombatTarget = true;
+                    break;
                 }
             }
-            else if (Hit.bBlockingHit)
+        }
+
+        bool bLanded = false;
+        const FVector HitDir = P.Vel.GetSafeNormal2D();
+        if (bHitCombatTarget)
+        {
+            AActor* HitActor = TargetHit.GetActor();
+            const FVector ImpactLoc = TargetHit.bBlockingHit ? FVector(TargetHit.ImpactPoint) : HitActor->GetActorLocation();
+            const FVector ImpactNorm = TargetHit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -HitDir);
+
+            P.HitActors.Add(HitActor);
+            ApplyCombatDamage(HitActor, P.Damage, HitDir, P.bIsHeavy ? 420.f : 200.f, ImpactLoc, P.bIsHeavy, false, false, 0.f, 0.f, P.bIsSplit);
+            if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
-                SpawnFieldBlob(Hit.ImpactPoint - HitDir * 14.0, P.bIsHeavy ? 26.f : 20.f, P.Mass, nullptr, P.bHasPickaxe);
+                Vfx->SpawnImpactSplash(ImpactLoc, HitDir, P.bIsHeavy ? 115.f : 80.f, P.bIsHeavy ? 11 : 6, P.bIsHeavy, Gel, Core);
+            }
+
+            // Stick a blob onto the hit enemy.
+            const bool bDropPickaxeHere = (P.BouncesLeft <= 0 && P.bHasPickaxe);
+            SpawnFieldBlob(ImpactLoc, P.bIsHeavy ? 23.f : 18.f, P.Mass, HitActor, bDropPickaxeHere, ImpactNorm);
+
+            // Optional ricochet jump to a nearby enemy.
+            bool bBounced = false;
+            if (P.BouncesLeft > 0)
+            {
+                TArray<FOverlapResult> Nearby;
+                AActor* BestNext = nullptr;
+                double BestDistSq = FMath::Square(420.0);
+                if (World->OverlapMultiByObjectType(Nearby, ImpactLoc, FQuat::Identity, TargetObjParams, FCollisionShape::MakeSphere(420.f), Params))
+                {
+                    for (const FOverlapResult& Ov : Nearby)
+                    {
+                        AActor* Cand = Ov.GetActor();
+                        if (!IsValidCombatTarget(Cand) || P.HitActors.Contains(Cand)) continue;
+                        const double D2 = FVector::DistSquared2D(ImpactLoc, Cand->GetActorLocation());
+                        if (D2 < BestDistSq)
+                        {
+                            BestDistSq = D2;
+                            BestNext = Cand;
+                        }
+                    }
+                }
+                if (BestNext)
+                {
+                    P.BouncesLeft -= 1;
+                    P.Damage *= (1.0f + FMath::Max(0.f, BuildStats.BounceDamageBonusPct));
+                    const double Speed = P.Vel.Size();
+                    const FVector BounceDir = (BestNext->GetActorLocation() - ImpactLoc).GetSafeNormal2D();
+                    P.Pos = ImpactLoc + BounceDir * 12.0;
+                    P.Vel = BounceDir * Speed;
+                    P.TraveledCm = 0.f;
+                    P.MaxRangeCm = static_cast<float>(FMath::Sqrt(BestDistSq)) + 90.f;
+                    bBounced = true;
+                }
+            }
+
+            if (!bBounced)
+            {
+                bLanded = true;
+            }
+        }
+        else
+        {
+            FHitResult WallHit;
+            FCollisionObjectQueryParams WallObjParams;
+            WallObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
+            const float WallSweepRadius = FMath::Min(P.RadiusCm * 0.65f, 14.f);
+            if (World->SweepSingleByObjectType(WallHit, PrevPos, NextPos, FQuat::Identity, WallObjParams, FCollisionShape::MakeSphere(WallSweepRadius), Params) &&
+                WallHit.bBlockingHit && WallHit.ImpactNormal.Z < 0.7f)
+            {
+                SpawnFieldBlob(WallHit.ImpactPoint - HitDir * 14.0, P.bIsHeavy ? 26.f : 20.f, P.Mass, nullptr, P.bHasPickaxe, WallHit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -HitDir));
                 if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
                 {
-                    Vfx->SpawnImpactSplash(Hit.ImpactPoint, -HitDir, P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 5, P.bIsHeavy, Gel, Core);
+                    Vfx->SpawnImpactSplash(WallHit.ImpactPoint, -HitDir, P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 5, P.bIsHeavy, Gel, Core);
                 }
                 bLanded = true;
             }
@@ -821,7 +1045,7 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
             P.Pos = NextPos;
             if (P.TraveledCm >= P.MaxRangeCm)
             {
-                SpawnFieldBlob(P.Pos, P.bIsHeavy ? 27.f : 21.f, P.Mass, nullptr, P.bHasPickaxe);
+                SpawnFieldBlob(P.Pos, P.bIsHeavy ? 27.f : 21.f, P.Mass, nullptr, P.bHasPickaxe, FVector::UpVector);
                 if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
                 {
                     Vfx->SpawnImpactSplash(P.Pos, P.Vel.GetSafeNormal2D(), P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 4, P.bIsHeavy, Gel, Core);
@@ -887,32 +1111,10 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
                 {
                     AActor* Target = H.GetActor();
                     if (!IsValidCombatTarget(Target) || B.RecallHitActors.Contains(Target)) continue;
-                    B.RecallHitActors.Add(Target);
-
-                    int32& HitCount = TargetRecallHitsThisCast.FindOrAdd(Target);
-                    HitCount += 1;
-                    const bool bShred = (HitCount >= BuildStats.ShredThreshold);
-                    const float HitMult = BuildStats.GetRecallHitMultiplier(HitCount);
-                    const float BaseSlice = RecallSliceDamage + (B.bHasPickaxe ? PickaxeRecallBonusDamage : 0.f);
-                    const float Dmg = BaseSlice * HitMult * (bShred ? BuildStats.ShredBonusMultiplier : 1.f);
-
-                    const float Applied = ApplyCombatDamage(Target, Dmg, MoveDir, 380.f, H.ImpactPoint, bShred || B.bHasPickaxe, true, bShred, BuildStats.RecallStunSeconds, BuildStats.RecallBurnDps);
-                    CurrentRecallDamageAccum += Applied;
+                    ResolveRecallHit(B, Target, MoveDir, H.ImpactPoint, false);
                     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
                     {
                         Vfx->SpawnImpactSplash(H.ImpactPoint, MoveDir, 90.f, B.bHasPickaxe ? 9 : 5, false, Gel, Core);
-                    }
-                    if (bShred && !bRecallShredHitstopUsed)
-                    {
-                        bRecallShredHitstopUsed = true;
-                        if (AZMPlayerCharacter* PlayerChar = Cast<AZMPlayerCharacter>(GetOwner()))
-                        {
-                            if (FieldBlobs.Num() <= 18)
-                            {
-                                PlayerChar->TriggerHitstop(0.030f);
-                            }
-                            PlayerChar->AddCameraPunch(MoveDir * 16.0);
-                        }
                     }
                 }
             }
@@ -953,6 +1155,15 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
                 {
                     B.Pos = Target->GetActorLocation() + B.AttachLocalOffset;
                 }
+            }
+            else if (B.AttachedTarget.IsStale())
+            {
+                // Destroyed enemies no longer resolve via Get(); release their weak-key entries.
+                TargetCoatCounts.Remove(B.AttachedTarget);
+                B.AttachedTarget.Reset();
+                float FloorZ = static_cast<float>(GetOwnerFootLocation().Z);
+                TraceGroundZ(B.Pos, FloorZ);
+                B.Pos.Z = FloorZ + 4.0;
             }
             if (B.Age >= B.Lifetime)
             {
@@ -995,9 +1206,10 @@ void USlimeCombatComponent::SyncMassAndVisuals()
     const FVector OwnerCenter = GetOwnerBodyCenter();
     TArray<FSlimeVisualBlob> VisualBlobs;
     TArray<FSlimeVisualThread> VisualThreads;
-    VisualBlobs.Reserve(Projectiles.Num() + FieldBlobs.Num());
-    VisualThreads.Reserve(Projectiles.Num() + FieldBlobs.Num());
-
+    const bool bGel = Vfx->UseGel();
+    const int32 NumBlobs = Projectiles.Num() + FieldBlobs.Num();
+    VisualBlobs.Reserve(bGel ? 2 * NumBlobs : NumBlobs);
+    if (!bGel) VisualThreads.Reserve(NumBlobs);
     // Flying projectiles + elastic launch tethers
     for (const FSlimeProjectile& P : Projectiles)
     {
@@ -1005,10 +1217,53 @@ void USlimeCombatComponent::SyncMassAndVisuals()
         VB.Location = P.Pos;
         VB.Rotation = P.Vel.IsNearlyZero() ? FQuat::Identity : P.Vel.ToOrientationQuat();
         const float Base = (P.RadiusCm * 2.f) / 100.f;
-        VB.Scale3D = FVector(Base * 1.55f, Base * 0.78f, Base * 0.78f);
+        if (bGel)
+        {
+            const FVector Axis = VB.Rotation.GetAxisX();
+            const float Phase = P.FlightAge * 35.f + P.RipplePhase + static_cast<float>(Axis.Y * 4.0);
+            const float Speed = FMath::Clamp(static_cast<float>(P.Vel.Size()) / 1550.f, 0.25f, 1.2f);
+            VB.bGel = true;
+            VB.Scale3D = FVector(Base * (1.f - 0.075f * Speed));
+            const bool bDetail = Vfx->ShowGelDetail(P.Pos);
+            const float Stretch = bDetail ? 0.91f + 0.23f * FMath::Sin(Phase) : 0.8f;
+            VB.Pull = FMath::Clamp(Vfx->TailStretch * Speed * Stretch, 0.f, 1.3f);
+            if (bDetail)
+            {
+                VB.Pulse = 0.065f * FMath::Cos(Phase);
+                const FVector Lag = FVector::VectorPlaneProject(-P.TailDirection, Axis);
+                VB.TailOffset = (Lag * 1.85 + VB.Rotation.GetAxisY() * (0.41 * FMath::Sin(Phase * 0.83f))
+                    - FVector::UpVector * 0.25) * (Vfx->TailInertia * P.RadiusCm);
+            }
+        }
+        else
+        {
+            VB.Scale3D = FVector(Base * 1.55f, Base * 0.78f, Base * 0.78f);
+        }
         VisualBlobs.Add(VB);
 
-        if (P.bTetherAlive)
+        if (bGel)
+        {
+            if (P.bTetherAlive)
+            {
+                const float Stretch = FMath::SmoothStep(40.f, 230.f, static_cast<float>(FVector::Distance(OwnerCenter, P.Pos)));
+                const float Radius = (P.bIsHeavy ? 16.f : 12.f) * (1.f - 0.44f * Stretch);
+                Vfx->AppendFilament(VisualBlobs, OwnerCenter, P.Pos, Radius, 0.42f + 0.48f * Stretch);
+            }
+            else if (P.DetachTime >= 0.f && Vfx->ShowGelDetail(P.Pos))
+            {
+                const float Left = 1.f - FMath::SmoothStep(0.f, 0.075f, P.FlightAge - P.DetachTime);
+                if (Left > 0.05f)
+                {
+                    // Retract each broken end towards its own moving anchor.
+                    for (const FVector& Anchor : {OwnerCenter, P.Pos})
+                    {
+                        Vfx->AppendFilament(VisualBlobs, Anchor, FMath::Lerp(Anchor, P.BreakPoint, 0.91f * Left),
+                            Left * (P.bIsHeavy ? 7.f : 5.f), 0.24f);
+                    }
+                }
+            }
+        }
+        else if (P.bTetherAlive)
         {
             FSlimeVisualThread VT;
             VT.Start = OwnerCenter;
@@ -1018,7 +1273,7 @@ void USlimeCombatComponent::SyncMassAndVisuals()
         }
     }
 
-    // Grounded puddles, attached enemy globs, and taut violent recall threads
+    // Grounded puddles, attached enemy globs, and returning droplets
     for (const FSlimeFieldBlob& B : FieldBlobs)
     {
         FSlimeVisualBlob VB;
@@ -1028,13 +1283,19 @@ void USlimeCombatComponent::SyncMassAndVisuals()
         {
             const FVector ToOwner = (OwnerCenter - B.Pos).GetSafeNormal();
             VB.Rotation = ToOwner.IsNearlyZero() ? FQuat::Identity : ToOwner.ToOrientationQuat();
+            if (bGel)
+            {
+                const float Lift = 1.f - FMath::Clamp(B.RecallTensionRemaining / FMath::Max(0.001f, RecallTensionSeconds), 0.f, 1.f);
+                Vfx->AppendReturn(VisualBlobs, B.Pos, OwnerCenter, B.RadiusCm, Lift,
+                    B.bLiftFromTarget, B.Vel);
+                continue;
+            }
             VB.Scale3D = FVector(Base * 1.65f, Base * 0.65f, Base * 0.65f);
-
-            FSlimeVisualThread VT;
-            VT.Start = OwnerCenter;
-            VT.End = B.Pos;
-            VT.ThicknessCm = B.bHasPickaxe ? 12.f : (B.RecallTensionRemaining > 0.f ? 9.5f : 7.5f);
-            VisualThreads.Add(VT);
+        }
+        else if (bGel && B.bCastImpact)
+        {
+            Vfx->AppendImpact(VisualBlobs, B.Pos, B.RadiusCm, B.Age, B.AttachedTarget.IsValid(), B.ImpactNormal);
+            continue;
         }
         else if (B.AttachedTarget.IsValid())
         {
@@ -1062,6 +1323,13 @@ void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorC
     if (CastCooldownRemaining > 0.f) CastCooldownRemaining = FMath::Max(0.f, CastCooldownRemaining - SafeDt);
     if (ComboResetRemaining > 0.f) ComboResetRemaining = FMath::Max(0.f, ComboResetRemaining - SafeDt);
 
+    if (!Projectiles.IsEmpty() || !FieldBlobs.IsEmpty())
+    {
+        if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+        {
+            Vfx->PrepareGelDetail(Projectiles.Num() + FieldBlobs.Num() - GetReadyRecallBlobCount());
+        }
+    }
     UpdateProjectiles(SafeDt);
     UpdateFieldBlobs(SafeDt);
     SyncMassAndVisuals();

@@ -5,6 +5,8 @@
 #include "RenderGraphUtils.h"
 #include "RHIStaticStates.h"
 
+DECLARE_GPU_STAT_NAMED(ZMGroundMist, TEXT("ZMGroundMist"));
+
 class FGroundMistCS : public FGlobalShader
 {
 public:
@@ -24,6 +26,7 @@ public:
         SHADER_PARAMETER(FVector4f, Wake)
         SHADER_PARAMETER(FVector4f, Force)
         SHADER_PARAMETER(FVector4f, Landing)
+        SHADER_PARAMETER(FVector4f, CombatImpact)
         SHADER_PARAMETER(FVector4f, Flow)
         SHADER_PARAMETER(FVector4f, Release)
         SHADER_PARAMETER(FVector4f, Mixing)
@@ -39,6 +42,7 @@ IMPLEMENT_GLOBAL_SHADER(FGroundMistCS, "/SlimeShaders/GroundMist.usf", "AdvanceC
 
 void GroundMistSim::Advance(FRDGBuilder& Graph, const FFrame& Frame)
 {
+    RDG_EVENT_SCOPE_STAT(Graph, ZMGroundMist, "ZMGroundMist");
     FRDGTextureRef State = Graph.RegisterExternalTexture(CreateRenderTarget(Frame.Texture, TEXT("GroundMistState")));
     const FIntPoint Size = State->Desc.Extent;
     const auto Desc = FRDGTextureDesc::Create2D(Size, PF_FloatRGBA, FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV);
@@ -56,6 +60,7 @@ void GroundMistSim::Advance(FRDGBuilder& Graph, const FFrame& Frame)
         P->Wake = Frame.Wake;
         P->Force = Frame.Force;
         P->Landing = Frame.Landing;
+        P->CombatImpact = Frame.CombatImpact;
         P->Flow = Frame.Flow;
         P->Release = Frame.Release;
         P->Mixing = Frame.Mixing;
@@ -79,5 +84,5 @@ void GroundMistSim::Advance(FRDGBuilder& Graph, const FFrame& Frame)
     }
     FRDGTextureRef Next = Dispatch(Project,TEXT("GroundMist_Project"),Swirl,Pressure);
     AddCopyTexturePass(Graph, Next, State);
-    Graph.SetTextureAccessFinal(State, ERHIAccess::SRVMask);
+    Graph.UseExternalAccessMode(State, ERHIAccess::SRVMask);
 }

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHI.h"
+#include "VolumeBlocks.h"
 #include "RenderGraphFwd.h"
 
 class FRDGBuilder;
@@ -14,7 +15,7 @@ namespace SlimeFieldBlur
         FTextureRHIRef DstRHI,
         FIntVector Dim,
         float SigmaVoxels,
-        int32 Passes = 1);
+        int32 Passes, const VolumeBlocks::FRequest& Blocks);
 
     ZMSHADERS_API void DispatchBlur3D_RDG(
         FRDGBuilder& GraphBuilder,
@@ -22,5 +23,5 @@ namespace SlimeFieldBlur
         FTextureRHIRef DstRHI,
         FIntVector Dim,
         float SigmaVoxels,
-        int32 Passes = 1);
+        int32 Passes, const VolumeBlocks::FRequest& Blocks, bool bPool = false);
 }

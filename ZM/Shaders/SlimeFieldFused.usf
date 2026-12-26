@@ -1,0 +1,78 @@
+#include "/Engine/Public/Platform.ush"
+
+Texture3D<float> SrcField;
+SamplerState SrcSampler;
+RWTexture3D<float> DstField;
+int3 Dim;
+float3 InvDim;
+float4 BlurParams0;
+float4 BlurParams1;
+
+#if FUSE_Z
+    #define TILE 8
+    #define DEPTH 8
+    #define PLANES 16
+#else
+    #define TILE 16
+    #define DEPTH 1
+    #define PLANES 1
+#endif
+#define PITCH (TILE+8)
+#define THREADS (TILE*TILE*DEPTH)
+groupshared float XField[TILE*PITCH*PLANES];
+#if FUSE_Z
+groupshared float YField[TILE*TILE*PLANES];
+#endif
+
+float blurX(int3 p)
+{
+    float3 uv=(float3(clamp(p,0,Dim-1))+0.5)*InvDim;
+    float value=SrcField.SampleLevel(SrcSampler,uv,0)*BlurParams0.x;
+    if(BlurParams0.y>1e-5)
+    {
+        float3 a=float3(InvDim.x*BlurParams0.z,0,0);
+        value+=BlurParams0.y*(SrcField.SampleLevel(SrcSampler,uv+a,0)+SrcField.SampleLevel(SrcSampler,uv-a,0));
+    }
+    if(BlurParams0.w>1e-5)
+    {
+        float3 b=float3(InvDim.x*BlurParams1.x,0,0);
+        value+=BlurParams0.w*(SrcField.SampleLevel(SrcSampler,uv+b,0)+SrcField.SampleLevel(SrcSampler,uv-b,0));
+    }
+    return value;
+}
+
+// Keep the same intermediate precision as the separate R16F passes.
+// The shared-memory axes reconstruct the paired linear-filter samples.
+#define PAIR(A,I,S,K,F) (lerp(A[I+K*S],A[I+(K+1)*S],F)+lerp(A[I-K*S],A[I-(K+1)*S],F))
+#define FILTER(A,I,S,V) \
+    V=A[I]*BlurParams0.x; \
+    if(BlurParams0.y>1e-5) V+=PAIR(A,I,S,1,BlurParams0.z-1)*BlurParams0.y; \
+    if(BlurParams0.w>1e-5) V+=PAIR(A,I,S,3,BlurParams1.x-3)*BlurParams0.w
+
+[numthreads(TILE,TILE,DEPTH)]
+void FusedCS(uint3 group:SV_GroupID, uint lane:SV_GroupIndex, uint3 tid:SV_DispatchThreadID)
+{
+    int3 base=int3(group)*int3(TILE,TILE,DEPTH)-int3(0,4,FUSE_Z*4);
+    // Every lane takes part in the halo load, including partial edge tiles.
+    for(uint i=lane;i<TILE*PITCH*PLANES;i+=THREADS)
+    {
+        int3 q=int3(i%TILE,(i/TILE)%PITCH,i/(TILE*PITCH));
+        XField[i]=f16tof32(f32tof16(blurX(base+q)));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float result=0;
+    for(uint j=lane;j<TILE*TILE*PLANES;j+=THREADS)
+    {
+        uint idx=j%TILE+(j/TILE%TILE+4+j/(TILE*TILE)*PITCH)*TILE;
+        FILTER(XField,idx,TILE,result);
+#if FUSE_Z
+        YField[j]=f16tof32(f32tof16(result));
+#endif
+    }
+#if FUSE_Z
+    GroupMemoryBarrierWithGroupSync();
+    uint center=lane+4*TILE*TILE;
+    FILTER(YField,center,(TILE*TILE),result);
+#endif
+    if(all(int3(tid)<Dim)) DstField[tid]=result;
+}

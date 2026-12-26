@@ -70,6 +70,7 @@ public:
     virtual void OnSlimeCoated_Implementation(int32 NewCoatCount) override;
     virtual void OnSlimeCoatRemoved_Implementation(int32 NewCoatCount) override;
     virtual bool CanBeDevoured_Implementation(float DevourHpThreshold, bool bCanEatHeavy) const override;
+    virtual float GetTargetMaxHealth_Implementation() const override { return MaxHealth; }
     virtual float ConsumeByDevour_Implementation(AActor* Devourer) override;
 
 protected:

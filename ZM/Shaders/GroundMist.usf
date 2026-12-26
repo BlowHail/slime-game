@@ -10,6 +10,7 @@ float4 Region;
 float4 Wake;
 float4 Force;
 float4 Landing;
+float4 CombatImpact;
 float4 Flow;
 float4 Release;
 float4 Mixing;
@@ -51,6 +52,20 @@ float2 seedMist(float2 q)
     float mass=.55*cloud(q*.68)+.33*cloud(q*1.8+bend)+.12*cloud(q*4.1);
     float tracer=.57*cloud(q*1.52+float2(8,1))+.32*cloud(q*3.7+bend)+.11*cloud(q*8.1);
     return float2(.17+.78*smoothstep(.2,.8,mass),smoothstep(.22,.78,tracer));
+}
+
+void applyImpact(float4 pulse,float2 p,float dt,float t,inout float2 v,inout float2 dye)
+{
+    if (pulse.z<.55 && pulse.w>0)
+    {
+        float2 delta=p-pulse.xy;
+        float dist=length(delta);
+        float noise=cloud(p*.018+t*.07);
+        float front=(dist-30-226*pulse.z+26*(noise-.5))/54;
+        float f=pulse.w*dt*(1-smoothstep(.06,.55,pulse.z));
+        v+=delta/max(1,dist)*exp(-front*front)*f*(470+375*noise);
+        dye*=exp(-f*1.55*exp(-dist*dist/5350));
+    }
 }
 
 void stir(float2 p,float dt,float t,inout float4 state)
@@ -97,16 +112,8 @@ void stir(float2 p,float dt,float t,inout float4 state)
         float y=dot(rel,perp(dir));
         v+=dir*kick*.43*exp(-.72*x*x-.95*y*y);
     }
-    if (Landing.z<.55 && Landing.w>0)
-    {
-        float2 delta=p-Landing.xy;
-        float dist=length(delta);
-        float noise=cloud(p*.018+t*.07);
-        float front=(dist-30-226*Landing.z+26*(noise-.5))/54;
-        float f=Landing.w*dt*(1-smoothstep(.06,.55,Landing.z));
-        v+=delta/max(1,dist)*exp(-front*front)*f*(470+375*noise);
-        dye*=exp(-f*1.55*exp(-dist*dist/5350));
-    }
+    applyImpact(Landing,p,dt,t,v,dye);
+    applyImpact(CombatImpact,p,dt,t,v,dye);
     state=float4(v,saturate(dye));
 }
 

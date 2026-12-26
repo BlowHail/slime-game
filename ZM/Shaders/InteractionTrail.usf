@@ -1,0 +1,80 @@
+#include "/Engine/Public/Platform.ush"
+
+// Keep the 48-byte layout in sync with InteractionTrail::FStamp.
+struct FZMStamp
+{
+    float2 A, B;
+    float ZA, ZB, RadiusA, RadiusB;
+    float2 Velocity;
+    float Strength;
+    uint Flags;
+};
+StructuredBuffer<FZMStamp> Stamps;
+RWTexture2D<float4> Trail;
+#if SEPARATE_INPUT
+Texture2D<float4> History;
+#endif
+int2 Center;
+int2 PreviousCenter;
+int GridSize;
+int NumStamps;
+int ResetTrail;
+float Cell;
+float BaseZ;
+float LayerGap;
+float Decay;
+
+[numthreads(8,8,1)]
+void TrailUpdateCS(uint3 tid : SV_DispatchThreadID)
+{
+    int2 t = int2(tid.xy);
+    if (any(t >= GridSize)) return;
+    // N is a power of two. Integer masking also wraps negative world cells.
+    int2 lower = Center - GridSize/2;
+    int2 w = lower + ((t - lower) & (GridSize - 1));
+    int2 prev = w - (PreviousCenter - GridSize/2);
+    float2 p = (float2(w - Center) + 0.5) * Cell;
+    float4 v = 0;
+    if (!ResetTrail && all(prev >= 0) && all(prev < GridSize))
+    {
+#if SEPARATE_INPUT
+        float4 old = History[t];
+#else
+        float4 old = Trail[t];
+#endif
+        float weight = old.r - Decay;
+        if (weight > 0.001)
+            v = float4(weight, old.gba * (weight / old.r));
+    }
+    [loop] for (int i=0; i<NumStamps; ++i)
+    {
+        FZMStamp s = Stamps[i];
+        float pad = 1.65 * max(s.RadiusA, s.RadiusB) + Cell;
+        if (any(p < min(s.A,s.B)-pad) || any(p > max(s.A,s.B)+pad)) continue;
+        float2 ab = s.B-s.A;
+        // Only the trailing part of the swept footprint deposits film. Clip
+        // this stamp, not the old history (also when reversing over a trail).
+        float2 heading = ab * rsqrt(max(dot(ab, ab), 1e-6));
+        float behind = dot(s.B - p, heading);
+        if (behind <= 0.5 * Cell) continue;
+        float u = saturate(dot(p-s.A, ab) / max(dot(ab,ab), 1e-6));
+        float radius = lerp(s.RadiusA,s.RadiusB,u);
+        float release = smoothstep(0.5 * Cell + 0.12 * radius, 0.5 * Cell + 0.62 * radius, behind);
+        float2 offset = p - lerp(s.A,s.B,u);
+        // Round the back without leaving gaps at low speeds or tight corners.
+        offset += heading * min(max(0.0, -dot(offset, heading)), 0.44 * radius);
+        float distanceToPath = length(offset);
+        // World-anchored variation survives window wrapping. A full-strength
+        // core and a soft shoulder make the film recede sideways as it ages.
+        float2 phase = (float2(w) + 0.5) * Cell * 0.069;
+        float2 lobes = sin(phase + 1.6 * sin(phase.yx * 0.71));
+        radius *= 1 + dot(lobes, float2(0.075, 0.055));
+        float cover = 1 - smoothstep(0.26 * radius, radius + 0.7 * Cell, distanceToPath);
+        float a = round(1024 * saturate(s.Strength) * cover * release) / 1024;
+        if (a <= 0.001) continue;
+        float z = lerp(s.ZA,s.ZB,u) - BaseZ;
+        if (a >= v.r || abs(z-v.g/max(0.001,v.r)) >= LayerGap)
+            v = float4(a, a*z, a*s.Velocity);
+    }
+    Trail[t] = v;
+}

@@ -1,0 +1,60 @@
+#include "/Engine/Public/Platform.ush"
+
+Texture3D<float> Density;
+RWTexture3D<float> BlockMax;
+int3 FieldSize;
+float Cutoff;
+
+// An 8^3 cell plus the trilinear support of every sample in it. No filtered
+// lookup is used to estimate a maximum. The source and destination are R16F.
+groupshared float Peaks[128];
+[numthreads(128,1,1)]
+void BuildBlocksCS(uint3 cell : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    int3 base = int3(cell)*8-1;
+    float peak=0;
+    [unroll] for (uint i=0;i<8;i++)
+    {
+        uint j=lane+128*i;
+        if(j<1000)
+        {
+            int3 p=base+int3(j%10,(j/10)%10,j/100);
+            // Include the opposite edge as well as the edge texel, for wrap and clamp samplers.
+            int3 q = p + int3(p<0)*FieldSize - int3(p>=FieldSize)*FieldSize;
+            peak=max(peak,Density.Load(int4(q,0)));
+        }
+    }
+    Peaks[lane]=peak;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for(uint step=64;step>0;step>>=1)
+    {
+        if(lane<step) Peaks[lane]=max(Peaks[lane],Peaks[lane+step]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if(lane==0) BlockMax[cell]=Peaks[0];
+}
+
+// One group, reading only completed block maxima. The extra Z slice holds
+// the inclusive minimum and exclusive maximum block coordinates in rows 0,1.
+groupshared uint Lo[3];
+groupshared uint Hi[3];
+[numthreads(128,1,1)]
+void BuildBoundsCS(uint lane : SV_GroupIndex)
+{
+    uint3 n=(FieldSize+7)/8;
+    if(lane<3) { Lo[lane]=n[lane]; Hi[lane]=0; }
+    GroupMemoryBarrierWithGroupSync();
+    uint3 l=n,h=0;
+    for(uint i=lane;i<n.x*n.y*n.z;i+=128)
+    {
+        uint3 p=uint3(i%n.x,(i/n.x)%n.y,i/(n.x*n.y));
+        if(BlockMax[p]>=Cutoff) { l=min(l,p); h=max(h,p+1); }
+    }
+    [unroll] for(int k=0;k<3;k++) { InterlockedMin(Lo[k],l[k]); InterlockedMax(Hi[k],h[k]); }
+    GroupMemoryBarrierWithGroupSync();
+    if(lane<3)
+    {
+        BlockMax[uint3(lane,0,n.z)]=Lo[lane];
+        BlockMax[uint3(lane,1,n.z)]=Hi[lane];
+    }
+}

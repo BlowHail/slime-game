@@ -6,6 +6,8 @@
 #include "RenderGraphUtils.h"
 #include "RHIStaticStates.h"
 
+DECLARE_GPU_STAT_NAMED(ZMDragonPool, TEXT("ZMDragonPool"));
+
 namespace
 {
     struct FDragonBloodParticleGPU
@@ -177,6 +179,7 @@ namespace DragonBloodPoolSim
         {
             return;
         }
+        RDG_EVENT_SCOPE_STAT(GraphBuilder, ZMDragonPool, "ZMDragonPool");
         const int32 NumP = FMath::Clamp(Params.NumParticles, 64, 4096);
         const int32 PoolN = FMath::Clamp(Params.PoolCount, 32, NumP);
         const FIntVector Dim = Params.FieldDim;
@@ -367,11 +370,12 @@ namespace DragonBloodPoolSim
                 Params.OutputDensityRHI,
                 Dim,
                 Params.BlurSigma,
-                Params.BlurPasses);
+                Params.BlurPasses, Params.Blocks, true);
         }
         else
         {
-            GraphBuilder.SetTextureAccessFinal(ResolveDstRDG, ERHIAccess::SRVMask);
+            VolumeBlocks::Build(GraphBuilder, ResolveDstRDG, Params.Blocks);
+            GraphBuilder.UseExternalAccessMode(ResolveDstRDG, ERHIAccess::SRVMask);
         }
     }
 }

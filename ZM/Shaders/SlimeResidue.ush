@@ -1,0 +1,48 @@
+#pragma once
+
+// The same profile feeds all floor channels. Only the directional RT can
+// add film. In particular, a stationary body has no circular wet decal.
+float4 ZMFilmProfile(float3 P, float4 Trace, float4 Foot, float4 Shape, float4 Tint)
+{
+    float coverage = saturate(Trace.x * Tint.w);
+    // Ignore vertical step faces. Evaluate derivatives uniformly across the quad.
+    float3 n = cross(ddx(P), ddy(P));
+    float floorMask = float(2.0 * n.z * n.z > dot(n.xy, n.xy));
+    float wet = smoothstep(0.12, 0.96, coverage) * floorMask;
+    // World-space variation is subtle and never changes the ground UVs.
+    float2 slope = 0;
+    [branch] if (wet > 0.001)
+    {
+        float2 phase = P.xy * 0.059;
+        float2 wave = sin(phase + 1.5 * sin(phase.yx * 0.73));
+        wet *= 0.965 + 0.035 * wave.x;
+        slope = wave * 0.008;
+    }
+    return float4(wet, slope, 0);
+}
+
+float3 ZMFilmColor(float3 Stone, float4 Film, float3 Gel)
+{
+    // Keep texture detail and avoid painting over lane markings and dark rock.
+    float3 dye = saturate(Gel);
+    float3 wet = Stone * (0.69 + 0.15 * dye) + 0.018 * dye;
+    return lerp(Stone, wet, Film.x);
+}
+
+float3 ZMFilmNormal(float3 Stone, float4 Film)
+{
+    // Preserve the receiving surface normal instead of bending the whole rim.
+    return Stone + float3(Film.yz * Film.x, 0);
+}
+
+float ZMFilmRoughness(float Stone, float4 Film)
+{
+    // Do not brighten already polished surfaces or form mirror-like edges.
+    return Stone - min(max(Stone - 0.43, 0.0), 0.18) * Film.x;
+}
+
+float3 ZMFilmLight(float4 Film, float3 Gel)
+{
+    // Retain the existing material-function output without a self-lit outline.
+    return float3(0, 0, 0);
+}

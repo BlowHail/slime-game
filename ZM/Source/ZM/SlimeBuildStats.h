@@ -46,6 +46,9 @@ struct ZM_API FSlimeDamageInfo
     bool bTriggeredArmorShred = false;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Combat")
+    bool bIsSplitProjectile = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Combat")
     TWeakObjectPtr<AActor> InstigatorActor;
 };
 
@@ -78,7 +81,7 @@ struct ZM_API FSlimeBuildStats
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="0.0", ClampMax="0.85"))
     float CritChance = 0.05f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1.25", ClampMax="3.8"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Cast", meta=(ClampMin="1.25", ClampMax="3.4"))
     float CritDamageMultiplier = 1.65f;
 
     // --- Cast & Blob Capacity ---
@@ -153,6 +156,10 @@ struct ZM_API FSlimeBuildStats
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="150.0"))
     float DevourThresholdBonus = 0.0f;
 
+    /** Extra percentage of target MaxHP added to the base 20% Hydro-Lunge devour threshold (V8.0). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge", meta=(ClampMin="0.0", ClampMax="0.45"))
+    float DevourHealthPctBonus = 0.0f;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Lunge")
     bool bDevourCanEatHeavy = false;
 
@@ -173,7 +180,8 @@ struct ZM_API FSlimeBuildStats
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle", meta=(ClampMin="0.5", ClampMax="5.0"))
     float PuddleDamageMultiplier = 1.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Puddle")
+    // Retained for older serialized builds. Slides no longer apply a recallable coating.
+    UPROPERTY(meta=(DeprecatedProperty, DeprecationMessage="Sliding now only applies contact damage."))
     bool bPuddleDoubleCoat = false;
 
     // --- Volume & Rejection Trade-offs ---
@@ -190,16 +198,30 @@ struct ZM_API FSlimeBuildStats
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0.5", ClampMax="2.5"))
     float DamageTakenMultiplier = 1.0f;
 
+    // --- V8.0 Survival, Shield & Curse Tracking ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Survival", meta=(ClampMin="0.0", ClampMax="500.0"))
+    float BonusMaxHealth = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Survival", meta=(ClampMin="0.0", ClampMax="2.0", Units="s"))
+    float InvulnBonusSeconds = 0.0f;
+
+    /** Shield gained on room entry and whenever E-Recall pulls >= 5 blobs (capped at 50% MaxHP). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Survival", meta=(ClampMin="0.0", ClampMax="200.0"))
+    float ShieldPerTrigger = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Rejection", meta=(ClampMin="0", ClampMax="30"))
+    int32 CurseCount = 0;
+
     /** Hard-capped fire rate multiplier (<= 4.5x) so high-rate builds feel punchy without breaking feel. */
     float GetEffectiveFireRateMultiplier() const
     {
         return FMath::Clamp(FireRateMultiplier, 0.5f, 4.5f);
     }
 
-    /** Overflow fire rate beyond 4.5x converts into additive bullet damage so no upgrade is wasted. */
+    /** Overflow fire rate beyond 4.5x converts into additive bullet damage (V8.0 ratio 0.45). */
     float GetFireRateOverflowDamagePct() const
     {
-        return FireRateMultiplier > 4.5f ? (FireRateMultiplier - 4.5f) * 0.85f : 0.f;
+        return FireRateMultiplier > 4.5f ? (FireRateMultiplier - 4.5f) * 0.45f : 0.f;
     }
 
     /** Computes direct cast projectile damage from additive flat + percentage buckets (before global & crit). */
@@ -213,7 +235,7 @@ struct ZM_API FSlimeBuildStats
         return FMath::Max(1.f, (BaseDamage + FlatBonus) * (1.0f + PctBonus));
     }
 
-    /** Soft-capped global damage multiplier (up to 4.5x) for satisfying late-game scaling without runaway one-shots. */
+    /** Soft-capped global damage multiplier (V8.0 max +2.60 -> 3.60x) for balanced Boss encounters. */
     float GetGlobalDamageMultiplier(float ActiveVolume) const
     {
         const float SafeVol = FMath::Max(0.f, ActiveVolume);
@@ -221,7 +243,7 @@ struct ZM_API FSlimeBuildStats
         const float SoftBonus = RawBonus <= 1.8f
             ? RawBonus
             : (1.8f + (RawBonus - 1.8f) / (1.0f + 0.40f * (RawBonus - 1.8f)));
-        return 1.0f + FMath::Min(3.5f, SoftBonus);
+        return 1.0f + FMath::Min(2.6f, SoftBonus);
     }
 
     /** Computes per-hit recall multiplier with gentler diminishing returns on multi-thread stacking. */

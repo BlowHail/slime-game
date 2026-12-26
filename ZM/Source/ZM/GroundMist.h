@@ -3,7 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "GroundMist.generated.h"
 
-class FGroundMistViewExtension;
+class FZMFluidViewExtension;
 class UTextureRenderTarget2D;
 class UMaterialInstanceDynamic;
 
@@ -112,12 +112,13 @@ private:
     TObjectPtr<UTextureRenderTarget2D> FlowTexture;
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> MistMID;
-    TSharedPtr<FGroundMistViewExtension, ESPMode::ThreadSafe> ViewExtension;
+    TSharedPtr<FZMFluidViewExtension, ESPMode::ThreadSafe> ViewExtension;
     FVector LastPawn = FVector::ZeroVector;
     FVector2D LastGroundVelocity = FVector2D::ZeroVector;
     FVector Impact = FVector::ZeroVector;
     float ImpactAge = 1.f;
-    float ImpactStrength = 1.f;
+    // Combat can fire just before a landing in the same game tick.
+    FVector4f CombatImpact = FVector4f(0.f, 0.f, 1.f, 0.f);
     float Clock = 0.f;
     bool bAirborne = false;
 };

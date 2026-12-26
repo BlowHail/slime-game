@@ -11,7 +11,7 @@ class UMaterialInstanceDynamic;
 class UTextureRenderTargetVolume;
 class UDirectionalLightComponent;
 class USkyLightComponent;
-class FDragonBloodPoolViewExtension;
+class FZMFluidViewExtension;
 
 /**
  * Simplified 1024-particle GPU SPH fluid + pouring bloodfall simulation for the Dragon-Blood Pool.
@@ -153,10 +153,12 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UTextureRenderTargetVolume> OutputDensityTexture;
 
+    UPROPERTY() TObjectPtr<class UMaterialInterface> BlockMaterial;
+    UPROPERTY(Transient) TObjectPtr<class UTextureRenderTargetVolume> BlockTexture;
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> SurfaceMID;
 
-    TSharedPtr<FDragonBloodPoolViewExtension, ESPMode::ThreadSafe> SimViewExtension;
+    TSharedPtr<FZMFluidViewExtension, ESPMode::ThreadSafe> SimViewExtension;
     TWeakObjectPtr<UDirectionalLightComponent> CachedDirLight;
     TWeakObjectPtr<USkyLightComponent> CachedSkyLight;
 

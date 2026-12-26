@@ -39,6 +39,10 @@ public:
     UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="Slime|Combat")
     bool CanBeDevoured(float DevourHpThreshold, bool bCanEatHeavy) const;
 
+    /** Optional max health query for V8.0 percentage-based devour thresholds (return 0 to use flat threshold only). */
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="Slime|Combat")
+    float GetTargetMaxHealth() const;
+
     /** Consumes the target via Hydro-Lunge devour; returns the slime volume gained. */
     UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="Slime|Combat")
     float ConsumeByDevour(AActor* Devourer);

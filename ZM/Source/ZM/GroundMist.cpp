@@ -7,36 +7,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "SceneViewExtension.h"
+#include "ZMFluidInteractionSubsystem.h"
+#include "ZMFluidRenderer.h"
 #include "UObject/ConstructorHelpers.h"
-
-class FGroundMistViewExtension final : public FWorldSceneViewExtension
-{
-public:
-    FGroundMistViewExtension(const FAutoRegister& Reg, UWorld* World) : FWorldSceneViewExtension(Reg,World) {}
-    virtual void SetupViewFamily(FSceneViewFamily&) override {}
-    virtual void SetupView(FSceneViewFamily&, FSceneView&) override {}
-    virtual void BeginRenderViewFamily(FSceneViewFamily&) override {}
-
-    void Submit(const GroundMistSim::FFrame& Frame)
-    {
-        auto Self = StaticCastSharedRef<FGroundMistViewExtension>(AsShared());
-        ENQUEUE_RENDER_COMMAND(MistFrame)([Self,Frame](FRHICommandListImmediate&)
-        {
-            Self->Pending = Frame;
-        });
-    }
-    virtual void PreRenderBasePass_RenderThread(FRDGBuilder& Graph, bool) override
-    {
-        if (Pending.Texture.IsValid())
-        {
-            GroundMistSim::Advance(Graph, Pending);
-            Pending.Texture.SafeRelease();
-        }
-    }
-private:
-    GroundMistSim::FFrame Pending{};
-};
 
 AGroundMist::AGroundMist()
 {
@@ -69,14 +42,14 @@ void AGroundMist::BeginPlay()
     BoundsMesh->SetTranslucentSortPriority(bPoolSteam ? 1 : -1);
     const FVector Location = GetActorLocation();
     Clock = FMath::Fmod(FMath::Abs(Location.X*.018 + Location.Y*.009), 120.);
-    ViewExtension = FSceneViewExtensions::NewExtension<FGroundMistViewExtension>(GetWorld());
+    ViewExtension = UZMFluidInteractionSubsystem::Renderer(GetWorld());
 }
 
 void AGroundMist::EndPlay(const EEndPlayReason::Type Reason)
 {
     // Retire the render-thread frame before retiring its target. A dormant
     // room can still own a texture even if it stopped ticking the simulation.
-    if (ViewExtension) ViewExtension->Submit({});
+    if (ViewExtension) ViewExtension->Remove(GetUniqueID());
     ViewExtension.Reset();
     bSimulating=false;
     BoundsMesh->SetVisibility(false);
@@ -102,7 +75,8 @@ void AGroundMist::Tick(float DeltaSeconds)
     AZMPlayerCharacter* Pawn = PC ? Cast<AZMPlayerCharacter>(PC->GetPawn()) : nullptr;
     const FVector Origin = GetActorLocation();
     const FVector Size(FMath::Max(100.,FloorSize.X), FMath::Max(100.,FloorSize.Y), bPoolSteam ? 235. : LayerHeight * 2.2);
-    const FVector P = Pawn ? Pawn->GetActorLocation()-Origin : FVector::ZeroVector;
+    const auto* Sample = UZMFluidInteractionSubsystem::FindSample(Pawn);
+    const FVector P = Pawn ? (Sample ? Sample->Position : Pawn->GetActorLocation())-Origin : FVector::ZeroVector;
     const double DX = FMath::Max(0., FMath::Abs(P.X)-Size.X*.5);
     const double DY = FMath::Max(0., FMath::Abs(P.Y)-Size.Y*.5);
     bool bVisible = Pawn && Density>0 && DX*DX+DY*DY < FMath::Square(ActivationDistance);
@@ -125,7 +99,7 @@ void AGroundMist::Tick(float DeltaSeconds)
         if (bSimulating)
         {
             BoundsMesh->SetVisibility(false);
-            ViewExtension->Submit({});
+            ViewExtension->Remove(GetUniqueID());
             bSimulating = false;
         }
         return;
@@ -148,28 +122,31 @@ void AGroundMist::Tick(float DeltaSeconds)
     const float Dt = FMath::Min(DeltaSeconds,.05f);
     if (Dt <= 0.f) return;
     Clock+=Dt;
-    const bool bAir = Pawn->GetCharacterMovement()->IsFalling();
-    const bool bReset = !bSimulating || FVector::DistSquared2D(P,LastPawn)>FMath::Square(220.);
+    const bool bAir = Sample ? !Sample->bGrounded : Pawn->GetCharacterMovement()->IsFalling();
+    const bool bReset = !bSimulating || (Sample && Sample->bReset) || FVector::DistSquared2D(P,LastPawn)>FMath::Square(220.);
     if (bReset)
     {
         LastPawn=P;
         LastGroundVelocity=FVector2D::ZeroVector;
         bAirborne=bAir;
         ImpactAge=1.f;
+        CombatImpact=FVector4f(0.f,0.f,1.f,0.f);
     }
     ImpactAge+=Dt;
-    if (bAirborne && !bAir && Pawn->GetCharacterMovement()->IsMovingOnGround())
+    CombatImpact.Z+=Dt;
+    if (!bReset && (Sample ? Sample->bLanded : (bAirborne && !bAir && Pawn->GetCharacterMovement()->IsMovingOnGround())))
     {
         Impact=P;
         ImpactAge=0.f;
-        ImpactStrength=1.f;
+        LastPawn=P;
     }
     bAirborne=bAir;
-    const FVector Velocity=(P-LastPawn)/DeltaSeconds;
+    const FVector Velocity=Sample ? (bReset || Sample->bLanded ? FVector::ZeroVector : Sample->Velocity) : (P-LastPawn)/DeltaSeconds;
     const float Speed=Velocity.Size2D();
-    const bool bSlide=Pawn->IsPuddleSliding() || Pawn->IsInPassage();
+    const bool bSlide=Sample ? Sample->bSliding : (Pawn->IsPuddleSliding() || Pawn->IsInPassage());
     const float Fast=FMath::Clamp(Speed/1100.f,0.f,1.f);
-    const float Radius=bSlide ? 89.f : 42.f+Fast*28.f;
+    const float Radius=Sample ? FMath::Max(Sample->Radius, bSlide ? 89.f : 42.f+Fast*28.f)
+        : (bSlide ? 89.f : 42.f+Fast*28.f);
     const float Strength=bAir ? 0.f : WakeStrength * (bSlide ? 1.18f : .83f);
 
     // Release only the momentum lost along the OLD direction. Integrating
@@ -184,12 +161,14 @@ void AGroundMist::Tick(float DeltaSeconds)
     const FVector2D OriginXY = FVector2D(P.X,P.Y)+Heading*(FrontRadius*.88f);
 
     GroundMistSim::FFrame Frame{};
-    Frame.Texture=FlowTexture->GameThread_GetRenderTargetResource()->GetRenderTargetTexture();
-    if (!Frame.Texture.IsValid()) return;
+    auto* Output = FlowTexture->GameThread_GetRenderTargetResource();
+    if (!Output) return;
     Frame.Region=FVector4f(Size.X,Size.Y,Dt,Clock);
     Frame.Wake=FVector4f(P.X,P.Y,LastPawn.X,LastPawn.Y);
     Frame.Force=FVector4f(Velocity.X,Velocity.Y,Radius,Strength);
-    Frame.Landing=FVector4f(Impact.X,Impact.Y,ImpactAge,WakeStrength * ImpactStrength);
+    Frame.Landing=FVector4f(Impact.X,Impact.Y,ImpactAge,WakeStrength);
+    Frame.CombatImpact=CombatImpact;
+    Frame.CombatImpact.W*=WakeStrength;
     Frame.Flow=FVector4f(DriftSpeed,RefillRate,FMath::Max(.15f,WakeLifetime),bReset?1.f:0.f);
     Frame.Release=FVector4f(OriginXY.X,OriginXY.Y,Heading.X*Momentum,Heading.Y*Momentum);
     Frame.Mixing=FVector4f(VelocityDamping,Diffusion,VortexStrength,FrontRadius);
@@ -200,7 +179,7 @@ void AGroundMist::Tick(float DeltaSeconds)
 
     LastGroundVelocity=GroundVelocity;
     LastPawn=P;
-    ViewExtension->Submit(Frame);
+    ViewExtension->SubmitMist(GetUniqueID(), Output, Frame);
     BoundsMesh->SetRelativeLocation(FVector(0,0,Size.Z*.5));
     BoundsMesh->SetRelativeScale3D(Size*.01);
     MistMID->SetVectorParameterValue(TEXT("MistSize"),FLinearColor(Size.X,Size.Y,Size.Z));
@@ -225,7 +204,5 @@ void AGroundMist::TriggerCombatImpact(const FVector& WorldLocation, float Streng
     const double HalfY = FMath::Max(100.0, FloorSize.Y) * 0.5 + 150.0;
     if (FMath::Abs(Rel.X) > HalfX || FMath::Abs(Rel.Y) > HalfY) return;
 
-    Impact = Rel;
-    ImpactAge = 0.f;
-    ImpactStrength = FMath::Clamp(StrengthMultiplier, 0.25f, 3.0f);
+    CombatImpact = FVector4f(Rel.X, Rel.Y, 0.f, FMath::Clamp(StrengthMultiplier, 0.25f, 3.0f));
 }

@@ -11,7 +11,7 @@ class UDecalComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
 struct FSlimeGpuSample;
-class FSlimeFieldBlurViewExtension;
+class FZMFluidViewExtension;
 
 UENUM(BlueprintType)
 enum class ESlimeColorPreset : uint8
@@ -75,7 +75,7 @@ public:
 
     /** Scales screen-space chromatic refraction through the glass body. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Jelly", meta=(ClampMin="0", ClampMax="2"))
-    float RefractionStrength = 1.05f;
+    float RefractionStrength = 0.42f;
 
     /** Subtle delicate internal silk currents (kept low by default for pure crystal clarity). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Jelly", meta=(ClampMin="0", ClampMax="3"))
@@ -286,6 +286,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Slime|Combat")
     void ClearSlapDeform();
 
+    // Only the owner of the material trail suppresses Niagara's legacy wet traces.
+    void SetGroundFilmActive(bool bActive);
+
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     float GetSlapPhase() const { return CurrentSlapPhase; }
 
@@ -302,6 +305,8 @@ private:
     TObjectPtr<UNiagaraComponent> Body;
     int32 Capacity = 0;
     int32 UploadedTargetCount = INDEX_NONE;
+    bool bGroundFilmActive = false;
+    float LegacyResidueLifetime = 1.85f;
     bool bPanelKeyDown = false;
     bool bModeKeyDown = false;
     bool bTimingKeyDown = false;
@@ -311,6 +316,8 @@ private:
     UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> Surface;
     UPROPERTY(Transient) TObjectPtr<class UTextureRenderTargetVolume> DensityTexture;
     UPROPERTY(Transient) TObjectPtr<class UTextureRenderTargetVolume> BlurredDensityTexture;
+    UPROPERTY() TObjectPtr<class UMaterialInterface> BlockMaterial;
+    UPROPERTY(Transient) TObjectPtr<class UTextureRenderTargetVolume> BlockTexture;
     UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> SurfaceMID;
 
     UPROPERTY(Transient) TObjectPtr<UDecalComponent> ContactShadowDecal;
@@ -318,7 +325,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> ContactShadowMID;
     UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> ContactCausticsMID;
 
-    TSharedPtr<FSlimeFieldBlurViewExtension, ESPMode::ThreadSafe> BlurViewExtension;
+    TSharedPtr<FZMFluidViewExtension, ESPMode::ThreadSafe> BlurViewExtension;
     FIntVector FieldDim = FIntVector(128, 128, 80);
     bool bBoundBlurredTexture = false;
 
@@ -348,7 +355,7 @@ private:
     void UpdateFlowState(float Dt);
     void SyncSurface(float Dt);
     void SyncLightingAndDecals(bool bVisible, float BodyScale);
-    void SyncBlurState(bool bEnableBlur);
+    void SyncBlurState(bool bEnableBlur, float Iso);
 
     float EmptySeconds = 0.f;
     double LastSampleTime = 0.;

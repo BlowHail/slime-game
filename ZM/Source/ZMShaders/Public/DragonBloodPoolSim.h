@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHI.h"
+#include "VolumeBlocks.h"
 #include "RenderGraphResources.h"
 
 class FRDGBuilder;
@@ -10,7 +11,9 @@ namespace DragonBloodPoolSim
 {
     struct FSimDispatchParams
     {
+        FSimDispatchParams() = default;
         FTextureRHIRef OutputDensityRHI;
+        VolumeBlocks::FRequest Blocks;
         FIntVector FieldDim = FIntVector(96, 96, 48);
         int32 NumParticles = 1024;
         int32 PoolCount = 880;

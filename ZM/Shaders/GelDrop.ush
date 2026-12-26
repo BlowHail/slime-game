@@ -1,0 +1,41 @@
+#pragma once
+
+float3 ZMGelDeform(float2 UV, float3 N, float Ax, float Ay, float Az,
+    float Bx, float By, float Bz, float Pull, float Pulse)
+{
+    // Axial radius vector and delayed centerline displacement are in world cm.
+    float3 a=float3(Ax,Ay,Az);
+    float3 b=float3(Bx,By,Bz);
+    float r=max(length(a),0.001);
+    float x=UV.x*2-1;
+    if (Pull < -0.001)
+    {
+        // Non-uniform instance length changes normals. Reconstruct the radial direction
+        // separately so the ends remain anchored as the neck contracts.
+        float3 axis=a/r;
+        float3 v=N-axis*dot(axis,N);
+        float3 ring=v*rsqrt(max(1e-7,dot(v,v))) * (r*sqrt(saturate(1-x*x)));
+        return ring*(Pull*(1-x*x)*(1-x*x)) + b*(1-x*x);
+    }
+    float3 radial=N*r-x*a;
+    float t=saturate((0.26-x)*0.79365);
+    float wave=Pulse*(1-x*x);
+    return -a*(2.12*Pull*t*t) + radial*(wave-Pull*(0.045+0.70*t*t)) + b*t*t;
+}
+
+float3 ZMGelSkin(float3 Gel, float3 Core, float3 N, float3 ViewDir, float3 Pos, float Clock, float2 UV)
+{
+    float3 geom=normalize(cross(ddy(Pos),ddx(Pos))+1e-8);
+    geom=faceforward(geom,-ViewDir,geom);
+    float3 n=normalize(lerp(N,geom,0.36));
+    float f=saturate(dot(n,ViewDir));
+    float rim=1-f;
+    float3 l=normalize(float3(-0.38,0.18,0.9));
+    float h=saturate(dot(n,normalize(l+ViewDir)));
+    float lit=saturate(dot(n,l)*0.52+0.48);
+    float caustic=saturate(1-abs(UV.x-0.62-0.11*sin(Clock*8+UV.y*5))*4.2);
+    // Approximate longer absorption paths through the middle of the drop.
+    float3 dye=lerp(Gel*Gel*Gel,Gel,rim)*(0.045+0.12*lit+0.22*rim);
+    float3 glow=Core.rgb*(0.045*caustic*f+0.17*rim*rim);
+    return dye+glow+float3(1,0.97,0.9)*(1.1*pow(h,100)+0.075*pow(h,15)+0.074*pow(rim,5));
+}

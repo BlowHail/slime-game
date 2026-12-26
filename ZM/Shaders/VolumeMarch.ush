@@ -1,0 +1,74 @@
+#ifndef ZM_VOLUME_MARCH
+#define ZM_VOLUME_MARCH
+
+// First crossing only. Never trim the optical integration or change the
+// refinement bracket, and count skipped samples against the original budget.
+bool ZMFirstHit(Texture3D fieldTex, SamplerState fieldSampler, Texture3D maxima, float mode,
+    float3 origin, float3 slope, float beginT, float endT, float dt, int limit, float iso, out float hitT)
+{
+    hitT=beginT;
+    uint dx,dy,dz;
+    fieldTex.GetDimensions(dx,dy,dz);
+    int3 dim=int3(dx,dy,dz);
+    int3 n=(dim+7)/8;
+    float3 pos0=origin*dim;
+    float3 vel=slope*dim;
+    float3 rcpV=sign(vel)/max(abs(vel),1e-12);
+    int k=0;
+    float stop=endT;
+    if(mode>=1.5)
+    {
+        float3 lo,hi;
+        [unroll] for(int j=0;j<3;j++)
+        {
+            lo[j]=maxima.Load(int4(j,0,n.z,0)).r*8;
+            hi[j]=maxima.Load(int4(j,1,n.z,0)).r*8;
+        }
+        if(any(lo>=hi)) return false;
+        // Pad by a small epsilon. Parallel axes must not shrink the interval.
+        float3 a=(lo-0.001-pos0)*rcpV;
+        float3 b=(hi+0.001-pos0)*rcpV;
+        float3 enter=min(a,b), leave=max(a,b);
+        [unroll] for(int axis=0;axis<3;axis++)
+        {
+            if(abs(vel[axis])<=1e-10) { enter[axis]=-1e18; leave[axis]=1e18; }
+        }
+        float first=max(enter.x,max(enter.y,enter.z));
+        stop=min(stop,min(leave.x,min(leave.y,leave.z))+dt);
+        if(first>stop) return false;
+        k=max(0,(int)floor((first-beginT)/dt)-1);
+    }
+    float t=beginT+k*dt;
+    bool useBlocks=mode<1.5 || mode>2.5;
+    float nextBlock=-1;
+    [loop] while(k<limit && t<stop)
+    {
+        if(useBlocks && t>=nextBlock)
+        {
+            float3 v=pos0+t*vel;
+            int3 cell=clamp(int3(floor(v/8)),0,n-1);
+            float3 boundary=(cell+int3(vel>0))*8;
+            float3 times=(boundary-v)*rcpV;
+            // Avoid 0 * infinity and cancellation on grazing rays.
+            times.x=abs(vel.x)>1e-10 ? times.x : 1e18;
+            times.y=abs(vel.y)>1e-10 ? times.y : 1e18;
+            times.z=abs(vel.z)>1e-10 ? times.z : 1e18;
+            float dist=max(0,min(times.x,min(times.y,times.z)));
+            if(maxima.Load(int4(cell,0)).r < iso-1e-5)
+            {
+                // Stop at or just before the boundary. Always make progress.
+                int advance=clamp((int)floor(min(dist/dt,float(limit))),1,limit);
+                k+=advance;
+                t=beginT+k*dt;
+                continue;
+            }
+            nextBlock=t+dist;
+        }
+        float density=Texture3DSampleLevel(fieldTex,fieldSampler,origin+t*slope,0).r;
+        if(density>=iso) { hitT=t; return true; }
+        k++;
+        t+=dt;
+    }
+    return false;
+}
+#endif

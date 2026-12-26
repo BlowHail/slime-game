@@ -11,6 +11,7 @@ class USlimeCombatVfxComponent;
 class USlimeVolumeComponent;
 class USpringArmComponent;
 class USlimePassageComponent;
+class UZMInteractionSamplerComponent;
 
 UENUM(BlueprintType)
 enum class ESlimeActionState : uint8
@@ -27,6 +28,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSlimePuddleEvent, FVector, Direct
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSlimeSlapEvent, FVector, Origin, FVector, Direction, float, RadiusCm);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSlimeRecallEvent, FVector, Origin, float, Volume);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSlimeActionStateChanged, ESlimeActionState, OldState, ESlimeActionState, NewState);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSlimePlayerDamaged, float, HealthLost, float, ShieldAbsorbed, FVector, HitLocation);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSlimePlayerDied);
 
 /** Player assembly shared by the slime test map and future playable levels. */
 UCLASS()
@@ -36,6 +39,10 @@ class ZM_API AZMPlayerCharacter : public ACharacter
 
 public:
     AZMPlayerCharacter();
+    virtual void TeleportSucceeded(bool bIsATest) override;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction")
+    TObjectPtr<UZMInteractionSamplerComponent> InteractionSampler;
     virtual void Tick(float DeltaSeconds) override;
     void SetFreeCamera(bool bEnabled);
     void SetMoveInputVector(const FVector& WorldInput);
@@ -74,7 +81,25 @@ public:
     void HealPlayer(float Amount);
 
     UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void AddShield(float Amount);
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void ClearShield() { CurrentShield = 0.f; }
+
+    /** Re-clamps CurrentHealth and CurrentShield after MaxHealth modifiers change. */
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void SyncHealthBounds();
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
     float ApplySlimePlayerDamage(float RawDamage, const FVector& KnockbackImpulse);
+
+    /** Revives player at SpawnLocation keeping current BuildStats and volume (Revive Current Room). */
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void RevivePlayer(const FVector& SpawnLocation);
+
+    /** Fully resets player HP, shield, volume, combat fluid, and cooldowns for a fresh Roguelike run. */
+    UFUNCTION(BlueprintCallable, Category="Slime|Health")
+    void ResetPlayerForNewRun(const FVector& SpawnLocation);
 
     void TriggerHitstop(float DurationSeconds);
     void AddCameraPunch(const FVector& PunchOffset);
@@ -103,6 +128,18 @@ public:
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     float GetLungeChargeAlpha() const { return LungeChargeAlpha; }
 
+    float GetDevourPreviewPower() const
+    {
+        return ActionState == ESlimeActionState::HydroLunge ? LungeActivePower :
+            (bLungeCharging ? LungeChargeAlpha : InitialLungePower);
+    }
+    static constexpr float InitialLungePower = 0.08f;
+    float GetLungeTravelEstimate(float Charge) const
+    {
+        return FMath::Lerp(LungeMinSpeed, LungeMaxSpeed, Charge) *
+            FMath::Lerp(LungeMinDurationSeconds, LungeMaxDurationSeconds, Charge);
+    }
+
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     float GetLungeCooldownRemaining() const { return FMath::Max(0.f, LungeCooldownRemaining); }
 
@@ -130,11 +167,35 @@ public:
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     USlimeCombatComponent* GetCombatSystem() const { return CombatSystem; }
 
+    UFUNCTION(BlueprintPure, Category="Slime")
+    USlimeVolumeComponent* GetSlimeVolumeControl() const { return SlimeVolumeControl; }
+
     UFUNCTION(BlueprintPure, Category="Slime|Health")
     float GetCurrentHealth() const { return CurrentHealth; }
 
     UFUNCTION(BlueprintPure, Category="Slime|Health")
     float GetMaxHealth() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    float GetCurrentShield() const { return CurrentShield; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    float GetMaxShield() const { return GetMaxHealth() * 0.5f; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    bool IsDead() const { return bIsDead; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Health")
+    float GetPostHitInvulnRemaining() const { return FMath::Max(0.f, PostHitInvulnRemaining); }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    float GetPuddleCooldownDuration() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetLungeCooldownDuration() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Recall")
+    float GetRecallCooldownDuration() const;
 
     UFUNCTION(BlueprintPure, Category="Slime|Action")
     FVector GetAimDirection() const { return AimDirection; }
@@ -156,6 +217,12 @@ public:
 
     UPROPERTY(BlueprintAssignable, Category="Slime|Events")
     FOnSlimeActionStateChanged OnActionStateChanged;
+
+    UPROPERTY(BlueprintAssignable, Category="Slime|Events")
+    FOnSlimePlayerDamaged OnPlayerDamaged;
+
+    UPROPERTY(BlueprintAssignable, Category="Slime|Events")
+    FOnSlimePlayerDied OnPlayerDied;
 
     virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
@@ -389,8 +456,10 @@ private:
     bool bSavedOrientToMovementForLunge = true;
     ECollisionResponse SavedPawnResponseForLunge = ECR_Block;
 
-    // Health & Hitstop
+    // Health, Shield & Hitstop
     float CurrentHealth = 100.f;
+    float CurrentShield = 0.f;
+    bool bIsDead = false;
     float PostHitInvulnRemaining = 0.f;
     float HitstopRemaining = 0.f;
     float HitstopCooldownRemaining = 0.f;
@@ -422,6 +491,8 @@ private:
     float StationaryTime = 0.f;
     float SlideZoomAlpha = 0.f;
     bool bFreeCameraActive = false;
+    bool bOverheadInheritsPitch = true;
+    float OverheadFOV = 75.f;
 
     double CameraHeight = 0.0;
     double GroundHeight = 0.0;

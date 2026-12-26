@@ -23,81 +23,13 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputCoreTypes.h"
-#include "SceneViewExtension.h"
+#include "ZMFluidInteractionSubsystem.h"
+#include "ZMFluidRenderer.h"
 #include "RenderingThread.h"
 #include "RenderGraphBuilder.h"
 
 #include "DynamicRHI.h"
 #include "NiagaraGPUProfilerInterface.h"
-
-// Runs a 3-pass separable 3D Gaussian blur on the slime density volume right after
-// Niagara populates it and right before deferred decals & translucency sample it.
-class FSlimeFieldBlurViewExtension : public FSceneViewExtensionBase
-{
-public:
-    FSlimeFieldBlurViewExtension(const FAutoRegister& AutoRegister, UWorld* InWorld)
-        : FSceneViewExtensionBase(AutoRegister)
-        , TargetWorld(InWorld)
-    {}
-
-    struct FBlurParams
-    {
-        FTextureRHIRef SrcRHI;
-        FTextureRHIRef DstRHI;
-        FIntVector Dim = FIntVector::ZeroValue;
-        float Sigma = 0.f;
-        int32 Passes = 0;
-        bool bActive = false;
-    };
-
-    void UpdateParams_GameThread(const FBlurParams& NewParams)
-    {
-        TSharedRef<FSlimeFieldBlurViewExtension, ESPMode::ThreadSafe> Self = StaticCastSharedRef<FSlimeFieldBlurViewExtension>(AsShared());
-        ENQUEUE_RENDER_COMMAND(UpdateSlimeBlurParams)(
-            [Self, NewParams](FRHICommandListImmediate&)
-            {
-                Self->Params = NewParams;
-            });
-    }
-
-    virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override {}
-    virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override {}
-    virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
-
-    virtual bool IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const override
-    {
-        return Context.GetWorld() == TargetWorld.Get();
-    }
-
-    virtual void PreRenderBasePass_RenderThread(FRDGBuilder& GraphBuilder, bool bDepthBufferIsPopulated) override
-    {
-        if (!Params.bActive || Params.Passes <= 0 || Params.Sigma <= 0.05f)
-        {
-            return;
-        }
-        if (!Params.SrcRHI.IsValid() || !Params.DstRHI.IsValid())
-        {
-            return;
-        }
-        if (LastBlurredFrame == GFrameNumberRenderThread)
-        {
-            return;
-        }
-        LastBlurredFrame = GFrameNumberRenderThread;
-        SlimeFieldBlur::DispatchBlur3D(
-            GraphBuilder,
-            Params.SrcRHI,
-            Params.DstRHI,
-            Params.Dim,
-            Params.Sigma,
-            Params.Passes);
-    }
-
-private:
-    TWeakObjectPtr<UWorld> TargetWorld;
-    FBlurParams Params;
-    uint32 LastBlurredFrame = TNumericLimits<uint32>::Max();
-};
 
 // Subscribe only on request. Dispatch events exclude mesh draws and scene passes.
 struct FSlimeGpuSample
@@ -180,6 +112,8 @@ USlimeVolumeComponent::USlimeVolumeComponent()
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> CausticsMat(TEXT("/Game/Slime/Niagara/Materials/M_SlimeContactCaustics.M_SlimeContactCaustics"));
     SurfaceBox = Box.Object;
     SurfaceMaterial = Mat.Object;
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Fast(TEXT("/Game/ZM/Core/Volume/M_SlimeBlocks.M_SlimeBlocks"));
+    BlockMaterial = Fast.Object;
     ContactShadowMaterial = ShadowMat.Object;
     ContactCausticsMaterial = CausticsMat.Object;
     PrimaryComponentTick.bCanEverTick = true;
@@ -417,6 +351,23 @@ void USlimeVolumeComponent::FindSceneLights()
     }
 }
 
+void USlimeVolumeComponent::SetGroundFilmActive(bool bActive)
+{
+    if (!IsValid(Body) || !Body->GetAsset() || bGroundFilmActive == bActive) return;
+    // NE_SlimeWetTrace also refreshes collision data for the body. Suppress only
+    // decal output. Keep the emitter's seed particles and physics queries alive.
+    static const FName Key(TEXT("User.ResidueLifetime"));
+    if (bActive)
+    {
+        bool bFound = false;
+        const float Previous = Body->GetVariableFloat(Key, bFound);
+        LegacyResidueLifetime = bFound ? Previous : 1.85f;
+    }
+    Body->SetVariableFloat(Key, bActive ? 0.f : LegacyResidueLifetime);
+    bGroundFilmActive = bActive;
+    UE_LOG(LogTemp, Verbose, TEXT("Slime ground film=%d, legacy lifetime=%.3f"), bActive, bActive ? 0.f : LegacyResidueLifetime);
+}
+
 void USlimeVolumeComponent::BeginPlay()
 {
     Super::BeginPlay();
@@ -469,8 +420,7 @@ void USlimeVolumeComponent::EndPlay(const EEndPlayReason::Type Reason)
 #endif
     if (BlurViewExtension.IsValid())
     {
-        FSlimeFieldBlurViewExtension::FBlurParams Empty;
-        BlurViewExtension->UpdateParams_GameThread(Empty);
+        BlurViewExtension->Remove(GetUniqueID());
         BlurViewExtension.Reset();
     }
     FlushRenderingCommands();
@@ -486,6 +436,7 @@ void USlimeVolumeComponent::EndPlay(const EEndPlayReason::Type Reason)
     ContactCausticsMID = nullptr;
     DensityTexture = nullptr;
     BlurredDensityTexture = nullptr;
+    BlockTexture = nullptr;
     GpuSample.Reset();
     Super::EndPlay(Reason);
 }
@@ -699,7 +650,9 @@ void USlimeVolumeComponent::CreateSurface()
     BlurredDensityTexture->Init(FieldDim.X, FieldDim.Y, FieldDim.Z, PF_R16F);
     BlurredDensityTexture->UpdateResourceImmediate(true);
 
-    BlurViewExtension = FSceneViewExtensions::NewExtension<FSlimeFieldBlurViewExtension>(GetWorld());
+    BlurViewExtension = UZMFluidInteractionSubsystem::Renderer(GetWorld());
+    if (SurfaceMaterial->GetPathName() != TEXT("/Game/Slime/Niagara/Materials/M_SlimeSurface.M_SlimeSurface"))
+        BlockMaterial = nullptr;
 
     Body->SetVariableTextureRenderTarget(TEXT("User.SlimeField"), DensityTexture);
     const FNiagaraVariable Key(FNiagaraTypeDefinition(UNiagaraDataInterfaceRenderTargetVolume::StaticClass()), TEXT("User.VolumeWriter"));
@@ -754,31 +707,23 @@ void USlimeVolumeComponent::CreateContactDecals()
     ContactCausticsDecal = SpawnDecal(ContactCausticsMaterial, 11, ContactCausticsMID);
 }
 
-void USlimeVolumeComponent::SyncBlurState(bool bEnableBlur)
+void USlimeVolumeComponent::SyncBlurState(bool bEnableBlur, float Iso)
 {
+    const auto* Previous = SurfaceMID.Get();
+    const auto Blocks = ZMVolumeSurface::Prepare(Surface, SurfaceMaterial, BlockMaterial, SurfaceMID,
+        BlockTexture, FieldDim, Iso, false, bEnableBlur && BlurViewExtension.IsValid());
+    if (Previous != SurfaceMID)
+    {
+        bSurfaceSynced = false;
+        SurfaceMID->SetScalarParameterValue(TEXT("DebugDensity"), PreviewMode == 2 ? 1.f : 0.f);
+    }
     const bool bWantBlur = bEnableBlur && FieldBlurPasses > 0 && FieldBlurSigma > 0.05f && DensityTexture && BlurredDensityTexture;
     if (BlurViewExtension.IsValid())
     {
-        FSlimeFieldBlurViewExtension::FBlurParams P;
-        P.bActive = bWantBlur;
-        P.Dim = FieldDim;
-        P.Sigma = FieldBlurSigma;
-        P.Passes = FieldBlurPasses;
-        if (bWantBlur)
-        {
-            FTextureRenderTargetResource* SrcRes = DensityTexture->GameThread_GetRenderTargetResource();
-            FTextureRenderTargetResource* DstRes = BlurredDensityTexture->GameThread_GetRenderTargetResource();
-            if (SrcRes && DstRes)
-            {
-                P.SrcRHI = SrcRes->GetRenderTargetTexture();
-                P.DstRHI = DstRes->GetRenderTargetTexture();
-            }
-            if (!P.SrcRHI.IsValid() || !P.DstRHI.IsValid())
-            {
-                P.bActive = false;
-            }
-        }
-        BlurViewExtension->UpdateParams_GameThread(P);
+        BlurViewExtension->SubmitVolume(GetUniqueID(),
+            bEnableBlur && (bWantBlur || Blocks.Resource) ? DensityTexture->GameThread_GetRenderTargetResource() : nullptr,
+            bWantBlur ? BlurredDensityTexture->GameThread_GetRenderTargetResource() : nullptr,
+            FieldDim, FieldBlurSigma, FieldBlurPasses, Blocks);
     }
 
     if (!bSurfaceSynced || bBoundBlurredTexture != bWantBlur)
@@ -894,9 +839,6 @@ void USlimeVolumeComponent::SyncSurface(float Dt)
     const bool bVisible = bField && ActiveCount > 0;
     Surface->SetVisibility(bVisible);
 
-    // Enable 3D blur only in normal Surface mode (PreviewMode == 3) when active.
-    SyncBlurState(bVisible && PreviewMode == 3);
-
     // Normalize the kernel integral and preserve a visible surface for tiny counts.
     // A normalized 3D poly6 kernel has variance R^2/11 along each axis.
     // Add the equivalent per-pass variance before splatting, avoiding extra 3D buffers.
@@ -906,6 +848,7 @@ void USlimeVolumeComponent::SyncSurface(float Dt)
     const float Radius = FMath::Min(13.7f, FMath::Sqrt(BaseRadius * BaseRadius + 11.f * Variance));
     const float Gain = DensityStrength * FMath::Pow(9.207f / Radius, 3.f);
     const float Iso = FMath::Lerp(FMath::Min(0.026f, IsoThreshold), IsoThreshold, FMath::Clamp((ActiveCount - 1) / 36.f, 0.f, 1.f));
+    SyncBlurState(bVisible && PreviewMode == 3, Iso);
     const float Values[] = {
         Radius, Gain, Iso, SmoothStrength, NormalStrength, RayStepSize, float(MaxRaySteps),
         GelOpacity, Absorption, RimStrength, GlossStrength, ScatterStrength, NormalSmoothStrength,

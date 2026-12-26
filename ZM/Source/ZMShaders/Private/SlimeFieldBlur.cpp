@@ -8,6 +8,8 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 
+DECLARE_GPU_STAT_NAMED(ZMSlimeBlur, TEXT("ZMSlimeBlur"));
+
 class FSlimeFieldBlurCS : public FGlobalShader
 {
 public:
@@ -32,6 +34,34 @@ public:
 };
 
 IMPLEMENT_GLOBAL_SHADER(FSlimeFieldBlurCS, "/SlimeShaders/SlimeFieldBlur.usf", "MainCS", SF_Compute);
+
+static TAutoConsoleVariable<int32> CVarZMBlurMode(TEXT("zm.Fluid.BlurMode"), 1,
+    TEXT("Gaussian blur: 0 original X/Y/Z, 1 fused XY then Z, 2 fused XYZ."), ECVF_RenderThreadSafe);
+static TAutoConsoleVariable<int32> CVarZMPoolBlurMode(TEXT("zm.Fluid.PoolBlurMode"), -1,
+    TEXT("Pool blur override. -1 follows zm.Fluid.BlurMode."), ECVF_RenderThreadSafe);
+
+class FZMVolumeFusedCS : public FGlobalShader
+{
+public:
+    DECLARE_GLOBAL_SHADER(FZMVolumeFusedCS);
+    SHADER_USE_PARAMETER_STRUCT(FZMVolumeFusedCS, FGlobalShader);
+    class FFuseZ : SHADER_PERMUTATION_BOOL("FUSE_Z");
+    using FPermutationDomain = TShaderPermutationDomain<FFuseZ>;
+    BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+        SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float>, SrcField)
+        SHADER_PARAMETER_SAMPLER(SamplerState, SrcSampler)
+        SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float>, DstField)
+        SHADER_PARAMETER(FIntVector, Dim)
+        SHADER_PARAMETER(FVector3f, InvDim)
+        SHADER_PARAMETER(FVector4f, BlurParams0)
+        SHADER_PARAMETER(FVector4f, BlurParams1)
+    END_SHADER_PARAMETER_STRUCT()
+    static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P)
+    {
+        return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM5);
+    }
+};
+IMPLEMENT_GLOBAL_SHADER(FZMVolumeFusedCS, "/SlimeShaders/SlimeFieldFused.usf", "FusedCS", SF_Compute);
 
 class FZMShadersModule : public IModuleInterface
 {
@@ -84,13 +114,32 @@ namespace SlimeFieldBlur
             GroupCount);
     }
 
+    static void AddFusedPass(FRDGBuilder& Graph, FRDGTextureRef Src, FRDGTextureRef Dst,
+        FIntVector Dim, const FVector4f& Params0, const FVector4f& Params1, bool bXYZ)
+    {
+        FZMVolumeFusedCS::FPermutationDomain Permutation;
+        Permutation.Set<FZMVolumeFusedCS::FFuseZ>(bXYZ);
+        auto* P = Graph.AllocParameters<FZMVolumeFusedCS::FParameters>();
+        P->SrcField = Src;
+        P->SrcSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+        P->DstField = Graph.CreateUAV(Dst);
+        P->Dim = Dim;
+        P->InvDim = FVector3f(1.f / Dim.X, 1.f / Dim.Y, 1.f / Dim.Z);
+        P->BlurParams0 = Params0;
+        P->BlurParams1 = Params1;
+        const FIntVector Group = bXYZ ? FIntVector(8, 8, 8) : FIntVector(16, 16, 1);
+        FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("SlimeFieldBlur_%s", bXYZ ? TEXT("XYZ") : TEXT("XY")),
+            TShaderMapRef<FZMVolumeFusedCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel), Permutation), P,
+            FComputeShaderUtils::GetGroupCount(Dim, Group));
+    }
+
     void DispatchBlur3D_RDG(
         FRDGBuilder& GraphBuilder,
         FRDGTextureRef SrcRDG,
         FTextureRHIRef DstRHI,
         FIntVector Dim,
         float SigmaVoxels,
-        int32 Passes)
+        int32 Passes, const VolumeBlocks::FRequest& Blocks, bool bPool)
     {
         if (!SrcRDG || !DstRHI.IsValid() || Dim.X <= 0 || Dim.Y <= 0 || Dim.Z <= 0)
         {
@@ -129,12 +178,27 @@ namespace SlimeFieldBlur
             PF_R16F,
             FClearValueBinding::Black,
             TexCreate_ShaderResource | TexCreate_UAV);
-        FRDGTextureRef TempRDG = GraphBuilder.CreateTexture(TempDesc, TEXT("SlimeFieldBlurTemp"));
-
         const int32 NumPasses = FMath::Clamp(Passes, 1, 2);
+        const int32 PoolMode = CVarZMPoolBlurMode.GetValueOnRenderThread();
+        const int32 Mode = bPool && PoolMode >= 0 ? PoolMode : CVarZMBlurMode.GetValueOnRenderThread();
+        FRDGTextureRef TempRDG = (Mode == 2 && NumPasses == 1) ? nullptr :
+            GraphBuilder.CreateTexture(TempDesc, TEXT("SlimeFieldBlurTemp"));
         for (int32 PassIdx = 0; PassIdx < NumPasses; ++PassIdx)
         {
+            if (Mode == 2)
+            {
+                // Two rounds ping-pong through a single transient volume, never in place.
+                AddFusedPass(GraphBuilder, PassIdx == 0 ? SrcRDG : TempRDG,
+                    PassIdx + 1 == NumPasses ? DstRDG : TempRDG, Dim, Params0, Params1, true);
+                continue;
+            }
             FRDGTextureRef IterIn = (PassIdx == 0) ? SrcRDG : DstRDG;
+            if (Mode == 1)
+            {
+                AddFusedPass(GraphBuilder, IterIn, TempRDG, Dim, Params0, Params1, false);
+                AddAxisPass(GraphBuilder, ComputeShader, TempRDG, DstRDG, Dim, FIntVector(0, 0, 1), Params0, Params1, TEXT("Z"));
+                continue;
+            }
             if (PassIdx > 0)
             {
                 FRDGTextureRef Temp2RDG = GraphBuilder.CreateTexture(TempDesc, TEXT("SlimeFieldBlurTemp2"));
@@ -150,7 +214,8 @@ namespace SlimeFieldBlur
             }
         }
 
-        GraphBuilder.SetTextureAccessFinal(DstRDG, ERHIAccess::SRVMask);
+        VolumeBlocks::Build(GraphBuilder, DstRDG, Blocks);
+        GraphBuilder.UseExternalAccessMode(DstRDG, ERHIAccess::SRVMask);
     }
 
     void DispatchBlur3D(
@@ -159,13 +224,14 @@ namespace SlimeFieldBlur
         FTextureRHIRef DstRHI,
         FIntVector Dim,
         float SigmaVoxels,
-        int32 Passes)
+        int32 Passes, const VolumeBlocks::FRequest& Blocks)
     {
         if (!SrcRHI.IsValid() || !DstRHI.IsValid() || Dim.X <= 0 || Dim.Y <= 0 || Dim.Z <= 0)
         {
             return;
         }
+        RDG_EVENT_SCOPE_STAT(GraphBuilder, ZMSlimeBlur, "ZMSlimeBlur");
         FRDGTextureRef SrcRDG = GraphBuilder.RegisterExternalTexture(CreateRenderTarget(SrcRHI, TEXT("SlimeFieldRaw")));
-        DispatchBlur3D_RDG(GraphBuilder, SrcRDG, DstRHI, Dim, SigmaVoxels, Passes);
+        DispatchBlur3D_RDG(GraphBuilder, SrcRDG, DstRHI, Dim, SigmaVoxels, Passes, Blocks);
     }
 }

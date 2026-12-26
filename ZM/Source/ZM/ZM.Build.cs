@@ -12,7 +12,8 @@ public class ZM : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
-			"EnhancedInput", "Niagara", "RHI", "RenderCore", "ZMShaders"
+			"EnhancedInput", "Niagara", "RHI", "RenderCore", "ZMShaders",
+			"Slate", "SlateCore"
 		});
 	}
 }

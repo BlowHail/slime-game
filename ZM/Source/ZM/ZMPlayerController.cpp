@@ -1,5 +1,6 @@
 #include "ZMPlayerController.h"
 #include "ZMPlayerCharacter.h"
+#include "ZMRogueGameMode.h"
 
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -34,6 +35,50 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
         Slime->PreparePuddleMovement(DeltaTime);
     }
     if (!IsLocalPlayerController() || !Slime) return;
+
+    AZMRogueGameMode* RogueGM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+
+    // Roguelike modal & utility hotkeys (only active when AZMRogueGameMode is running).
+    if (RogueGM)
+    {
+        const EZMRogueRunState State = RogueGM->GetRunState();
+        if (State == EZMRogueRunState::Drafting)
+        {
+            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectDraftChoice(0);
+            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectDraftChoice(1);
+            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->SelectDraftChoice(2);
+            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollDraftChoices();
+        }
+        else if (State == EZMRogueRunState::SummaryPaused)
+        {
+            if (WasInputKeyJustPressed(EKeys::Tab) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->CloseSummaryModal();
+            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
+        }
+        else if (State == EZMRogueRunState::Dead)
+        {
+            if (WasInputKeyJustPressed(EKeys::R) || WasInputKeyJustPressed(EKeys::Enter)) RogueGM->StartNewRun();
+        }
+        else
+        {
+            if (WasInputKeyJustPressed(EKeys::Tab)) RogueGM->OpenSummaryModal(true);
+            else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
+            else if (WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
+            else if (WasInputKeyJustPressed(EKeys::F7))
+            {
+                const int32 NextBossRoom = ((RogueGM->GetCurrentRoom() / 5) + 1) * 5;
+                RogueGM->JumpToRoom(NextBossRoom);
+            }
+        }
+
+        if (RogueGM->IsInputBlockedByModal() || Slime->IsDead())
+        {
+            Slime->SetAttackHeld(false);
+            Slime->SetPuddleHeld(false);
+            Slime->CancelLungeCharge();
+            bLungeHeldFromKey = false;
+            return;
+        }
+    }
 
     if (!bFreeLook)
     {
@@ -332,6 +377,21 @@ void AZMPlayerController::TogglePause()
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->CancelLungeCharge();
+    }
+    if (AZMRogueGameMode* RogueGM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+    {
+        const EZMRogueRunState State = RogueGM->GetRunState();
+        if (State == EZMRogueRunState::SummaryPaused)
+        {
+            RogueGM->CloseSummaryModal();
+            return;
+        }
+        if (State == EZMRogueRunState::Combat || State == EZMRogueRunState::RoomClearDelay)
+        {
+            RogueGM->OpenSummaryModal(true);
+            return;
+        }
+        return;
     }
     SetPause(!UGameplayStatics::IsGamePaused(this));
 }

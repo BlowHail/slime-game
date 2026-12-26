@@ -12,89 +12,16 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "SceneViewExtension.h"
+#include "ZMFluidInteractionSubsystem.h"
+#include "ZMFluidRenderer.h"
 #include "RenderingThread.h"
 #include "RenderGraphBuilder.h"
 #include "UObject/ConstructorHelpers.h"
 
-class FDragonBloodPoolViewExtension : public FSceneViewExtensionBase
-{
-public:
-    FDragonBloodPoolViewExtension(const FAutoRegister& AutoRegister, UWorld* InWorld)
-        : FSceneViewExtensionBase(AutoRegister)
-        , TargetWorld(InWorld)
-    {}
-
-    struct FFrameParams
-    {
-        DragonBloodPoolSim::FSimDispatchParams Sim;
-        bool bActive = false;
-    };
-
-    void UpdateParams_GameThread(const FFrameParams& NewParams)
-    {
-        TSharedRef<FDragonBloodPoolViewExtension, ESPMode::ThreadSafe> Self =
-            StaticCastSharedRef<FDragonBloodPoolViewExtension>(AsShared());
-        ENQUEUE_RENDER_COMMAND(UpdateDragonBloodPoolParams)(
-            [Self, NewParams](FRHICommandListImmediate&)
-            {
-                Self->Params = NewParams;
-            });
-    }
-
-    void ReleaseResources_GameThread()
-    {
-        TSharedRef<FDragonBloodPoolViewExtension, ESPMode::ThreadSafe> Self =
-            StaticCastSharedRef<FDragonBloodPoolViewExtension>(AsShared());
-        ENQUEUE_RENDER_COMMAND(ReleaseDragonBloodPoolResources)(
-            [Self](FRHICommandListImmediate&)
-            {
-                Self->Params.bActive = false;
-                Self->ParticleBuffer.SafeRelease();
-                Self->BufferCapacity = 0;
-            });
-    }
-
-    virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override {}
-    virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override {}
-    virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
-
-    virtual bool IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const override
-    {
-        return Context.GetWorld() == TargetWorld.Get();
-    }
-
-    virtual void PreRenderBasePass_RenderThread(FRDGBuilder& GraphBuilder, bool bDepthBufferIsPopulated) override
-    {
-        if (!Params.bActive || !Params.Sim.OutputDensityRHI.IsValid())
-        {
-            return;
-        }
-        if (LastSimulatedFrame == GFrameNumberRenderThread)
-        {
-            return;
-        }
-        LastSimulatedFrame = GFrameNumberRenderThread;
-
-        DragonBloodPoolSim::DispatchPoolSimAndBlur(
-            GraphBuilder,
-            ParticleBuffer,
-            BufferCapacity,
-            Params.Sim);
-    }
-
-private:
-    TWeakObjectPtr<UWorld> TargetWorld;
-    FFrameParams Params;
-    TRefCountPtr<FRDGPooledBuffer> ParticleBuffer;
-    int32 BufferCapacity = 0;
-    uint32 LastSimulatedFrame = TNumericLimits<uint32>::Max();
-};
-
 ADragonBloodPool::ADragonBloodPool()
 {
     PrimaryActorTick.bCanEverTick = true;
-    PrimaryActorTick.TickGroup = TG_PrePhysics;
+    PrimaryActorTick.TickGroup = TG_PostUpdateWork;
 
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("PoolRoot"));
 
@@ -122,6 +49,8 @@ ADragonBloodPool::ADragonBloodPool()
         SurfaceMesh->SetStaticMesh(BoxFinder.Object);
     }
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> MatFinder(TEXT("/Game/ZM/Scene/Mines/Materials/M_DragonBloodPoolSurface.M_DragonBloodPoolSurface"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Fast(TEXT("/Game/ZM/Core/Volume/M_PoolBlocks.M_PoolBlocks"));
+    BlockMaterial = Fast.Object;
     if (MatFinder.Succeeded())
     {
         SurfaceMaterial = MatFinder.Object;
@@ -182,6 +111,9 @@ void ADragonBloodPool::BeginPlay()
         SurfaceMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ZM/Scene/Mines/Materials/M_DragonBloodPoolSurface.M_DragonBloodPoolSurface"));
     }
 
+    if (!SurfaceMaterial || SurfaceMaterial->GetPathName() != TEXT("/Game/ZM/Scene/Mines/Materials/M_DragonBloodPoolSurface.M_DragonBloodPoolSurface"))
+        BlockMaterial = nullptr;
+
     const FIntVector SafeDim(
         FMath::Clamp(FieldDim.X, 32, 160),
         FMath::Clamp(FieldDim.Y, 32, 160),
@@ -205,7 +137,7 @@ void ADragonBloodPool::BeginPlay()
         SurfaceMesh->SetMaterial(0, SurfaceMID);
     }
 
-    SimViewExtension = FSceneViewExtensions::NewExtension<FDragonBloodPoolViewExtension>(GetWorld());
+    SimViewExtension = UZMFluidInteractionSubsystem::Renderer(GetWorld());
     FindSceneLights();
     SyncMaterial(true);
 
@@ -217,12 +149,13 @@ void ADragonBloodPool::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     if (SimViewExtension.IsValid())
     {
-        SimViewExtension->ReleaseResources_GameThread();
+        SimViewExtension->Remove(GetUniqueID());
         SimViewExtension.Reset();
     }
     FlushRenderingCommands();
     SurfaceMID = nullptr;
     OutputDensityTexture = nullptr;
+    BlockTexture = nullptr;
     Super::EndPlay(EndPlayReason);
 }
 
@@ -293,25 +226,30 @@ void ADragonBloodPool::Tick(float DeltaTime)
         {
             if (APawn* Pawn = PC->GetPawn())
             {
-                const FVector DeltaWS = Pawn->GetActorLocation() - GetActorLocation();
+                const auto* Sample = UZMFluidInteractionSubsystem::FindSample(Pawn);
+                const FVector DeltaWS = (Sample ? Sample->Position : Pawn->GetActorLocation()) - GetActorLocation();
                 const float Dist = DeltaWS.Size2D();
                 bShouldSleep = (Dist > SleepDistance);
                 if (!bShouldSleep)
                 {
-                    const FVector VelWS = Pawn->GetVelocity();
-                    PlayerLocalPos = FVector4f((float)DeltaWS.X, (float)DeltaWS.Y, (float)DeltaWS.Z, 145.f);
-                    PlayerLocalVel = FVector4f((float)VelWS.X, (float)VelWS.Y, (float)VelWS.Z, 1.0f);
+                    const FVector VelWS = Sample ? Sample->Velocity : Pawn->GetVelocity();
+                    // PoolSim uses a 19.5 cm average base height plus local swells.
+                    const double SurfaceZ = GetActorLocation().Z + 19.5;
+                    const float Coupling = !Sample ? 1.f : !Sample->bGrounded ? 0.f :
+                        1.f - FMath::SmoothStep(36.f, 85.f, float(FMath::Abs(Sample->Contact.Z - SurfaceZ)));
+                    PlayerLocalPos = FVector4f((float)DeltaWS.X, (float)DeltaWS.Y, (float)DeltaWS.Z,
+                        Sample ? 103.f + Sample->Radius : 145.f);
+                    PlayerLocalVel = FVector4f((float)VelWS.X, (float)VelWS.Y, (float)VelWS.Z, Coupling);
                 }
             }
         }
     }
 
+    const bool bWasSleeping = bIsSleeping;
     bIsSleeping = bShouldSleep;
     if (bIsSleeping)
     {
-        FDragonBloodPoolViewExtension::FFrameParams OffParams;
-        OffParams.bActive = false;
-        SimViewExtension->UpdateParams_GameThread(OffParams);
+        if (!bWasSleeping) SimViewExtension->SubmitPool(GetUniqueID(), nullptr, {});
         SyncMaterial(false);
         return;
     }
@@ -320,23 +258,21 @@ void ADragonBloodPool::Tick(float DeltaTime)
     ElapsedSeconds += SafeDt;
 
     FTextureRenderTargetResource* OutRes = OutputDensityTexture->GameThread_GetRenderTargetResource();
-    FDragonBloodPoolViewExtension::FFrameParams FrameParams;
-    FrameParams.bActive = (OutRes != nullptr);
+    DragonBloodPoolSim::FSimDispatchParams Frame{};
     if (OutRes)
     {
-        FrameParams.Sim.OutputDensityRHI = OutRes->GetRenderTargetTexture();
-        FrameParams.Sim.FieldDim = FieldDim;
-        FrameParams.Sim.NumParticles = FMath::Clamp(ParticleCount, 128, 2048);
-        FrameParams.Sim.PoolCount = FMath::Clamp(ParticleCount - WaterfallCount, 64, FrameParams.Sim.NumParticles);
-        FrameParams.Sim.DeltaTime = SafeDt;
-        FrameParams.Sim.ElapsedTime = ElapsedSeconds;
-        FrameParams.Sim.PoolRadius = PoolRadius;
-        FrameParams.Sim.SmoothH = SmoothH;
-        FrameParams.Sim.RestDensity = RestDensity;
-        FrameParams.Sim.PressureStiff = PressureStiff;
-        FrameParams.Sim.Viscosity = Viscosity;
-        FrameParams.Sim.SwirlStrength = SwirlStrength;
-        FrameParams.Sim.SplashStrength = SplashStrength;
+        Frame.FieldDim = FieldDim;
+        Frame.NumParticles = FMath::Clamp(ParticleCount, 128, 2048);
+        Frame.PoolCount = FMath::Clamp(ParticleCount - WaterfallCount, 64, Frame.NumParticles);
+        Frame.DeltaTime = SafeDt;
+        Frame.ElapsedTime = ElapsedSeconds;
+        Frame.PoolRadius = PoolRadius;
+        Frame.SmoothH = SmoothH;
+        Frame.RestDensity = RestDensity;
+        Frame.PressureStiff = PressureStiff;
+        Frame.Viscosity = Viscosity;
+        Frame.SwirlStrength = SwirlStrength;
+        Frame.SplashStrength = SplashStrength;
         // Evaluate each vent once per frame. The SPH impulses, volume, droplets
         // and reflected light all follow the same rupture time.
         float Flash = 0.f;
@@ -352,22 +288,26 @@ void ADragonBloodPool::Tick(float DeltaTime)
             const float Rise = FMath::SmoothStep(.04f,.56f,Life);
             const float Burst = FMath::SmoothStep(.56f,.61f,Life) * (1.f - FMath::SmoothStep(.61f,.82f,Life));
             const float Scale = Rise * (1.f - FMath::SmoothStep(.57f,.64f,Life));
-            FrameParams.Sim.Vents[I] = FVector4f(FMath::Cos(Angle)*R,FMath::Sin(Angle)*R,
+            Frame.Vents[I] = FVector4f(FMath::Cos(Angle)*R,FMath::Sin(Angle)*R,
                 (26.f + Radius * .98f) * Scale * BoilStrength, Radius * (.23f + .77f * Rise));
-            FrameParams.Sim.Pulses[I] = FVector4f(Burst * BoilStrength, (Life - .575f)*Period,
+            Frame.Pulses[I] = FVector4f(Burst * BoilStrength, (Life - .575f)*Period,
                 JetHeight * BoilStrength * RNG.FRandRange(.68f,1.1f), RNG.FRand()*6.28f);
             Flash += Burst * Radius / 78.f;
         }
         Firelight->SetIntensity(FirelightStrength * (2.1f + FMath::Min(Flash, 2.5f) * 1.65f * BoilStrength));
-        FrameParams.Sim.HalfBox = FVector3f((float)HalfBox.X, (float)HalfBox.Y, (float)HalfBox.Z);
-        FrameParams.Sim.WaterfallCenter = FVector3f((float)WaterfallCenter.X, (float)WaterfallCenter.Y, (float)WaterfallCenter.Z);
-        FrameParams.Sim.WaterfallSpreadX = WaterfallSpreadX;
-        FrameParams.Sim.PlayerLocalPos = PlayerLocalPos;
-        FrameParams.Sim.PlayerLocalVel = PlayerLocalVel;
-        FrameParams.Sim.BlurSigma = FieldBlurSigma;
-        FrameParams.Sim.BlurPasses = FieldBlurPasses;
+        Frame.HalfBox = FVector3f((float)HalfBox.X, (float)HalfBox.Y, (float)HalfBox.Z);
+        Frame.WaterfallCenter = FVector3f((float)WaterfallCenter.X, (float)WaterfallCenter.Y, (float)WaterfallCenter.Z);
+        Frame.WaterfallSpreadX = WaterfallSpreadX;
+        Frame.PlayerLocalPos = PlayerLocalPos;
+        Frame.PlayerLocalVel = PlayerLocalVel;
+        Frame.BlurSigma = FieldBlurSigma;
+        Frame.BlurPasses = FieldBlurPasses;
     }
 
-    SimViewExtension->UpdateParams_GameThread(FrameParams);
+    const auto* Previous = SurfaceMID.Get();
+    const auto Blocks = ZMVolumeSurface::Prepare(SurfaceMesh, SurfaceMaterial, BlockMaterial, SurfaceMID,
+        BlockTexture, FieldDim, IsoThreshold, true, OutRes != nullptr);
+    if (Previous != SurfaceMID) SurfaceMID->SetTextureParameterValue(TEXT("PoolField"), OutputDensityTexture);
+    SimViewExtension->SubmitPool(GetUniqueID(), OutRes, Frame, Blocks);
     SyncMaterial(true);
 }

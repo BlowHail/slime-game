@@ -15,6 +15,7 @@ namespace GroundMistSim
         FVector4f Wake;     // current and previous local XY
         FVector4f Force;    // XY velocity, wake radius and strength
         FVector4f Landing;  // impact origin, age, strength
+        FVector4f CombatImpact; // independent local XY, age, strength
         FVector4f Flow;     // drift, decay, wake persistence, initialize
         FVector4f Release;  // center XY and horizontal impulse in cm/s
         FVector4f Mixing;   // damping, diffusion, vortex strength, release radius
