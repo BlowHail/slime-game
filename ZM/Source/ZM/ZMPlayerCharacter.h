@@ -40,6 +40,7 @@ class ZM_API AZMPlayerCharacter : public ACharacter
 public:
     AZMPlayerCharacter();
     void PrepareArenaWalking(float DeltaSeconds);
+    bool UsesArenaControls() const { return bArenaControls; }
     bool UsesArenaWalking() const
     {
         return bArenaControls && !bCrossing && !IsPuddleSliding() && !IsHydroLunging();
@@ -50,7 +51,10 @@ public:
     TObjectPtr<UZMInteractionSamplerComponent> InteractionSampler;
     virtual void Tick(float DeltaSeconds) override;
     void SetFreeCamera(bool bEnabled);
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Action")
     void SetMoveInputVector(const FVector& WorldInput);
+
     void SetAimDirection(const FVector& WorldAimDir);
     void PreparePuddleMovement(float DeltaSeconds);
     bool TryEnterPassage(const FVector& Input, bool bFromPuddle = false);
@@ -60,6 +64,29 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Slime|Puddle")
     void SetPuddleHeld(bool bHeld);
+
+    /** V0.20.0 Arena Shift Quick-Glide (low-cost +32% walk speed, full move-and-shoot). */
+    UFUNCTION(BlueprintCallable, Category="Slime|Puddle")
+    void SetGlideHeld(bool bHeld);
+
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    bool IsQuickGliding() const;
+
+    /** V0.20.0.1 Arena Shift Hades-Dash charge queries & refund helper. */
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    int32 GetDashCharges() const { return DashCharges; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    int32 GetMaxDashCharges() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Puddle")
+    float GetDashRechargeAlpha() const;
+
+    void GrantDashCharge(int32 Amount = 1);
+    void AdvanceDashRecharge(float BonusSeconds);
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    bool IsPlayerOnTurf() const;
 
     UFUNCTION(BlueprintCallable, Category="Slime|Combat")
     bool RequestAttack(const FVector& AimDir);
@@ -105,6 +132,10 @@ public:
     /** Fully resets player HP, shield, volume, combat fluid, and cooldowns for a fresh Roguelike run. */
     UFUNCTION(BlueprintCallable, Category="Slime|Health")
     void ResetPlayerForNewRun(const FVector& SpawnLocation);
+
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    void ResetLabTransientState();
+#endif
 
     void TriggerHitstop(float DurationSeconds);
     void AddCameraPunch(const FVector& PunchOffset);
@@ -413,6 +444,8 @@ protected:
 
 private:
     bool CanStandAt(const FVector& Location) const;
+    float GetArenaGrowthMoveMultiplier() const;
+    float ComputeArenaFullWalkSpeed() const;
     void SetActionState(ESlimeActionState NewState);
     void StartPuddleSlide(const FVector& Direction);
     void UpdatePuddleSlide(float DeltaSeconds);
@@ -436,6 +469,15 @@ private:
     float PuddleBufferRemaining = 0.f;
     FVector BufferedPuddleDir = FVector::ZeroVector;
     bool bPuddleHeld = false;
+    bool bGlideHeld = false;
+    int32 DashCharges = 2;
+    float DashRechargeElapsed = 0.f;
+    float DashRechargeSeconds = 0.62f;
+    bool bPuddleLastFrameStraddled = false;
+    int32 PuddleSampleCount = 0;
+    FVector PuddlePrevLocation = FVector::ZeroVector;
+    float LastMeasuredPuddleSpeed = 0.f;
+    float LastUnstraddledPuddleSpeed = 0.f;
     float SavedMaxWalkSpeed = 650.f;
     float SavedMaxAcceleration = 5000.f;
     bool bSavedOrientToMovementForPuddle = true;

@@ -1,10 +1,12 @@
 #include "SZMRogueOverlay.h"
 
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/World.h"
 #include "SlimeBuildStats.h"
 #include "SlimeCombatComponent.h"
 #include "SlimeVolumeComponent.h"
 #include "Styling/CoreStyle.h"
+#include "Styling/SlateTypes.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -17,6 +19,8 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueSaveGame.h"
+#include "ZMRogueUpgradeCatalog.h"
 
 namespace
 {
@@ -30,9 +34,130 @@ namespace
         return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
     }
 
-    static FLinearColor PanelBg(float Alpha = 0.80f)
+    static FLinearColor PanelBg(float Alpha = 0.88f)
     {
-        return FLinearColor(0.04f, 0.06f, 0.10f, Alpha);
+        return FLinearColor(0.035f, 0.052f, 0.095f, Alpha);
+    }
+
+    // --- V0.20.2 Dark Crystal-Glass Slate Style System (lifetime-safe static brushes) ---
+    static const FSlateBrush* GlassPanelBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(
+            FLinearColor(0.045f, 0.068f, 0.120f, 0.90f),
+            12.f,
+            FLinearColor(0.28f, 0.42f, 0.62f, 0.55f),
+            1.5f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* ModalGlassBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(
+            FLinearColor(0.038f, 0.055f, 0.105f, 0.96f),
+            16.f,
+            FLinearColor(0.88f, 0.72f, 0.34f, 0.65f),
+            2.0f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* BossGlassBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(
+            FLinearColor(0.09f, 0.028f, 0.050f, 0.92f),
+            12.f,
+            FLinearColor(0.92f, 0.30f, 0.34f, 0.72f),
+            1.8f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* SkillTileBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(
+            FLinearColor(0.048f, 0.072f, 0.128f, 0.90f),
+            10.f,
+            FLinearColor(0.26f, 0.40f, 0.58f, 0.58f),
+            1.4f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* PillBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(FLinearColor::White, 8.f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* MedallionBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(
+            FLinearColor(0.08f, 0.12f, 0.20f, 0.96f),
+            22.f,
+            FLinearColor(0.95f, 0.85f, 0.50f, 0.65f),
+            1.5f);
+        return &Brush;
+    }
+
+    static const FSlateBrush* SoftRoundedBrush()
+    {
+        static const FSlateRoundedBoxBrush Brush(FLinearColor::White, 11.f);
+        return &Brush;
+    }
+
+    static const FProgressBarStyle* RoundedBarStyle()
+    {
+        static FProgressBarStyle Style = []()
+        {
+            FProgressBarStyle S;
+            S.SetBackgroundImage(FSlateRoundedBoxBrush(FLinearColor(0.02f, 0.03f, 0.06f, 0.92f), 5.f, FLinearColor(0.18f, 0.26f, 0.38f, 0.55f), 1.f));
+            S.SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White, 5.f));
+            S.SetMarqueeImage(FSlateRoundedBoxBrush(FLinearColor::White, 5.f));
+            return S;
+        }();
+        return &Style;
+    }
+
+    static const FProgressBarStyle* TransparentTrackBarStyle()
+    {
+        static FProgressBarStyle Style = []()
+        {
+            FProgressBarStyle S;
+            S.SetBackgroundImage(*FCoreStyle::Get().GetBrush("NoBrush"));
+            S.SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White, 5.f));
+            S.SetMarqueeImage(FSlateRoundedBoxBrush(FLinearColor::White, 5.f));
+            return S;
+        }();
+        return &Style;
+    }
+
+    static const FButtonStyle* DarkCardButtonStyle()
+    {
+        static FButtonStyle Style = []()
+        {
+            FButtonStyle S = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
+            S.SetNormal(FSlateRoundedBoxBrush(FLinearColor(0.065f, 0.095f, 0.165f, 0.98f), 10.f, FLinearColor(0.24f, 0.34f, 0.50f, 0.45f), 1.f));
+            S.SetHovered(FSlateRoundedBoxBrush(FLinearColor(0.105f, 0.155f, 0.260f, 0.99f), 10.f, FLinearColor(0.98f, 0.86f, 0.42f, 0.92f), 1.8f));
+            S.SetPressed(FSlateRoundedBoxBrush(FLinearColor(0.050f, 0.075f, 0.130f, 0.99f), 10.f, FLinearColor(0.55f, 0.92f, 0.82f, 0.95f), 1.8f));
+            S.SetDisabled(FSlateRoundedBoxBrush(FLinearColor(0.045f, 0.055f, 0.085f, 0.85f), 10.f, FLinearColor(0.16f, 0.20f, 0.28f, 0.35f), 1.f));
+            S.SetNormalPadding(FMargin(0.f));
+            S.SetPressedPadding(FMargin(0.f, 1.f, 0.f, 0.f));
+            return S;
+        }();
+        return &Style;
+    }
+
+    static const FButtonStyle* PillActionButtonStyle()
+    {
+        static FButtonStyle Style = []()
+        {
+            FButtonStyle S = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
+            S.SetNormal(FSlateRoundedBoxBrush(FLinearColor(0.12f, 0.18f, 0.30f, 0.92f), 7.f, FLinearColor(0.36f, 0.52f, 0.74f, 0.65f), 1.2f));
+            S.SetHovered(FSlateRoundedBoxBrush(FLinearColor(0.18f, 0.28f, 0.46f, 0.98f), 7.f, FLinearColor(0.65f, 0.88f, 1.0f, 0.90f), 1.4f));
+            S.SetPressed(FSlateRoundedBoxBrush(FLinearColor(0.09f, 0.14f, 0.24f, 0.98f), 7.f, FLinearColor(0.45f, 0.72f, 0.95f, 0.85f), 1.4f));
+            S.SetDisabled(FSlateRoundedBoxBrush(FLinearColor(0.08f, 0.10f, 0.16f, 0.70f), 7.f, FLinearColor(0.20f, 0.24f, 0.32f, 0.35f), 1.f));
+            S.SetNormalPadding(FMargin(0.f));
+            S.SetPressedPadding(FMargin(0.f, 1.f, 0.f, 0.f));
+            return S;
+        }();
+        return &Style;
     }
 }
 
@@ -97,12 +222,46 @@ void SZMRogueOverlay::Construct(const FArguments& InArgs)
             BuildBottomSkillDock()
         ]
 
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        + SOverlay::Slot()
+        .HAlign(HAlign_Right)
+        .VAlign(VAlign_Fill)
+        .Padding(FMargin(0.f, 14.f, 14.f, 14.f))
+        [
+            BuildLabPanel()
+        ]
+#endif
+
         // 4. 3-Choice Upgrade Draft Modal
         + SOverlay::Slot()
         .HAlign(HAlign_Fill)
         .VAlign(VAlign_Fill)
         [
             BuildDraftModal()
+        ]
+
+        // 4b. 2-Choice Next Room Route Modal
+        + SOverlay::Slot()
+        .HAlign(HAlign_Fill)
+        .VAlign(VAlign_Fill)
+        [
+            BuildRouteModal()
+        ]
+
+        // 4c. 4-Offer Supply Shop Modal
+        + SOverlay::Slot()
+        .HAlign(HAlign_Fill)
+        .VAlign(VAlign_Fill)
+        [
+            BuildShopModal()
+        ]
+
+        // 4d. 15F Victory Celebration Modal
+        + SOverlay::Slot()
+        .HAlign(HAlign_Fill)
+        .VAlign(VAlign_Fill)
+        [
+            BuildVictoryModal()
         ]
 
         // 5. Shared Run Summary / Game Over Modal
@@ -120,9 +279,9 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
     auto MakeQuickBtn = [this](const FText& Label, FOnClicked OnClick) -> TSharedRef<SWidget>
     {
         return SNew(SButton)
+            .ButtonStyle(PillActionButtonStyle())
             .OnClicked(OnClick)
-            .ButtonColorAndOpacity(FLinearColor(0.14f, 0.20f, 0.30f, 0.90f))
-            .ContentPadding(FMargin(7.f, 3.f))
+            .ContentPadding(FMargin(8.f, 4.f))
             [
                 SNew(STextBlock)
                 .Text(Label)
@@ -132,17 +291,16 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
     };
 
     return SNew(SBorder)
-        .BorderImage(WhiteBrush())
-        .BorderBackgroundColor(PanelBg(0.78f))
-        .Padding(FMargin(12.f, 10.f))
+        .BorderImage(GlassPanelBrush())
+        .Padding(FMargin(14.f, 12.f))
         [
             SNew(SBox)
-            .WidthOverride(290.f)
+            .WidthOverride(306.f)
             [
                 SNew(SVerticalBox)
 
                 // Room / Enemies / Gold header
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 8.f)
                 [
                     SNew(STextBlock)
                     .Text(this, &SZMRogueOverlay::GetRoomHeaderText)
@@ -156,29 +314,29 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                     SNew(STextBlock)
                     .Text(this, &SZMRogueOverlay::GetHpLabelText)
                     .Font(UiFont(10, true))
-                    .ColorAndOpacity(FLinearColor(0.95f, 0.96f, 0.98f))
+                    .ColorAndOpacity(FLinearColor(0.96f, 0.97f, 0.99f))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 4.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 3.f, 0.f, 6.f)
                 [
                     SNew(SOverlay)
                     + SOverlay::Slot()
                     [
-                        SNew(SBox).HeightOverride(11.f)
+                        SNew(SBox).HeightOverride(13.f)
                         [
                             SNew(SProgressBar)
+                            .Style(RoundedBarStyle())
                             .Percent(this, &SZMRogueOverlay::GetHpPercent)
-                            .FillColorAndOpacity(FLinearColor(0.92f, 0.22f, 0.34f))
-                            .BackgroundImage(WhiteBrush())
+                            .FillColorAndOpacity(FLinearColor(0.94f, 0.24f, 0.36f))
                         ]
                     ]
-                    + SOverlay::Slot()
+                    + SOverlay::Slot().VAlign(VAlign_Top)
                     [
-                        SNew(SBox).HeightOverride(4.f)
+                        SNew(SBox).HeightOverride(5.f)
                         [
                             SNew(SProgressBar)
+                            .Style(TransparentTrackBarStyle())
                             .Percent(this, &SZMRogueOverlay::GetShieldPercent)
-                            .FillColorAndOpacity(FLinearColor(0.38f, 0.82f, 1.0f))
-                            .BackgroundImage(FCoreStyle::Get().GetBrush("NoBrush"))
+                            .FillColorAndOpacity(FLinearColor(0.36f, 0.86f, 1.0f))
                         ]
                     ]
                 ]
@@ -189,15 +347,16 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                     SNew(STextBlock)
                     .Text(this, &SZMRogueOverlay::GetVolumeLabelText)
                     .Font(UiFont(10))
-                    .ColorAndOpacity(FLinearColor(0.55f, 0.94f, 0.86f))
+                    .ColorAndOpacity(FLinearColor(0.55f, 0.96f, 0.86f))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 4.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 6.f)
                 [
-                    SNew(SBox).HeightOverride(7.f)
+                    SNew(SBox).HeightOverride(8.f)
                     [
                         SNew(SProgressBar)
+                        .Style(RoundedBarStyle())
                         .Percent(this, &SZMRogueOverlay::GetVolumePercent)
-                        .FillColorAndOpacity(FLinearColor(0.18f, 0.86f, 0.78f))
+                        .FillColorAndOpacity(FLinearColor(0.14f, 0.88f, 0.78f))
                     ]
                 ]
 
@@ -209,13 +368,14 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                     .Font(UiFont(10))
                     .ColorAndOpacity(FLinearColor(0.99f, 0.78f, 0.42f))
                 ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f, 0.f, 6.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 8.f)
                 [
                     SNew(SBox).HeightOverride(7.f)
                     [
                         SNew(SProgressBar)
+                        .Style(RoundedBarStyle())
                         .Percent(this, &SZMRogueOverlay::GetBlobsPercent)
-                        .FillColorAndOpacity(FLinearColor(0.96f, 0.56f, 0.16f))
+                        .FillColorAndOpacity(FLinearColor(0.98f, 0.58f, 0.16f))
                     ]
                 ]
 
@@ -260,6 +420,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                             return FReply::Handled();
                         }))
                     ]
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
                     + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)
                     [
                         MakeQuickBtn(FText::FromString(TEXT("[F6] 抽卡")), FOnClicked::CreateLambda([this]()
@@ -280,6 +441,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                             return FReply::Handled();
                         }))
                     ]
+#endif
                 ]
             ]
         ];
@@ -289,25 +451,24 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBossHud()
 {
     return SNew(SBorder)
         .Visibility(this, &SZMRogueOverlay::GetBossHudVisibility)
-        .BorderImage(WhiteBrush())
-        .BorderBackgroundColor(FLinearColor(0.08f, 0.03f, 0.06f, 0.88f))
-        .Padding(FMargin(16.f, 10.f))
+        .BorderImage(BossGlassBrush())
+        .Padding(FMargin(18.f, 12.f))
         [
             SNew(SBox)
-            .WidthOverride(540.f)
+            .WidthOverride(560.f)
             [
                 SNew(SVerticalBox)
 
                 // Top header: Badge + Boss Name + Numeric HP
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 5.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
                 [
                     SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 10.f, 0.f)
                     [
                         SNew(SBorder)
-                        .BorderImage(WhiteBrush())
-                        .BorderBackgroundColor(FLinearColor(0.65f, 0.12f, 0.24f, 0.92f))
-                        .Padding(FMargin(7.f, 2.f))
+                        .BorderImage(PillBrush())
+                        .BorderBackgroundColor(FLinearColor(0.76f, 0.14f, 0.24f, 0.96f))
+                        .Padding(FMargin(9.f, 2.5f))
                         [
                             SNew(STextBlock)
                             .Text(this, &SZMRogueOverlay::GetBossBadgeText)
@@ -319,8 +480,8 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBossHud()
                     [
                         SNew(STextBlock)
                         .Text(this, &SZMRogueOverlay::GetBossNameText)
-                        .Font(UiFont(13, true))
-                        .ColorAndOpacity(FLinearColor(1.0f, 0.92f, 0.94f))
+                        .Font(UiFont(14, true))
+                        .ColorAndOpacity(FLinearColor(1.0f, 0.94f, 0.94f))
                     ]
                     + SHorizontalBox::Slot().FillWidth(1.f) [ SNew(SSpacer) ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -328,7 +489,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBossHud()
                         SNew(STextBlock)
                         .Text(this, &SZMRogueOverlay::GetBossHpText)
                         .Font(UiFont(11, true))
-                        .ColorAndOpacity(FLinearColor(0.98f, 0.72f, 0.76f))
+                        .ColorAndOpacity(FLinearColor(1.0f, 0.80f, 0.82f))
                     ]
                 ]
 
@@ -338,33 +499,35 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBossHud()
                     SNew(SOverlay)
                     + SOverlay::Slot()
                     [
-                        SNew(SBox).HeightOverride(14.f)
+                        SNew(SBox).HeightOverride(15.f)
                         [
                             SNew(SProgressBar)
+                            .Style(RoundedBarStyle())
                             .Percent(this, &SZMRogueOverlay::GetBossHpTrailPercent)
-                            .FillColorAndOpacity(FLinearColor(0.98f, 0.75f, 0.32f, 0.80f))
+                            .FillColorAndOpacity(FLinearColor(0.99f, 0.78f, 0.28f, 0.88f))
                         ]
                     ]
                     + SOverlay::Slot()
                     [
-                        SNew(SBox).HeightOverride(14.f)
+                        SNew(SBox).HeightOverride(15.f)
                         [
                             SNew(SProgressBar)
+                            .Style(TransparentTrackBarStyle())
                             .Percent(this, &SZMRogueOverlay::GetBossHpPercent)
                             .FillColorAndOpacity(this, &SZMRogueOverlay::GetBossBarColor)
-                            .BackgroundImage(FCoreStyle::Get().GetBrush("NoBrush"))
                         ]
                     ]
                 ]
 
                 // Sub-bar (Shield / Shred / Eggs / Vortex)
-                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 3.f, 0.f, 4.f)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 5.f)
                 [
-                    SNew(SBox).HeightOverride(5.f)
+                    SNew(SBox).HeightOverride(6.f)
                     [
                         SNew(SProgressBar)
+                        .Style(RoundedBarStyle())
                         .Percent(this, &SZMRogueOverlay::GetBossSubPercent)
-                        .FillColorAndOpacity(FLinearColor(0.22f, 0.74f, 0.97f))
+                        .FillColorAndOpacity(FLinearColor(0.24f, 0.80f, 1.0f))
                     ]
                 ]
 
@@ -385,22 +548,27 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBottomSkillDock()
     auto MakeSlotCard = [](const FText& KeyLabel, TAttribute<FText> NameAttr, TAttribute<FText> SubAttr, FLinearColor Accent) -> TSharedRef<SWidget>
     {
         return SNew(SBorder)
-            .BorderImage(WhiteBrush())
-            .BorderBackgroundColor(PanelBg(0.84f))
-            .Padding(FMargin(10.f, 7.f))
+            .BorderImage(SkillTileBrush())
+            .Padding(FMargin(10.f, 8.f))
             [
                 SNew(SBox)
-                .WidthOverride(92.f)
+                .WidthOverride(98.f)
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 4.f)
                     [
-                        SNew(STextBlock)
-                        .Text(KeyLabel)
-                        .Font(UiFont(9, true))
-                        .ColorAndOpacity(Accent)
+                        SNew(SBorder)
+                        .BorderImage(PillBrush())
+                        .BorderBackgroundColor(FLinearColor(Accent.R * 0.28f, Accent.G * 0.28f, Accent.B * 0.28f, 0.92f))
+                        .Padding(FMargin(8.f, 1.5f))
+                        [
+                            SNew(STextBlock)
+                            .Text(KeyLabel)
+                            .Font(UiFont(9, true))
+                            .ColorAndOpacity(Accent)
+                        ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 3.f, 0.f, 2.f)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 1.f, 0.f, 3.f)
                     [
                         SNew(STextBlock)
                         .Text(NameAttr)
@@ -412,94 +580,263 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildBottomSkillDock()
                         SNew(STextBlock)
                         .Text(SubAttr)
                         .Font(UiFont(9, true))
-                        .ColorAndOpacity(FLinearColor(0.82f, 0.88f, 0.96f))
+                        .ColorAndOpacity(FLinearColor(0.76f, 0.86f, 0.96f))
                     ]
                 ]
             ];
     };
 
-    return SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
-        [
-            MakeSlotCard(
-                FText::FromString(TEXT("LMB")),
-                TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetCastLabelText)),
-                TAttribute<FText>::CreateLambda([this]()
-                {
-                    const AZMPlayerCharacter* P = GetPlayer();
-                    const int32 Step = (P && P->GetCombatSystem()) ? P->GetCombatSystem()->GetNextComboStep() : 0;
-                    return FText::FromString(FString::Printf(TEXT("连段 %d/3"), Step + 1));
-                }),
-                FLinearColor(0.99f, 0.80f, 0.35f))
-        ]
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
+    return SNew(SVerticalBox)
+        // V0.20.2 Sleek Rounded Capsule Ink Tank reserve bar (visible in InkSplatter form)
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 6.f)
         [
             SNew(SBorder)
-            .BorderImage(WhiteBrush())
-            .BorderBackgroundColor(PanelBg(0.84f))
-            .Padding(FMargin(10.f, 7.f))
+            .Visibility_Lambda([this]()
+            {
+                const AZMPlayerCharacter* P = GetPlayer();
+                const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                return (C && C->GetAttackForm() == ESlimeAttackForm::InkSplatter) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(GlassPanelBrush())
+            .Padding(FMargin(14.f, 7.f))
             [
-                SNew(SBox).WidthOverride(96.f)
+                SNew(SBox).WidthOverride(400.f)
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-                    [
-                        SNew(STextBlock).Text(FText::FromString(TEXT("Q / 右键"))).Font(UiFont(9, true)).ColorAndOpacity(FLinearColor(0.98f, 0.57f, 0.24f))
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 3.f, 0.f, 2.f)
-                    [
-                        SNew(STextBlock).Text(FText::FromString(TEXT("蓄压扑砸"))).Font(UiFont(11, true)).ColorAndOpacity(FLinearColor::White)
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 1.f)
-                    [
-                        SNew(SBox).HeightOverride(4.f)
-                        [
-                            SNew(SProgressBar)
-                            .Percent(this, &SZMRogueOverlay::GetLungeChargePercent)
-                            .FillColorAndOpacity(FLinearColor(0.99f, 0.82f, 0.25f))
-                        ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 4.f)
                     [
                         SNew(STextBlock)
-                        .Text(this, &SZMRogueOverlay::GetLungeCdText)
-                        .Font(UiFont(9, true))
-                        .ColorAndOpacity(FLinearColor(0.85f, 0.90f, 0.96f))
+                        .Text_Lambda([this]()
+                        {
+                            const AZMPlayerCharacter* P = GetPlayer();
+                            const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                            if (!C) return FText::GetEmpty();
+                            const int32 Pct = FMath::RoundToInt(C->GetInkReservePercent() * 100.f);
+                            if (C->IsInkReserveMode())
+                            {
+                                return FText::FromString(C->IsInkRegenerating()
+                                    ? TEXT("★ 墨量耗尽 · 站墨充能中（可挥吸能酸鞭）")
+                                    : TEXT("[!] 墨量耗尽 · 停火站墨回补 / 左键吸能酸鞭保底"));
+                            }
+                            if (C->IsInkRegenerating())
+                            {
+                                return FText::FromString(FString::Printf(TEXT("★ 站墨充能中 · 墨量储备 %d%%"), Pct));
+                            }
+                            if (Pct <= 30)
+                            {
+                                return FText::FromString(FString::Printf(TEXT("墨量偏低 %d%% · 停火站墨可速回"), Pct));
+                            }
+                            return FText::FromString(FString::Printf(TEXT("◉ 墨量储备 %d%%（连续喷射消耗体积）"), Pct));
+                        })
+                        .Font(UiFont(10, true))
+                        .ColorAndOpacity_Lambda([this]()
+                        {
+                            const AZMPlayerCharacter* P = GetPlayer();
+                            const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                            if (!C) return FSlateColor(FLinearColor::White);
+                            if (C->IsInkReserveMode()) return FSlateColor(FLinearColor(1.0f, 0.42f, 0.36f));
+                            if (C->IsInkRegenerating()) return FSlateColor(FLinearColor(0.45f, 1.0f, 0.85f));
+                            if (C->GetInkReservePercent() <= 0.30f) return FSlateColor(FLinearColor(1.0f, 0.78f, 0.30f));
+                            return FSlateColor(FLinearColor(0.65f, 0.98f, 0.86f));
+                        })
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SBox).HeightOverride(10.f)
+                        [
+                            SNew(SProgressBar)
+                            .Style(RoundedBarStyle())
+                            .Percent_Lambda([this]() -> TOptional<float>
+                            {
+                                const AZMPlayerCharacter* P = GetPlayer();
+                                const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                                return C ? C->GetInkReservePercent() : 1.f;
+                            })
+                            .FillColorAndOpacity_Lambda([this]()
+                            {
+                                const AZMPlayerCharacter* P = GetPlayer();
+                                const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                                if (!C) return FSlateColor(FLinearColor(0.08f, 0.90f, 0.72f));
+                                if (C->IsInkReserveMode()) return FSlateColor(FLinearColor(0.95f, 0.25f, 0.22f));
+                                if (C->GetInkReservePercent() <= 0.30f) return FSlateColor(FLinearColor(0.98f, 0.68f, 0.18f));
+                                return FSlateColor(C->IsInkRegenerating() ? FLinearColor(0.32f, 1.0f, 0.86f) : FLinearColor(0.08f, 0.88f, 0.72f));
+                            })
+                        ]
                     ]
                 ]
             ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
+        // V0.20.2 Rounded MawDevour Frenzy badge
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 5.f)
         [
-            MakeSlotCard(
-                FText::FromString(TEXT("Shift")),
-                FText::FromString(TEXT("化滩滑行")),
-                TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetPuddleCdText)),
-                FLinearColor(0.38f, 0.92f, 0.88f))
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                const AZMPlayerCharacter* P = GetPlayer();
+                const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                return (C && C->GetDevourFrenzyStacks() > 0) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(PillBrush())
+            .BorderBackgroundColor(FLinearColor(0.46f, 0.10f, 0.08f, 0.92f))
+            .Padding(FMargin(16.f, 4.f))
+            [
+                SNew(STextBlock)
+                .Text_Lambda([this]()
+                {
+                    const AZMPlayerCharacter* P = GetPlayer();
+                    const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                    const int32 S = C ? C->GetDevourFrenzyStacks() : 0;
+                    const float Rem = C ? C->GetDevourFrenzyRemaining() : 0.f;
+                    return FText::FromString(FString::Printf(TEXT("✦ 暴食狂热 ×%d/5 · 攻速+%d%% 移速+%d%% 范围+%d%% (%.1fs)"),
+                        S, S * 12, S * 6, S * 10, Rem));
+                })
+                .Font(UiFont(10, true))
+                .ColorAndOpacity(FLinearColor(1.0f, 0.86f, 0.44f))
+            ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
+        // V0.20.2 Rounded Hunting Frenzy pill
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 4.f)
         [
-            MakeSlotCard(
-                FText::FromString(TEXT("E")),
-                TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetRecallBlobBadgeText)),
-                TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetRecallCdText)),
-                FLinearColor(0.98f, 0.44f, 0.52f))
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                const AZMPlayerCharacter* P = GetPlayer();
+                const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                return (C && C->GetHuntFrenzyStacks() > 0) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(PillBrush())
+            .BorderBackgroundColor(FLinearColor(0.36f, 0.20f, 0.05f, 0.92f))
+            .Padding(FMargin(14.f, 3.5f))
+            [
+                SNew(STextBlock)
+                .Text_Lambda([this]()
+                {
+                    const AZMPlayerCharacter* P = GetPlayer();
+                    const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                    const int32 S = C ? C->GetHuntFrenzyStacks() : 0;
+                    return FText::FromString(FString::Printf(TEXT("◈ 狩猎狂潮 ×%d/5 · 移速/攻速狂飙"), S));
+                })
+                .Font(UiFont(10, true))
+                .ColorAndOpacity(FLinearColor(1.0f, 0.90f, 0.45f))
+            ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
+        // Rounded Slime Turf standing buff badge
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 6.f)
         [
-            MakeSlotCard(
-                FText::FromString(TEXT("Space")),
-                FText::FromString(TEXT("跃起躲波")),
-                FText::FromString(TEXT("可越过岩波")),
-                FLinearColor(0.74f, 0.86f, 1.0f))
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                const AZMPlayerCharacter* P = GetPlayer();
+                return (P && P->IsPlayerOnTurf()) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(PillBrush())
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.40f, 0.34f, 0.92f))
+            .Padding(FMargin(14.f, 3.5f))
+            [
+                SNew(STextBlock)
+                .Text(FText::FromString(TEXT("◉ 粘液领地 · 移速 +22% · 持续回血 · 敌减速易伤")))
+                .Font(UiFont(10, true))
+                .ColorAndOpacity(FLinearColor(0.58f, 1.0f, 0.88f))
+            ]
         ]
-        + SHorizontalBox::Slot().AutoWidth().Padding(3.f, 0.f)
+        // Clean 6-slot crystal-glass skill dock
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
         [
-            MakeSlotCard(
-                FText::FromString(TEXT("M")),
-                TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetMimicLabelText)),
-                FText::FromString(TEXT("半拟态内核")),
-                FLinearColor(0.50f, 0.94f, 0.64f))
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                MakeSlotCard(
+                    FText::FromString(TEXT("LMB")),
+                    TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetCastLabelText)),
+                    TAttribute<FText>::CreateLambda([this]()
+                    {
+                        const AZMPlayerCharacter* P = GetPlayer();
+                        const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+                        if (C && C->IsInkReserveMode()) return FText::FromString(TEXT("低体吸能保底"));
+                        const int32 Step = C ? C->GetNextComboStep() : 0;
+                        if (C && C->GetAttackForm() == ESlimeAttackForm::MawDevour && Step == 2)
+                        {
+                            return FText::FromString(TEXT("◆ ◆ ★ 360°巨口"));
+                        }
+                        return FText::FromString(Step == 0 ? TEXT("◆ ◇ ◇") : (Step == 1 ? TEXT("◆ ◆ ◇") : TEXT("◆ ◆ ★")));
+                    }),
+                    FLinearColor(0.99f, 0.80f, 0.35f))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                SNew(SBorder)
+                .BorderImage(SkillTileBrush())
+                .Padding(FMargin(10.f, 8.f))
+                [
+                    SNew(SBox).WidthOverride(102.f)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, 4.f)
+                        [
+                            SNew(SBorder)
+                            .BorderImage(PillBrush())
+                            .BorderBackgroundColor(FLinearColor(0.30f, 0.16f, 0.06f, 0.92f))
+                            .Padding(FMargin(8.f, 1.5f))
+                            [
+                                SNew(STextBlock).Text(FText::FromString(TEXT("Q / 右键"))).Font(UiFont(9, true)).ColorAndOpacity(FLinearColor(0.99f, 0.62f, 0.26f))
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 1.f, 0.f, 2.f)
+                        [
+                            SNew(STextBlock).Text(FText::FromString(TEXT("蓄压扑砸"))).Font(UiFont(11, true)).ColorAndOpacity(FLinearColor::White)
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f)
+                        [
+                            SNew(SBox).HeightOverride(5.f)
+                            [
+                                SNew(SProgressBar)
+                                .Style(RoundedBarStyle())
+                                .Percent(this, &SZMRogueOverlay::GetLungeChargePercent)
+                                .FillColorAndOpacity(FLinearColor(0.99f, 0.82f, 0.25f))
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                        [
+                            SNew(STextBlock)
+                            .Text(this, &SZMRogueOverlay::GetLungeCdText)
+                            .Font(UiFont(9, true))
+                            .ColorAndOpacity(FLinearColor(0.85f, 0.90f, 0.96f))
+                        ]
+                    ]
+                ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                MakeSlotCard(
+                    FText::FromString(TEXT("Shift")),
+                    FText::FromString(TEXT("化滩冲刺")),
+                    TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetPuddleCdText)),
+                    FLinearColor(0.26f, 0.96f, 0.76f))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                MakeSlotCard(
+                    FText::FromString(TEXT("E")),
+                    TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetRecallBlobBadgeText)),
+                    TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetRecallCdText)),
+                    FLinearColor(0.98f, 0.44f, 0.56f))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                MakeSlotCard(
+                    FText::FromString(TEXT("Space")),
+                    FText::FromString(TEXT("跃起躲波")),
+                    FText::FromString(TEXT("可越过岩波")),
+                    FLinearColor(0.70f, 0.86f, 1.0f))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.f, 0.f)
+            [
+                MakeSlotCard(
+                    FText::FromString(TEXT("M")),
+                    TAttribute<FText>::Create(TAttribute<FText>::FGetter::CreateSP(this, &SZMRogueOverlay::GetMimicLabelText)),
+                    FText::FromString(TEXT("半拟态内核")),
+                    FLinearColor(0.48f, 0.96f, 0.66f))
+            ]
         ];
 }
 
@@ -508,17 +845,16 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
     return SNew(SBorder)
         .Visibility(this, &SZMRogueOverlay::GetDraftVisibility)
         .BorderImage(WhiteBrush())
-        .BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.06f, 0.78f))
+        .BorderBackgroundColor(FLinearColor(0.015f, 0.022f, 0.045f, 0.82f))
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Center)
         [
             SNew(SBorder)
-            .BorderImage(WhiteBrush())
-            .BorderBackgroundColor(FLinearColor(0.06f, 0.08f, 0.14f, 0.96f))
-            .Padding(FMargin(24.f, 20.f))
+            .BorderImage(ModalGlassBrush())
+            .Padding(FMargin(28.f, 22.f))
             [
                 SNew(SBox)
-                .WidthOverride(920.f)
+                .WidthOverride(950.f)
                 [
                     SNew(SVerticalBox)
 
@@ -562,6 +898,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
                         [
                             SNew(SButton)
+                            .ButtonStyle(PillActionButtonStyle())
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM())
@@ -572,8 +909,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                                 }
                                 return FReply::Handled();
                             })
-                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.22f, 0.34f, 0.95f))
-                            .ContentPadding(FMargin(10.f, 5.f))
+                            .ContentPadding(FMargin(12.f, 5.f))
                             [
                                 SNew(STextBlock)
                                 .Text_Lambda([this]()
@@ -589,6 +925,11 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 12.f, 0.f)
                         [
                             SNew(STextBlock)
+                            .Visibility_Lambda([this]()
+                            {
+                                const AZMRogueGameMode* GM = GetGM();
+                                return (GM && GM->GetRunState() == EZMRogueRunState::OpeningDraft) ? EVisibility::Collapsed : EVisibility::Visible;
+                            })
                             .Text_Lambda([this]()
                             {
                                 const int32 G = GetGM() ? GetGM()->GetGold() : 0;
@@ -600,6 +941,12 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
                             SNew(SButton)
+                            .ButtonStyle(PillActionButtonStyle())
+                            .Visibility_Lambda([this]()
+                            {
+                                const AZMRogueGameMode* GM = GetGM();
+                                return (GM && GM->GetRunState() == EZMRogueRunState::OpeningDraft) ? EVisibility::Collapsed : EVisibility::Visible;
+                            })
                             .IsEnabled(this, &SZMRogueOverlay::IsRerollEnabled)
                             .OnClicked_Lambda([this]()
                             {
@@ -613,8 +960,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                                 }
                                 return FReply::Handled();
                             })
-                            .ButtonColorAndOpacity(FLinearColor(0.24f, 0.34f, 0.56f, 0.95f))
-                            .ContentPadding(FMargin(12.f, 6.f))
+                            .ContentPadding(FMargin(14.f, 6.f))
                             [
                                 SNew(STextBlock)
                                 .Text(this, &SZMRogueOverlay::GetRerollButtonText)
@@ -654,10 +1000,22 @@ void SZMRogueOverlay::RebuildDraftCards()
         FString TierBadge = TEXT("常规");
         FLinearColor BadgeBg = FLinearColor(0.20f, 0.26f, 0.36f, 0.95f);
 
-        if (bSynergy)
+        if (C.Def.bIsOpeningResonance)
+        {
+            FrameCol = FLinearColor(0.99f, 0.78f, 0.22f, 0.98f);
+            TierBadge = TEXT("★ 开局共鸣");
+            BadgeBg = FLinearColor(0.58f, 0.36f, 0.04f, 0.96f);
+        }
+        else if (C.Def.bIsEvolution)
+        {
+            FrameCol = FLinearColor(1.00f, 0.56f, 0.14f, 0.98f);
+            TierBadge = TEXT("✦ 流派进化");
+            BadgeBg = FLinearColor(0.64f, 0.22f, 0.04f, 0.96f);
+        }
+        else if (bSynergy)
         {
             FrameCol = FLinearColor(0.18f, 0.88f, 0.62f, 0.98f);
-            TierBadge = TEXT("⚡ 协同推荐");
+            TierBadge = TEXT("◈ 协同推荐");
             BadgeBg = FLinearColor(0.08f, 0.48f, 0.34f, 0.95f);
         }
         else if (C.Def.Tier == EZMRogueUpgradeTier::Epic || C.Def.bIsCurse)
@@ -674,33 +1032,50 @@ void SZMRogueOverlay::RebuildDraftCards()
         }
 
         const FString FootText = (C.NextStackLevel > 1)
-            ? FString::Printf(TEXT("按 %d 选择 · 升至 Lv.%d"), Idx + 1, C.NextStackLevel)
-            : FString::Printf(TEXT("按 %d 或点击选择"), Idx + 1);
+            ? FString::Printf(TEXT("[%d] 吸收强化 · 升至 Lv.%d"), Idx + 1, C.NextStackLevel)
+            : FString::Printf(TEXT("[%d] 点击或按键吸收"), Idx + 1);
+
+        const FString Emblem = C.Def.bIsCurse ? TEXT("险")
+            : (C.Def.Id == TEXT("form_barrage") ? TEXT("◈")
+            : (C.Def.Id == TEXT("form_ink_turf") ? TEXT("◉")
+            : (C.Def.Id == TEXT("form_maw_devour") ? TEXT("❖")
+            : (C.Def.bIsEvolution ? TEXT("✦") : (bSynergy ? TEXT("◈") : TEXT("★"))))));
 
         TSharedRef<SVerticalBox> CardBody = SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 8.f)
+            // Top glowing color ribbon
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 10.f)
+            [
+                SNew(SBox).HeightOverride(4.f)
+                [
+                    SNew(SBorder)
+                    .BorderImage(PillBrush())
+                    .BorderBackgroundColor(FrameCol)
+                ]
+            ]
+            // Category + Rarity pill row
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 10.f)
             [
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth()
                 [
                     SNew(SBorder)
-                    .BorderImage(WhiteBrush())
-                    .BorderBackgroundColor(FLinearColor(0.15f, 0.20f, 0.30f, 0.95f))
-                    .Padding(FMargin(6.f, 2.f))
+                    .BorderImage(PillBrush())
+                    .BorderBackgroundColor(FLinearColor(0.14f, 0.20f, 0.32f, 0.95f))
+                    .Padding(FMargin(8.f, 2.5f))
                     [
                         SNew(STextBlock)
                         .Text(FText::FromString(C.Def.CategoryLabel))
                         .Font(UiFont(9, true))
-                        .ColorAndOpacity(FLinearColor(0.80f, 0.88f, 0.98f))
+                        .ColorAndOpacity(FLinearColor(0.80f, 0.90f, 1.0f))
                     ]
                 ]
                 + SHorizontalBox::Slot().FillWidth(1.f) [ SNew(SSpacer) ]
                 + SHorizontalBox::Slot().AutoWidth()
                 [
                     SNew(SBorder)
-                    .BorderImage(WhiteBrush())
+                    .BorderImage(PillBrush())
                     .BorderBackgroundColor(BadgeBg)
-                    .Padding(FMargin(6.f, 2.f))
+                    .Padding(FMargin(8.f, 2.5f))
                     [
                         SNew(STextBlock)
                         .Text(FText::FromString(TierBadge))
@@ -709,31 +1084,65 @@ void SZMRogueOverlay::RebuildDraftCards()
                     ]
                 ]
             ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 8.f)
+            // Emblem medallion + Bold Card Title
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 2.f, 0.f, 10.f)
             [
-                SNew(STextBlock)
-                .Text(FText::FromString(C.Def.Name))
-                .Font(UiFont(15, true))
-                .ColorAndOpacity(FLinearColor::White)
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 10.f, 0.f)
+                [
+                    SNew(SBorder)
+                    .BorderImage(MedallionBrush())
+                    .Padding(FMargin(10.f, 6.f))
+                    [
+                        SNew(STextBlock)
+                        .Text(FText::FromString(Emblem))
+                        .Font(UiFont(16, true))
+                        .ColorAndOpacity(FrameCol)
+                    ]
+                ]
+                + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(C.Def.Name))
+                    .Font(UiFont(15, true))
+                    .ColorAndOpacity(FLinearColor::White)
+                    .AutoWrapText(true)
+                ]
+            ]
+            // Subtle divider
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 10.f)
+            [
+                SNew(SBox).HeightOverride(1.f)
+                [
+                    SNew(SBorder)
+                    .BorderImage(WhiteBrush())
+                    .BorderBackgroundColor(FLinearColor(0.32f, 0.44f, 0.62f, 0.35f))
+                ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
             [
                 SNew(STextBlock)
                 .Text(FText::FromString(C.Def.ShortDesc))
                 .Font(UiFont(11, true))
-                .ColorAndOpacity(FLinearColor(0.65f, 0.95f, 0.82f))
+                .ColorAndOpacity(FLinearColor(0.65f, 0.96f, 0.84f))
                 .AutoWrapText(true)
             ];
 
         if (!C.Def.ShortNegDesc.IsEmpty())
         {
-            CardBody->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+            CardBody->AddSlot().AutoHeight().Padding(0.f, 2.f, 0.f, 6.f)
             [
-                SNew(STextBlock)
-                .Text(FText::FromString(C.Def.ShortNegDesc))
-                .Font(UiFont(10, true))
-                .ColorAndOpacity(FLinearColor(0.98f, 0.52f, 0.60f))
-                .AutoWrapText(true)
+                SNew(SBorder)
+                .BorderImage(PillBrush())
+                .BorderBackgroundColor(FLinearColor(0.32f, 0.06f, 0.12f, 0.85f))
+                .Padding(FMargin(8.f, 4.f))
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(C.Def.ShortNegDesc))
+                    .Font(UiFont(10, true))
+                    .ColorAndOpacity(FLinearColor(1.0f, 0.56f, 0.62f))
+                    .AutoWrapText(true)
+                ]
             ];
         }
 
@@ -742,7 +1151,7 @@ void SZMRogueOverlay::RebuildDraftCards()
             CardBody->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
             [
                 SNew(STextBlock)
-                .Text(FText::FromString(FString::Printf(TEXT("⚡ 与「%s」强力联动"), *C.SynergySourceName)))
+                .Text(FText::FromString(FString::Printf(TEXT("◈ 与「%s」强力联动"), *C.SynergySourceName)))
                 .Font(UiFont(10, true))
                 .ColorAndOpacity(FLinearColor(0.32f, 0.96f, 0.68f))
                 .AutoWrapText(true)
@@ -783,24 +1192,24 @@ void SZMRogueOverlay::RebuildDraftCards()
 
         DraftCardContainer->AddSlot()
         .FillWidth(1.f)
-        .Padding(FMargin(6.f, 0.f))
+        .Padding(FMargin(8.f, 0.f))
         [
             SNew(SBorder)
-            .BorderImage(WhiteBrush())
+            .BorderImage(SoftRoundedBrush())
             .BorderBackgroundColor(FrameCol)
-            .Padding(2.5f)
+            .Padding(2.2f)
             [
                 SNew(SButton)
+                .ButtonStyle(DarkCardButtonStyle())
                 .OnClicked_Lambda([this, Idx]()
                 {
                     if (AZMRogueGameMode* Mode = GetGM()) Mode->SelectDraftChoice(Idx);
                     return FReply::Handled();
                 })
-                .ButtonColorAndOpacity(FLinearColor(0.09f, 0.12f, 0.19f, 0.98f))
-                .ContentPadding(FMargin(14.f, 12.f))
+                .ContentPadding(FMargin(16.f, 14.f))
                 [
                     SNew(SBox)
-                    .MinDesiredHeight(bDetailed ? 280.f : 210.f)
+                    .MinDesiredHeight(bDetailed ? 290.f : 230.f)
                     [
                         CardBody
                     ]
@@ -808,6 +1217,468 @@ void SZMRogueOverlay::RebuildDraftCards()
             ]
         ];
     }
+}
+
+TSharedRef<SWidget> SZMRogueOverlay::BuildRouteModal()
+{
+    return SNew(SBorder)
+        .Visibility(this, &SZMRogueOverlay::GetRouteVisibility)
+        .BorderImage(WhiteBrush())
+        .BorderBackgroundColor(FLinearColor(0.015f, 0.022f, 0.045f, 0.82f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBorder)
+            .BorderImage(ModalGlassBrush())
+            .Padding(FMargin(28.f, 22.f))
+            [
+                SNew(SBox)
+                .WidthOverride(760.f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    [
+                        SNew(STextBlock)
+                        .Text_Lambda([this]()
+                        {
+                            const int32 NextR = GetGM() ? GetGM()->GetPendingNextRoom() : 2;
+                            return FText::FromString(FString::Printf(TEXT("✦ 选择前往第 %d 房的路线"), NextR));
+                        })
+                        .Font(UiFont(18, true))
+                        .ColorAndOpacity(FLinearColor(0.48f, 0.92f, 1.0f))
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 4.f, 0.f, 14.f)
+                    [
+                        SNew(STextBlock)
+                        .Text(FText::FromString(TEXT("按 1 / 2 或点击路线卡开启下一房（不同房型影响怪群密度、金币与卡池品质）")))
+                        .Font(UiFont(10))
+                        .ColorAndOpacity(FLinearColor(0.76f, 0.82f, 0.90f))
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SAssignNew(RouteCardContainer, SHorizontalBox)
+                    ]
+                ]
+            ]
+        ];
+}
+
+void SZMRogueOverlay::RebuildRouteCards()
+{
+    if (!RouteCardContainer.IsValid()) return;
+    RouteCardContainer->ClearChildren();
+    AZMRogueGameMode* GM = GetGM();
+    if (!GM) return;
+
+    const TArray<FZMRogueRouteOption>& Options = GM->GetCurrentRouteOptions();
+    for (int32 Idx = 0; Idx < Options.Num(); ++Idx)
+    {
+        const FZMRogueRouteOption& Opt = Options[Idx];
+        FLinearColor FrameCol = FLinearColor(0.28f, 0.38f, 0.52f, 0.96f);
+        FLinearColor BadgeBg = FLinearColor(0.18f, 0.25f, 0.36f, 0.95f);
+        if (Opt.bEnterShopFirst)
+        {
+            FrameCol = FLinearColor(0.22f, 0.86f, 0.88f, 0.98f);
+            BadgeBg = FLinearColor(0.08f, 0.44f, 0.48f, 0.96f);
+        }
+        else if (Opt.RoomKind == EZMRogueRoomKind::Elite)
+        {
+            FrameCol = FLinearColor(0.98f, 0.54f, 0.16f, 0.98f);
+            BadgeBg = FLinearColor(0.58f, 0.22f, 0.06f, 0.96f);
+        }
+        else if (Opt.RoomKind == EZMRogueRoomKind::BountySwarm)
+        {
+            FrameCol = FLinearColor(0.98f, 0.82f, 0.22f, 0.98f);
+            BadgeBg = FLinearColor(0.50f, 0.38f, 0.04f, 0.96f);
+        }
+
+        RouteCardContainer->AddSlot()
+        .FillWidth(1.f)
+        .Padding(FMargin(8.f, 0.f))
+        [
+            SNew(SBorder)
+            .BorderImage(SoftRoundedBrush())
+            .BorderBackgroundColor(FrameCol)
+            .Padding(2.2f)
+            [
+                SNew(SButton)
+                .ButtonStyle(DarkCardButtonStyle())
+                .OnClicked_Lambda([this, Idx]()
+                {
+                    if (AZMRogueGameMode* Mode = GetGM()) Mode->SelectRouteOption(Idx);
+                    return FReply::Handled();
+                })
+                .ContentPadding(FMargin(18.f, 16.f))
+                [
+                    SNew(SBox)
+                    .MinDesiredHeight(175.f)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0.f, 0.f, 0.f, 10.f)
+                        [
+                            SNew(SBorder)
+                            .BorderImage(PillBrush())
+                            .BorderBackgroundColor(BadgeBg)
+                            .Padding(FMargin(10.f, 3.f))
+                            [
+                                SNew(STextBlock)
+                                .Text(FText::FromString(Opt.RewardTag))
+                                .Font(UiFont(10, true))
+                                .ColorAndOpacity(FLinearColor::White)
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+                        [
+                            SNew(STextBlock)
+                            .Text(FText::FromString(Opt.Title))
+                            .Font(UiFont(15, true))
+                            .ColorAndOpacity(FLinearColor::White)
+                        ]
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(STextBlock)
+                            .Text(FText::FromString(Opt.Subtitle))
+                            .Font(UiFont(10))
+                            .ColorAndOpacity(FLinearColor(0.80f, 0.86f, 0.94f))
+                            .AutoWrapText(true)
+                        ]
+                        + SVerticalBox::Slot().FillHeight(1.f) [ SNew(SSpacer) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)
+                        [
+                            SNew(STextBlock)
+                            .Text(FText::FromString(FString::Printf(TEXT("按 %d 或点击进入"), Idx + 1)))
+                            .Font(UiFont(10, true))
+                            .ColorAndOpacity(FLinearColor(0.99f, 0.88f, 0.42f))
+                        ]
+                    ]
+                ]
+            ]
+        ];
+    }
+}
+
+TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
+{
+    return SNew(SBorder)
+        .Visibility(this, &SZMRogueOverlay::GetShopVisibility)
+        .BorderImage(WhiteBrush())
+        .BorderBackgroundColor(FLinearColor(0.015f, 0.022f, 0.045f, 0.84f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBorder)
+            .BorderImage(ModalGlassBrush())
+            .Padding(FMargin(28.f, 22.f))
+            [
+                SNew(SBox)
+                .WidthOverride(940.f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                        [
+                            SNew(STextBlock)
+                            .Text_Lambda([this]()
+                            {
+                                const AZMRogueGameMode* GM = GetGM();
+                                const int32 NextR = GM ? GM->GetPendingNextRoom() : 5;
+                                return FText::FromString((GM && GM->IsBossRoom(NextR))
+                                    ? FString::Printf(TEXT("★ Boss 前整备商店 · 备战第 %d 房领主"), NextR)
+                                    : TEXT("★ 晶核整备商店 · 消费金币强化构筑"));
+                            })
+                            .Font(UiFont(17, true))
+                            .ColorAndOpacity(FLinearColor(0.99f, 0.86f, 0.36f))
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.f) [ SNew(SSpacer) ]
+                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 12.f, 0.f)
+                        [
+                            SNew(STextBlock)
+                            .Text_Lambda([this]()
+                            {
+                                const int32 G = GetGM() ? GetGM()->GetGold() : 0;
+                                return FText::FromString(FString::Printf(TEXT("当前金币: %d"), G));
+                            })
+                            .Font(UiFont(14, true))
+                            .ColorAndOpacity(FLinearColor(0.99f, 0.88f, 0.28f))
+                        ]
+                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                        [
+                            SNew(SButton)
+                            .IsEnabled_Lambda([this]()
+                            {
+                                const AZMRogueGameMode* GM = GetGM();
+                                return GM && GM->GetShopRerollsUsed() < AZMRogueGameMode::MaxShopRerolls && GM->GetGold() >= GM->GetShopRerollCost();
+                            })
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (AZMRogueGameMode* GM = GetGM())
+                                {
+                                    if (GM->RerollShopOffers())
+                                    {
+                                        LastShopHash = 0;
+                                        RebuildShopCards();
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.24f, 0.34f, 0.56f, 0.95f))
+                            .ContentPadding(FMargin(10.f, 5.f))
+                            [
+                                SNew(STextBlock)
+                                .Text_Lambda([this]()
+                                {
+                                    const AZMRogueGameMode* GM = GetGM();
+                                    if (!GM) return FText::GetEmpty();
+                                    const int32 Left = AZMRogueGameMode::MaxShopRerolls - GM->GetShopRerollsUsed();
+                                    if (Left <= 0) return FText::FromString(TEXT("刷新已用尽"));
+                                    return FText::FromString(FString::Printf(TEXT("[R] 刷新货架 (-%d金 · 剩%d)"), GM->GetShopRerollCost(), Left));
+                                })
+                                .Font(UiFont(10, true))
+                                .ColorAndOpacity(FLinearColor::White)
+                            ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 14.f)
+                    [
+                        SNew(STextBlock)
+                        .Text(FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，完成后按 Enter / Space 进入下一房")))
+                        .Font(UiFont(10))
+                        .ColorAndOpacity(FLinearColor(0.76f, 0.82f, 0.90f))
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 16.f)
+                    [
+                        SAssignNew(ShopCardContainer, SHorizontalBox)
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    [
+                        SNew(SButton)
+                        .ButtonStyle(PillActionButtonStyle())
+                        .OnClicked_Lambda([this]()
+                        {
+                            if (AZMRogueGameMode* GM = GetGM()) GM->LeaveShop();
+                            return FReply::Handled();
+                        })
+                        .ContentPadding(FMargin(24.f, 10.f))
+                        [
+                            SNew(STextBlock)
+                            .Text_Lambda([this]()
+                            {
+                                const int32 NextR = GetGM() ? GetGM()->GetPendingNextRoom() : 2;
+                                return FText::FromString(FString::Printf(TEXT("整备完成 · 进入第 %d 房 (Enter / Space)"), NextR));
+                            })
+                            .Font(UiFont(12, true))
+                            .ColorAndOpacity(FLinearColor::White)
+                        ]
+                    ]
+                ]
+            ]
+        ];
+}
+
+void SZMRogueOverlay::RebuildShopCards()
+{
+    if (!ShopCardContainer.IsValid()) return;
+    ShopCardContainer->ClearChildren();
+    AZMRogueGameMode* GM = GetGM();
+    if (!GM) return;
+
+    const TArray<FZMRogueShopOffer>& Offers = GM->GetCurrentShopOffers();
+    const int32 CurGold = GM->GetGold();
+    for (int32 Idx = 0; Idx < Offers.Num(); ++Idx)
+    {
+        const FZMRogueShopOffer& O = Offers[Idx];
+        const bool bCanBuy = GM->CanPurchaseShopOffer(Idx);
+        const bool bMaxedOut = !O.bPurchased && !bCanBuy && CurGold >= O.Cost;
+        const FLinearColor FrameCol = O.bPurchased
+            ? FLinearColor(0.20f, 0.24f, 0.30f, 0.80f)
+            : (bCanBuy
+                ? (O.bIsCurse ? FLinearColor(0.74f, 0.32f, 0.96f, 0.98f) : FLinearColor(0.95f, 0.76f, 0.24f, 0.96f))
+                : FLinearColor(0.36f, 0.24f, 0.28f, 0.88f));
+
+        TSharedRef<SVerticalBox> OfferBody = SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0.f, 0.f, 0.f, 6.f)
+            [
+                SNew(SBorder)
+                .BorderImage(WhiteBrush())
+                .BorderBackgroundColor(O.bIsCurse ? FLinearColor(0.42f, 0.14f, 0.60f, 0.95f) : FLinearColor(0.16f, 0.24f, 0.36f, 0.95f))
+                .Padding(FMargin(6.f, 2.f))
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(O.Tag))
+                    .Font(UiFont(9, true))
+                    .ColorAndOpacity(O.bIsCurse ? FLinearColor(0.96f, 0.84f, 1.0f) : FLinearColor(0.75f, 0.92f, 1.0f))
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+            [
+                SNew(STextBlock)
+                .Text(FText::FromString(O.Title))
+                .Font(UiFont(13, true))
+                .ColorAndOpacity(O.bPurchased ? FLinearColor(0.55f, 0.60f, 0.68f) : FLinearColor::White)
+                .AutoWrapText(true)
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(STextBlock)
+                .Text(FText::FromString(O.Description))
+                .Font(UiFont(10))
+                .ColorAndOpacity(FLinearColor(0.68f, 0.92f, 0.80f))
+                .AutoWrapText(true)
+            ];
+
+        if (!O.NegDescription.IsEmpty())
+        {
+            OfferBody->AddSlot().AutoHeight().Padding(0.f, 5.f, 0.f, 0.f)
+            [
+                SNew(STextBlock)
+                .Text(FText::FromString(O.NegDescription))
+                .Font(UiFont(10, true))
+                .ColorAndOpacity(FLinearColor(0.98f, 0.48f, 0.56f))
+                .AutoWrapText(true)
+            ];
+        }
+
+        OfferBody->AddSlot().FillHeight(1.f) [ SNew(SSpacer) ];
+        OfferBody->AddSlot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)
+        [
+            SNew(STextBlock)
+            .Text(FText::FromString(O.bPurchased
+                ? TEXT("✓ 已购入")
+                : (bMaxedOut ? TEXT("已达最大层数")
+                : (bCanBuy ? FString::Printf(TEXT("[%d] %d 金币购买"), Idx + 1, O.Cost)
+                           : FString::Printf(TEXT("%d 金币（金币不足）"), O.Cost)))))
+            .Font(UiFont(10, true))
+            .ColorAndOpacity(O.bPurchased ? FLinearColor(0.45f, 0.86f, 0.60f)
+                : (bCanBuy ? FLinearColor(0.99f, 0.88f, 0.32f) : FLinearColor(0.92f, 0.45f, 0.48f)))
+        ];
+
+        ShopCardContainer->AddSlot()
+        .FillWidth(1.f)
+        .Padding(FMargin(6.f, 0.f))
+        [
+            SNew(SBorder)
+            .BorderImage(SoftRoundedBrush())
+            .BorderBackgroundColor(FrameCol)
+            .Padding(2.0f)
+            [
+                SNew(SButton)
+                .ButtonStyle(DarkCardButtonStyle())
+                .IsEnabled(bCanBuy)
+                .OnClicked_Lambda([this, Idx]()
+                {
+                    if (AZMRogueGameMode* Mode = GetGM())
+                    {
+                        if (Mode->PurchaseShopOffer(Idx))
+                        {
+                            LastShopHash = 0;
+                            RebuildShopCards();
+                        }
+                    }
+                    return FReply::Handled();
+                })
+                .ButtonColorAndOpacity(O.bPurchased ? FLinearColor(0.06f, 0.08f, 0.12f, 0.92f) : FLinearColor(0.09f, 0.12f, 0.19f, 0.98f))
+                .ContentPadding(FMargin(12.f, 10.f))
+                [
+                    SNew(SBox)
+                    .MinDesiredHeight(195.f)
+                    [
+                        OfferBody
+                    ]
+                ]
+            ]
+        ];
+    }
+}
+
+TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
+{
+    return SNew(SBorder)
+        .Visibility(this, &SZMRogueOverlay::GetVictoryVisibility)
+        .BorderImage(WhiteBrush())
+        .BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.84f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush())
+            .BorderBackgroundColor(FLinearColor(0.08f, 0.09f, 0.14f, 0.98f))
+            .Padding(FMargin(28.f, 24.f))
+            [
+                SNew(SBox)
+                .WidthOverride(640.f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    [
+                        SNew(STextBlock)
+                        .Text(FText::FromString(TEXT("✦ 15 房深渊征服 · 凯旋胜利 ✦")))
+                        .Font(UiFont(22, true))
+                        .ColorAndOpacity(FLinearColor(1.0f, 0.86f, 0.32f))
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 8.f, 0.f, 16.f)
+                    [
+                        SNew(STextBlock)
+                        .Text_Lambda([this]()
+                        {
+                            const AZMRogueGameMode* GM = GetGM();
+                            const UZMRogueSaveGame* Save = GM ? GM->GetMetaSave() : nullptr;
+                            return FText::FromString(FString::Printf(
+                                TEXT("通关形态：%s  ·  本局击杀 %d  ·  最高回抽 %d\n已获龙血精华 +%d（累计 %d · 已通关 %d / %d 核心形态）"),
+                                GM ? FZMRogueUpgradeCatalog::GetArchetypeDisplayName(GM->GetPrimaryArchetype()) : TEXT("—"),
+                                GM ? GM->GetRunKills() : 0,
+                                GM ? GM->GetBestRecallDamage() : 0,
+                                GM ? GM->GetRunEssenceEarned() : 0,
+                                Save ? Save->LifetimeEssence : 0,
+                                Save ? Save->GetClearedCoreFormCount() : 0,
+                                UZMRogueSaveGame::PlayableCoreFormCount));
+                        })
+                        .Font(UiFont(11, true))
+                        .Justification(ETextJustify::Center)
+                        .ColorAndOpacity(FLinearColor(0.86f, 0.94f, 0.98f))
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(8.f, 0.f)
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (AZMRogueGameMode* GM = GetGM()) GM->ContinueEndlessMode();
+                                return FReply::Handled();
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.64f, 0.44f, 0.96f))
+                            .ContentPadding(FMargin(20.f, 10.f))
+                            [
+                                SNew(STextBlock)
+                                .Text(FText::FromString(TEXT("继续无尽模式 16F+ (Enter)")))
+                                .Font(UiFont(12, true))
+                                .ColorAndOpacity(FLinearColor::White)
+                            ]
+                        ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(8.f, 0.f)
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (AZMRogueGameMode* GM = GetGM()) GM->StartNewRun();
+                                return FReply::Handled();
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.76f, 0.36f, 0.16f, 0.96f))
+                            .ContentPadding(FMargin(20.f, 10.f))
+                            [
+                                SNew(STextBlock)
+                                .Text(FText::FromString(TEXT("凯旋重开新局 (R)")))
+                                .Font(UiFont(12, true))
+                                .ColorAndOpacity(FLinearColor::White)
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ];
 }
 
 TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
@@ -886,7 +1757,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
                     ]
 
                     // Attributes + Owned Affixes columns
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 16.f)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 12.f)
                     [
                         SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().FillWidth(0.46f).Padding(0.f, 0.f, 8.f, 0.f)
@@ -906,11 +1777,23 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
                             .BorderBackgroundColor(FLinearColor(0.08f, 0.11f, 0.18f, 0.95f))
                             .Padding(10.f)
                             [
-                                SNew(SBox).MaxDesiredHeight(240.f)
+                                SNew(SBox).MaxDesiredHeight(220.f)
                                 [
                                     SAssignNew(SummaryAffixesContainer, SScrollBox)
                                 ]
                             ]
+                        ]
+                    ]
+
+                    // Persistent Meta-Save Records & Permanent Talents bar
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 14.f)
+                    [
+                        SNew(SBorder)
+                        .BorderImage(WhiteBrush())
+                        .BorderBackgroundColor(FLinearColor(0.09f, 0.12f, 0.20f, 0.96f))
+                        .Padding(FMargin(10.f, 8.f))
+                        [
+                            SAssignNew(MetaTalentsContainer, SHorizontalBox)
                         ]
                     ]
 
@@ -1007,11 +1890,20 @@ void SZMRogueOverlay::RebuildSummaryDetails()
     [
         SNew(STextBlock).Text(FText::FromString(TEXT("当前完整战斗属性"))).Font(UiFont(11, true)).ColorAndOpacity(FLinearColor(0.45f, 0.90f, 0.98f))
     ];
+    AddAttrRow(TEXT("核心流派"), FZMRogueUpgradeCatalog::GetArchetypeDisplayName(GM->GetPrimaryArchetype()));
     AddAttrRow(TEXT("子弹直伤"), FString::Printf(TEXT("%.0f ~ %.0f"), LightDmg, HeavyDmg));
     AddAttrRow(TEXT("暴击率 / 暴伤"), FString::Printf(TEXT("%.0f%% / %.0f%%"), B.CritChance * 100.f, B.CritDamageMultiplier * 100.f));
     AddAttrRow(TEXT("甩胶射速"), FString::Printf(TEXT("%.2fx%s"), EffFire, EffFire >= 4.499f ? TEXT(" MAX") : TEXT("")));
     AddAttrRow(TEXT("黏液上限"), FString::Printf(TEXT("%d 团"), B.MaxActiveBlobs));
-    AddAttrRow(TEXT("分裂 / 弹跳"), FString::Printf(TEXT("%d 团 / %d 跳"), B.HeavySplitCount, B.ProjectileBounces));
+    AddAttrRow(TEXT("分裂 / 穿透 / 墙反"), FString::Printf(TEXT("%d(%d) / %d / %d"), B.GetShotCountForStep(true), B.AllStepSplitCount, B.ProjectilePierceCount, B.WallBounces));
+    if (B.KillExplodeDamage > 0.f || B.KillSplitShardCount > 0)
+    {
+        AddAttrRow(TEXT("连爆 / 裂片"), FString::Printf(TEXT("%.0f伤 / %d片"), B.KillExplodeDamage, B.KillSplitShardCount));
+    }
+    if (B.SlideAcidDurationSeconds > 0.f || B.SlideWaveBladePairs > 0)
+    {
+        AddAttrRow(TEXT("酸潮 / 裂浪"), FString::Printf(TEXT("%.1fs / %d对"), B.SlideAcidDurationSeconds, B.SlideWaveBladePairs));
+    }
     AddAttrRow(TEXT("回抽倍率 / 速"), FString::Printf(TEXT("%.2fx / %.2fx"), B.RecallDamageMultiplier, B.RecallSpeedMultiplier));
     AddAttrRow(TEXT("绞杀 / 回抽CD"), FString::Printf(TEXT("≥%d条 / -%.0f%%"), B.ShredThreshold, (1.f - B.RecallCooldownMultiplier) * 100.f));
     AddAttrRow(TEXT("全局增伤 / 承伤"), FString::Printf(TEXT("%.2fx / %.0f%%"), Combat ? Combat->GetGlobalDamageMult() : 1.f, B.DamageTakenMultiplier * 100.f));
@@ -1075,6 +1967,63 @@ void SZMRogueOverlay::RebuildSummaryDetails()
             ];
         }
     }
+    if (MetaTalentsContainer.IsValid())
+    {
+        MetaTalentsContainer->ClearChildren();
+        const UZMRogueSaveGame* Save = GM->GetMetaSave();
+        const int32 Essence = Save ? Save->LifetimeEssence : 0;
+        MetaTalentsContainer->AddSlot().FillWidth(1.1f).VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
+        [
+            SNew(STextBlock)
+            .Text(FText::FromString(FString::Printf(
+                TEXT("局外档案 · 最高 %dF · 胜 %d 场 (%d/%d核心形态)\n持有龙血精华：%d（下局生效）"),
+                Save ? Save->BestRoomReached : 1,
+                Save ? Save->TotalVictories : 0,
+                Save ? Save->GetClearedCoreFormCount() : 0,
+                UZMRogueSaveGame::PlayableCoreFormCount,
+                Essence)))
+            .Font(UiFont(9, true))
+            .ColorAndOpacity(FLinearColor(0.74f, 0.92f, 1.0f))
+        ];
+
+        auto AddTalentBtn = [&](int32 Idx, const TCHAR* Name, int32 Lvl, int32 MaxLvl)
+        {
+            const int32 Cost = Save ? Save->GetMetaTalentCost(Lvl) : 20;
+            const bool bMax = Lvl >= MaxLvl;
+            const bool bCan = !bMax && Essence >= Cost;
+            MetaTalentsContainer->AddSlot().AutoWidth().Padding(3.f, 0.f)
+            [
+                SNew(SButton)
+                .IsEnabled(bCan)
+                .OnClicked_Lambda([this, Idx]()
+                {
+                    if (AZMRogueGameMode* Mode = GetGM())
+                    {
+                        if (Mode->PurchaseMetaTalent(Idx))
+                        {
+                            LastSummaryHash = 0;
+                            RebuildSummaryDetails();
+                        }
+                    }
+                    return FReply::Handled();
+                })
+                .ButtonColorAndOpacity(bCan ? FLinearColor(0.18f, 0.44f, 0.56f, 0.95f) : FLinearColor(0.12f, 0.16f, 0.24f, 0.85f))
+                .ContentPadding(FMargin(8.f, 5.f))
+                [
+                    SNew(STextBlock)
+                    .Text(FText::FromString(bMax
+                        ? FString::Printf(TEXT("%s Lv.%d MAX"), Name, Lvl)
+                        : FString::Printf(TEXT("%s Lv.%d/%d (%d精)"), Name, Lvl, MaxLvl, Cost)))
+                    .Font(UiFont(9, true))
+                    .ColorAndOpacity(bCan ? FLinearColor::White : FLinearColor(0.62f, 0.68f, 0.76f))
+                ]
+            ];
+        };
+
+        AddTalentBtn(0, TEXT("血上限+8"), Save ? Save->MetaHealthLevel : 0, UZMRogueSaveGame::MaxMetaHealthLevel);
+        AddTalentBtn(1, TEXT("初始金+12"), Save ? Save->MetaGoldLevel : 0, UZMRogueSaveGame::MaxMetaGoldLevel);
+        AddTalentBtn(2, TEXT("折扣-10%"), Save ? Save->MetaDiscountLevel : 0, UZMRogueSaveGame::MaxMetaDiscountLevel);
+    }
 }
 
 void SZMRogueOverlay::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
@@ -1095,9 +2044,9 @@ void SZMRogueOverlay::Tick(const FGeometry& AllottedGeometry, const double InCur
         BossHpTrailRatio = 1.f;
     }
 
-    if (GM->GetRunState() == EZMRogueRunState::Drafting)
+    if (GM->GetRunState() == EZMRogueRunState::Drafting || GM->GetRunState() == EZMRogueRunState::OpeningDraft)
     {
-        uint32 H = GetTypeHash(GM->GetCurrentRoom()) ^ (GetTypeHash(GM->GetDraftRerollsUsed()) << 3) ^ (GM->IsDetailedCardsEnabled() ? 0x5555u : 0u);
+        uint32 H = GetTypeHash(static_cast<uint8>(GM->GetRunState())) ^ GetTypeHash(GM->GetCurrentRoom()) ^ (GetTypeHash(GM->GetDraftRerollsUsed()) << 3) ^ (GM->IsDetailedCardsEnabled() ? 0x5555u : 0u);
         for (const FZMRogueDraftChoice& C : GM->GetCurrentDraftChoices())
         {
             H = HashCombine(H, GetTypeHash(C.Def.Id));
@@ -1111,6 +2060,42 @@ void SZMRogueOverlay::Tick(const FGeometry& AllottedGeometry, const double InCur
     else
     {
         LastDraftHash = 0;
+    }
+
+    if (GM->GetRunState() == EZMRogueRunState::RouteChoice)
+    {
+        uint32 H = GetTypeHash(GM->GetPendingNextRoom()) ^ (GetTypeHash(GM->GetCurrentRouteOptions().Num()) << 4);
+        for (const FZMRogueRouteOption& R : GM->GetCurrentRouteOptions())
+        {
+            H = HashCombine(H, GetTypeHash(static_cast<uint8>(R.RoomKind)) ^ (R.bEnterShopFirst ? 0xAAu : 0u));
+        }
+        if (H != LastRouteHash)
+        {
+            LastRouteHash = H;
+            RebuildRouteCards();
+        }
+    }
+    else
+    {
+        LastRouteHash = 0;
+    }
+
+    if (GM->GetRunState() == EZMRogueRunState::Shop)
+    {
+        uint32 H = GetTypeHash(GM->GetGold()) ^ (GetTypeHash(GM->GetPendingNextRoom()) << 6) ^ (GetTypeHash(GM->GetShopRerollsUsed()) << 11);
+        for (const FZMRogueShopOffer& O : GM->GetCurrentShopOffers())
+        {
+            H = HashCombine(H, GetTypeHash(O.Title) ^ (O.bPurchased ? 0x1337u : 0u));
+        }
+        if (H != LastShopHash)
+        {
+            LastShopHash = H;
+            RebuildShopCards();
+        }
+    }
+    else
+    {
+        LastShopHash = 0;
     }
 
     if (GM->GetRunState() == EZMRogueRunState::SummaryPaused || GM->GetRunState() == EZMRogueRunState::Dead)
@@ -1137,8 +2122,17 @@ FText SZMRogueOverlay::GetRoomHeaderText() const
     const AZMRogueGameMode* GM = GetGM();
     if (!GM) return FText::GetEmpty();
     const int32 Alive = GM->GetAliveEnemyCount();
-    const FString Status = (Alive <= 0) ? TEXT("✦ 已清空") : FString::Printf(TEXT("剩余 %d 敌"), Alive);
-    return FText::FromString(FString::Printf(TEXT("第 %d 房 · %s · %d 金币"), GM->GetCurrentRoom(), *Status, GM->GetGold()));
+    const int32 Pending = GM->GetPendingWaveEnemyCount();
+    const FString ArchTag = (GM->GetPrimaryArchetype() != EZMRogueArchetype::None)
+        ? FString::Printf(TEXT(" [%s]"), FZMRogueUpgradeCatalog::GetArchetypeDisplayName(GM->GetPrimaryArchetype()))
+        : FString();
+    const FString KindTag = (GM->GetCurrentRoomKind() == EZMRogueRoomKind::Elite) ? TEXT(" [精英]")
+        : ((GM->GetCurrentRoomKind() == EZMRogueRoomKind::BountySwarm) ? TEXT(" [赏金]")
+        : (GM->IsEndlessMode() ? TEXT(" [无尽]") : FString()));
+    const FString Status = (Alive <= 0 && Pending <= 0)
+        ? TEXT("✦ 已清空")
+        : (Pending > 0 ? FString::Printf(TEXT("剩余 %d (+%d增援)"), Alive, Pending) : FString::Printf(TEXT("剩余 %d 敌"), Alive));
+    return FText::FromString(FString::Printf(TEXT("第 %d 房%s%s · %s · %d 金币"), GM->GetCurrentRoom(), *KindTag, *ArchTag, *Status, GM->GetGold()));
 }
 
 FText SZMRogueOverlay::GetHpLabelText() const
@@ -1175,7 +2169,11 @@ FText SZMRogueOverlay::GetStatePillText() const
     const AZMRogueGameMode* GM = GetGM();
     if (!P || !GM) return FText::FromString(TEXT("常态"));
     if (P->IsDead()) return FText::FromString(TEXT("状态: 凝胶溃散"));
+    if (GM->GetRunState() == EZMRogueRunState::OpeningDraft) return FText::FromString(TEXT("状态: 开局核心共鸣"));
     if (GM->GetRunState() == EZMRogueRunState::Drafting) return FText::FromString(TEXT("状态: 三选一构筑"));
+    if (GM->GetRunState() == EZMRogueRunState::RouteChoice) return FText::FromString(TEXT("状态: 选择路线"));
+    if (GM->GetRunState() == EZMRogueRunState::Shop) return FText::FromString(TEXT("状态: 整备商店"));
+    if (GM->GetRunState() == EZMRogueRunState::Victory) return FText::FromString(TEXT("状态: 15F 凯旋"));
     if (GM->GetRunState() == EZMRogueRunState::SummaryPaused) return FText::FromString(TEXT("状态: 本局结算"));
     if (P->IsPuddleSliding()) return FText::FromString(TEXT("状态: 化滩无敌"));
     if (P->IsHydroLunging()) return FText::FromString(TEXT("状态: 蓄压扑砸"));
@@ -1208,7 +2206,20 @@ FText SZMRogueOverlay::GetMimicLabelText() const
 FText SZMRogueOverlay::GetCastLabelText() const
 {
     const AZMPlayerCharacter* P = GetPlayer();
-    return FText::FromString((P && P->IsPuddleSliding()) ? TEXT("破滩突刺!") : TEXT("甩胶连射"));
+    if (P && P->IsPuddleSliding()) return FText::FromString(TEXT("破滩突刺!"));
+    const USlimeCombatComponent* C = P ? P->GetCombatSystem() : nullptr;
+    if (C)
+    {
+        if (C->GetAttackForm() == ESlimeAttackForm::InkSplatter)
+        {
+            return FText::FromString(C->IsInkReserveMode() ? TEXT("吸能酸鞭") : TEXT("喷射涂地"));
+        }
+        if (C->GetAttackForm() == ESlimeAttackForm::MawDevour)
+        {
+            return FText::FromString(TEXT("黏液鞭噬"));
+        }
+    }
+    return FText::FromString(TEXT("弹幕连射"));
 }
 
 FText SZMRogueOverlay::GetLungeCdText() const
@@ -1221,8 +2232,21 @@ FText SZMRogueOverlay::GetLungeCdText() const
 FText SZMRogueOverlay::GetPuddleCdText() const
 {
     const AZMPlayerCharacter* P = GetPlayer();
-    const float Cd = P ? P->GetPuddleCooldownRemaining() : 0.f;
-    return (Cd > 0.05f) ? FText::FromString(FString::Printf(TEXT("CD %.1fs"), Cd)) : FText::FromString(TEXT("就绪"));
+    if (!P) return FText::FromString(TEXT("◆ ◆"));
+    const int32 Charges = P->GetDashCharges();
+    const int32 MaxCharges = P->GetMaxDashCharges();
+    FString Pips;
+    for (int32 I = 0; I < MaxCharges; ++I)
+    {
+        if (I > 0) Pips += TEXT(" ");
+        Pips += (I < Charges) ? TEXT("◆") : TEXT("◇");
+    }
+    if (Charges >= MaxCharges)
+    {
+        return FText::FromString(Pips);
+    }
+    const int32 Pct = FMath::RoundToInt(P->GetDashRechargeAlpha() * 100.f);
+    return FText::FromString(FString::Printf(TEXT("%s %d%%"), *Pips, Pct));
 }
 
 FText SZMRogueOverlay::GetRecallCdText() const
@@ -1335,7 +2359,7 @@ FText SZMRogueOverlay::GetBossStatusText() const
     {
         const int32 Need = Combat->GetShredRequirement(Boss);
         return FText::FromString(FString::Printf(TEXT("挂胶 %d/%d · %s"), Boss->GetCoatCount(), Need,
-            Boss->GetCoatCount() >= Need ? TEXT("按 E 绞杀破甲") : TEXT("继续射击，或化滩穿过降低门槛")));
+            Boss->GetCoatCount() >= Need ? TEXT("按 E 绞杀破甲") : TEXT("继续射击，或 Shift 冲刺穿过降低门槛")));
     }
     if (Boss->GetEnemyType() == EZMRogueEnemyType::BossJuggernaut && Boss->GetBossShield() > 0.f)
     {
@@ -1396,7 +2420,26 @@ FSlateColor SZMRogueOverlay::GetBossBarColor() const
 EVisibility SZMRogueOverlay::GetDraftVisibility() const
 {
     const AZMRogueGameMode* GM = GetGM();
-    return (GM && GM->GetRunState() == EZMRogueRunState::Drafting) ? EVisibility::Visible : EVisibility::Collapsed;
+    return (GM && (GM->GetRunState() == EZMRogueRunState::Drafting || GM->GetRunState() == EZMRogueRunState::OpeningDraft))
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility SZMRogueOverlay::GetRouteVisibility() const
+{
+    const AZMRogueGameMode* GM = GetGM();
+    return (GM && GM->GetRunState() == EZMRogueRunState::RouteChoice) ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility SZMRogueOverlay::GetShopVisibility() const
+{
+    const AZMRogueGameMode* GM = GetGM();
+    return (GM && GM->GetRunState() == EZMRogueRunState::Shop) ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility SZMRogueOverlay::GetVictoryVisibility() const
+{
+    const AZMRogueGameMode* GM = GetGM();
+    return (GM && GM->GetRunState() == EZMRogueRunState::Victory) ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
 EVisibility SZMRogueOverlay::GetSummaryVisibility() const
@@ -1416,7 +2459,7 @@ EVisibility SZMRogueOverlay::GetRecallBannerVisibility() const
 EVisibility SZMRogueOverlay::GetNextBossWarnVisibility() const
 {
     const AZMRogueGameMode* GM = GetGM();
-    if (!GM) return EVisibility::Collapsed;
+    if (!GM || GM->GetRunState() == EZMRogueRunState::OpeningDraft) return EVisibility::Collapsed;
     const bool bNextBoss = GM->IsDraftRoomClear() && GM->IsBossRoom(GM->GetCurrentRoom() + 1);
     return bNextBoss ? EVisibility::Visible : EVisibility::Collapsed;
 }
@@ -1425,9 +2468,13 @@ FText SZMRogueOverlay::GetDraftTitleText() const
 {
     const AZMRogueGameMode* GM = GetGM();
     if (!GM) return FText::GetEmpty();
+    if (GM->GetRunState() == EZMRogueRunState::OpeningDraft)
+    {
+        return FText::FromString(TEXT("★ 开局龙血共鸣 · 选择本局核心流派"));
+    }
     if (GM->IsDraftRoomClear() && GM->IsLastClearedBoss())
     {
-        return FText::FromString(FString::Printf(TEXT("☠ 第 %d 房 BOSS 击破 · 领主遗物三选一"), GM->GetCurrentRoom()));
+        return FText::FromString(FString::Printf(TEXT("★ 第 %d 房 BOSS 击破 · 领主遗物三选一"), GM->GetCurrentRoom()));
     }
     if (GM->IsDraftRoomClear())
     {
@@ -1439,18 +2486,22 @@ FText SZMRogueOverlay::GetDraftTitleText() const
 FText SZMRogueOverlay::GetDraftSubText() const
 {
     const AZMRogueGameMode* GM = GetGM();
+    if (GM && GM->GetRunState() == EZMRogueRunState::OpeningDraft)
+    {
+        return FText::FromString(TEXT("3 大核心战斗形态任选开局（左键攻击形态 + Shift 冲刺特效）· 按 1 / 2 / 3 开启第 1 房"));
+    }
     if (GM && GM->IsDraftRoomClear() && GM->IsLastClearedBoss())
     {
-        return FText::FromString(TEXT("已自动回复 35% 生命 · 本次高概率出现稀有 / 史诗 / 构筑协同词条"));
+        return FText::FromString(TEXT("已自动回复 35% 生命 · 本次高概率出现稀有 / 进化 / 构筑协同词条"));
     }
-    return FText::FromString(TEXT("按 1 / 2 / 3 或点击卡片选择（彩色高亮边框 = 稀有 / 史诗 / 构筑协同）"));
+    return FText::FromString(TEXT("按 1 / 2 / 3 或点击卡片选择（彩色高亮边框 = 稀有 / 进化 / 构筑协同）"));
 }
 
 FText SZMRogueOverlay::GetNextBossWarnText() const
 {
     const AZMRogueGameMode* GM = GetGM();
     const int32 NextRoom = GM ? (GM->GetCurrentRoom() + 1) : 5;
-    return FText::FromString(FString::Printf(TEXT("⚠ 警告：下一房（第 %d 房）为领主 BOSS 战 · 建议优先选择破甲 / 生存强化"), NextRoom));
+    return FText::FromString(FString::Printf(TEXT("警告：下一房（第 %d 房）为领主 BOSS 战 · 建议优先选择破甲 / 生存强化"), NextRoom));
 }
 
 FText SZMRogueOverlay::GetRerollButtonText() const

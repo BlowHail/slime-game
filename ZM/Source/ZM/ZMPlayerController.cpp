@@ -49,12 +49,36 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     if (RogueGM)
     {
         const EZMRogueRunState State = RogueGM->GetRunState();
-        if (State == EZMRogueRunState::Drafting)
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        const bool bLabKey = IsInputKeyDown(EKeys::K) || WasInputKeyJustPressed(EKeys::K);
+        if (bLabKey && !bLabToggleHeld) RogueGM->LabCommand(TEXT("Toggle"));
+        bLabToggleHeld = bLabKey;
+#endif
+        if (State == EZMRogueRunState::Drafting || State == EZMRogueRunState::OpeningDraft)
         {
             if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectDraftChoice(0);
             else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectDraftChoice(1);
             else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->SelectDraftChoice(2);
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollDraftChoices();
+            else if (State == EZMRogueRunState::Drafting && WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollDraftChoices();
+        }
+        else if (State == EZMRogueRunState::RouteChoice)
+        {
+            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectRouteOption(0);
+            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectRouteOption(1);
+        }
+        else if (State == EZMRogueRunState::Shop)
+        {
+            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->PurchaseShopOffer(0);
+            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->PurchaseShopOffer(1);
+            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->PurchaseShopOffer(2);
+            else if (WasInputKeyJustPressed(EKeys::Four) || WasInputKeyJustPressed(EKeys::NumPadFour)) RogueGM->PurchaseShopOffer(3);
+            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollShopOffers();
+            else if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->LeaveShop();
+        }
+        else if (State == EZMRogueRunState::Victory)
+        {
+            if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) RogueGM->ContinueEndlessMode();
+            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
         }
         else if (State == EZMRogueRunState::SummaryPaused)
         {
@@ -69,18 +93,22 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
         {
             if (WasInputKeyJustPressed(EKeys::Tab)) RogueGM->OpenSummaryModal(true);
             else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
             else if (WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
+            else if (WasInputKeyJustPressed(EKeys::F8)) RogueGM->TriggerTestShop();
             else if (WasInputKeyJustPressed(EKeys::F7))
             {
                 const int32 NextBossRoom = ((RogueGM->GetCurrentRoom() / 5) + 1) * 5;
                 RogueGM->JumpToRoom(NextBossRoom);
             }
+#endif
         }
 
         if (RogueGM->IsInputBlockedByModal() || Slime->IsDead())
         {
             Slime->SetAttackHeld(false);
             Slime->SetPuddleHeld(false);
+            Slime->SetGlideHeld(false);
             Slime->CancelLungeCharge();
             bLungeHeldFromKey = false;
             return;
@@ -218,15 +246,59 @@ bool AZMPlayerController::GetAimDirectionAtScreen(FVector2D ScreenPosition, FVec
         // There is no nearest-enemy search, lock or projectile steering.
         PlaneZ = Slime->GetCombatSystem()->GetOwnerBodyCenter().Z;
         FHitResult Hit;
-        if (GetWorld()->LineTraceSingleByObjectType(Hit, RayOrigin, RayOrigin + RayDir * 20000.0,
-            FCollisionObjectQueryParams(ECC_Pawn), FCollisionQueryParams(SCENE_QUERY_STAT(SlimeAim), false, Controlled)))
+        FVector Center = FVector::ZeroVector;
+        float Best = 2.f;
+        auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>();
+        const FVector End = RayOrigin + RayDir * 20000.0;
+        FCollisionQueryParams AimParams(SCENE_QUERY_STAT(SlimeAim), false, Controlled);
+
+        // Respect solid walls/pillars so aim parallax never snaps through scenery.
+        float WallMaxTime = 1.0f;
+        FHitResult WallHit;
+        if (GetWorld()->LineTraceSingleByObjectType(WallHit, RayOrigin, End,
+            FCollisionObjectQueryParams(ECC_WorldStatic), AimParams) && WallHit.bBlockingHit)
+        {
+            WallMaxTime = WallHit.Time;
+        }
+
+        if (GetWorld()->LineTraceSingleByObjectType(Hit, RayOrigin, End, FCollisionObjectQueryParams(ECC_Pawn), AimParams))
         {
             const auto* Enemy = Cast<AZMRogueEnemy>(Hit.GetActor());
-            if (Enemy && Enemy->GetCurrentHealth() > 0.f)
+            if (Enemy && Enemy->GetCurrentHealth() > 0.f && Hit.Time <= WallMaxTime)
             {
-                OutDirection = (Enemy->GetActorLocation() - Controlled->GetActorLocation()).GetSafeNormal2D();
-                if (!OutDirection.IsNearlyZero()) return true;
+                Center = Enemy->GetActorLocation();
+                Best = Hit.Time;
             }
+        }
+        if (GM && GM->Crowd.Num())
+        {
+            // Clip the camera ray to the crawler vertical height slab so the 2D spatial grid
+            // only visits 1-2 cells instead of scanning the whole arena on every aim query.
+            const double FloorZ = GM->GetArenaFloorZ();
+            const double TopZ = FloorZ + 2.0 * static_cast<double>(FZMCrawler::HalfHeight) + 4.0;
+            const double TTop = (TopZ - RayOrigin.Z) / (End.Z - RayOrigin.Z);
+            const double TBot = (FloorZ - 4.0 - RayOrigin.Z) / (End.Z - RayOrigin.Z);
+            const double TMin = FMath::Clamp(FMath::Min(TTop, TBot), 0.0, static_cast<double>(WallMaxTime));
+            const double TMax = FMath::Clamp(FMath::Max(TTop, TBot), 0.0, static_cast<double>(WallMaxTime));
+            if (TMax > TMin + 1e-6)
+            {
+                const FVector SegA = FMath::Lerp(RayOrigin, End, TMin);
+                const FVector SegB = FMath::Lerp(RayOrigin, End, TMax);
+                TArray<FZMCombatHit> Hits;
+                GM->Crowd.Sweep(*GM, SegA, SegB, 0, 0, false, Hits);
+                for (const auto& H : Hits)
+                {
+                    const float FullT = static_cast<float>(FMath::Lerp(TMin, TMax, static_cast<double>(H.Time)));
+                    if (FullT >= Best) continue;
+                    Best = FullT;
+                    Center = H.Target.Position();
+                }
+            }
+        }
+        if (Best <= 1.f)
+        {
+            OutDirection = (Center - Controlled->GetActorLocation()).GetSafeNormal2D();
+            if (!OutDirection.IsNearlyZero()) return true;
         }
     }
     else if (const auto* Char = Cast<ACharacter>(Controlled); Char && Char->GetCapsuleComponent())
@@ -423,6 +495,7 @@ void AZMPlayerController::TogglePause()
     bLungeHeldFromKey = false;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
+        Slime->SetGlideHeld(false);
         Slime->CancelLungeCharge();
     }
     if (AZMRogueGameMode* RogueGM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)

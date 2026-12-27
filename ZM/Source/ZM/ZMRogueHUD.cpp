@@ -128,6 +128,27 @@ void AZMRogueHUD::DrawWorldEnemyOverlays(AZMRogueGameMode* GM, AZMPlayerCharacte
     const USlimeCombatComponent* Combat = Player ? Player->GetCombatSystem() : nullptr;
     AZMRogueEnemy* ActiveBoss = GM->GetActiveBoss();
 
+    for (int32 I : GM->Crowd.Indices())
+    {
+        const auto& M = GM->Crowd.At(I);
+        if (M.HP <= 0) continue;
+        if (M.Windup > 0)
+            DrawGroundLine(M.Pos, M.Pos + M.ChargeDir * 220., FLinearColor(1,.42f,.1f), 2.f);
+        if (M.HP == M.MaxHP && !M.Coats && GM->Crowd.Num() > 12) continue;
+        const FVector S = Project(M.Pos + FVector(0,0,86));
+        if (S.Z <= 0) continue;
+        const auto Ref = GM->Crowd.Target(*GM,I);
+        const bool bEat = Combat && Combat->CanDevourRef(Ref, Player->GetDevourPreviewPower());
+        const int32 Need = Combat ? Combat->ShredRequirementFor(Ref) : 3;
+        const FLinearColor Green(.29f,.87f,.5f), Cyan(.06f,.79f,.92f);
+        DrawRect(FLinearColor::Black, S.X-25, S.Y-1, 50, 8);
+        DrawRect(bEat ? Green : FLinearColor(.96f,.25f,.37f), S.X-24, S.Y, 48.f*M.HP/M.MaxHP, 6);
+        for (int32 K=0; K<FMath::Min(Need,M.Coats); ++K)
+            DrawRect(M.Coats >= Need ? FLinearColor(1,.67f,.12f) : Cyan, S.X-24+K*48.f/Need, S.Y+8, 48.f/Need-1, 3);
+        const TCHAR* Tag = bEat ? TEXT("Q 吞噬") : M.Shred > 0 ? TEXT("破甲") : M.Coats >= Need ? TEXT("E 绞杀") : nullptr;
+        if (Tag) DrawProjectedText(FVector2D(S.X,S.Y-12), Tag, bEat ? Green : Cyan, 10, true);
+    }
+
     for (const TWeakObjectPtr<AZMRogueEnemy>& EnemyWeak : GM->GetActiveEnemies())
     {
         AZMRogueEnemy* E = EnemyWeak.Get();
@@ -206,7 +227,7 @@ void AZMRogueHUD::DrawWorldEnemyOverlays(AZMRogueGameMode* GM, AZMPlayerCharacte
                     const FString Badge = Combat->GetReadyRecallBlobCount() == 0
                         ? TEXT("吸胶 · 先射出黏液再按 E")
                         : bWarn
-                        ? FString::Printf(TEXT("⚠ 吸胶回血 %.1fs · 按 [E] 回抽打断!"), FMath::Max(0.f, E->GetWindupRemaining()))
+                        ? FString::Printf(TEXT("[!] 吸胶回血 %.1fs · 按 [E] 回抽打断!"), FMath::Max(0.f, E->GetWindupRemaining()))
                         : TEXT("吸胶回血中 · 按 [E] 立刻回抽打断!");
                     DrawRect(bWarn ? FLinearColor(0.45f, 0.20f, 0.04f, 0.88f) : FLinearColor(0.52f, 0.07f, 0.20f, 0.88f),
                         CalloutScr.X - 148.f, CalloutScr.Y - 14.f, 296.f, 28.f);
@@ -322,6 +343,22 @@ void AZMRogueHUD::DrawHUD()
 
     AZMPlayerCharacter* Player = GM->GetSlimePlayer();
     if (!Canvas) return;
+    if (GM->bEnableArenaBoundaryWalls)
+    {
+        const double Z = static_cast<double>(GM->GetArenaFloorZ()) + 5.0;
+        const FVector C = GM->ArenaCenter;
+        const double HX = static_cast<double>(GM->ArenaHalfExtentX);
+        const double HY = static_cast<double>(GM->ArenaHalfExtentY);
+        const FVector P0(C.X - HX, C.Y - HY, Z);
+        const FVector P1(C.X + HX, C.Y - HY, Z);
+        const FVector P2(C.X + HX, C.Y + HY, Z);
+        const FVector P3(C.X - HX, C.Y + HY, Z);
+        const FLinearColor BorderCol(0.24f, 0.78f, 0.90f, 0.34f);
+        DrawGroundLine(P0, P1, BorderCol, 2.f);
+        DrawGroundLine(P1, P2, BorderCol, 2.f);
+        DrawGroundLine(P2, P3, BorderCol, 2.f);
+        DrawGroundLine(P3, P0, BorderCol, 2.f);
+    }
     DrawHazards(GM);
     DrawWorldEnemyOverlays(GM, Player);
     DrawPlayerLungeGauge(Player);

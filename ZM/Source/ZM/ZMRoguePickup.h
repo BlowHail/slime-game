@@ -26,6 +26,9 @@ public:
     /** Absorbs this pickup immediately (used by Hydro-Lunge slam radius or room-clear coin magnet). */
     void CollectImmediate(class AZMPlayerCharacter* Player, class AZMRogueGameMode* GameMode, bool bSilent = false);
 
+    /** Merges extra value into this pickup (V0.15.4 regional pickup merging to cap actor count in dense waves). */
+    void MergeValue(float ExtraValue);
+
     EZMRoguePickupKind GetPickupKind() const { return Kind; }
     float GetPickupValue() const { return Value; }
     bool IsCollected() const { return bCollected; }

@@ -8,6 +8,7 @@
 #include "SlimeCombatComponent.h"
 #include "SlimeVolumeComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "ZMCombatAudioSubsystem.h"
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
 
@@ -70,6 +71,18 @@ void AZMRoguePickup::InitPickup(EZMRoguePickupKind InKind, float InValue, const 
     }
 }
 
+void AZMRoguePickup::MergeValue(float ExtraValue)
+{
+    if (bCollected || ExtraValue <= 0.f) return;
+    Value += ExtraValue;
+    RadiusCm = FMath::Min(28.f, RadiusCm + 1.2f);
+    if (VisualMesh && Kind == EZMRoguePickupKind::Coin)
+    {
+        const float S = (RadiusCm * 2.f) / 100.f;
+        VisualMesh->SetWorldScale3D(FVector(S, S * 0.28f, S));
+    }
+}
+
 void AZMRoguePickup::CollectImmediate(AZMPlayerCharacter* Player, AZMRogueGameMode* GameMode, bool bSilent)
 {
     if (bCollected || !IsValid(Player)) return;
@@ -78,6 +91,7 @@ void AZMRoguePickup::CollectImmediate(AZMPlayerCharacter* Player, AZMRogueGameMo
     if (Kind == EZMRoguePickupKind::Coin)
     {
         const int32 GoldGain = FMath::Max(1, FMath::RoundToInt(Value));
+        if (!bSilent) UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::PickupCoin, 1.0f, 0.85f);
         if (GameMode)
         {
             GameMode->AddGold(GoldGain, GetActorLocation() + FVector(0.0, 0.0, 32.0), !bSilent);
@@ -85,6 +99,7 @@ void AZMRoguePickup::CollectImmediate(AZMPlayerCharacter* Player, AZMRogueGameMo
     }
     else
     {
+        if (!bSilent) UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::PickupCore, 1.0f, 0.90f);
         if (USlimeCombatComponent* Combat = Player->GetCombatSystem())
         {
             const float Before = Combat->GetNutrition();

@@ -74,6 +74,9 @@ public:
     UFUNCTION(BlueprintPure, Category="Rogue|Enemy")
     float GetBurnRemaining() const { return BurnRemaining; }
 
+    /** V0.20.4 Per-enemy Ink Detonator cooldown timestamp (O(1), never cleared by crowd cap). */
+    float InkDetonateReadyTime = 0.f;
+
     UFUNCTION(BlueprintPure, Category="Rogue|Enemy")
     int32 GetCoatCount() const { return ActiveCoatCount; }
 
@@ -126,11 +129,50 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
     TObjectPtr<UStaticMeshComponent> CoreEyeMesh;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
+    TObjectPtr<UStaticMeshComponent> AccentLeftMesh;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
+    TObjectPtr<UStaticMeshComponent> AccentRightMesh;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
+    TObjectPtr<UStaticMeshComponent> CrownOrShieldMesh;
+
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> BodyMID;
 
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> EyeMID;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> AccentMID;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> CrownMID;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshCrawler;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshPrism;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshFang;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshDragonScale;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshObsidian;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> MeshDrakeRib;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UStaticMesh> FallbackCylinder;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Enemy|Meshes")
+    TObjectPtr<UMaterialInterface> SharedBaseMaterial;
 
 private:
     EZMRogueEnemyType EnemyType = EZMRogueEnemyType::Crawler;
@@ -158,6 +200,9 @@ private:
     float BurnDps = 0.f;
     float BurnTickAccum = 0.f;
     float HitFlashRemaining = 0.f;
+    float VisualAnimTime = 0.f;
+    FVector BaseMeshScale = FVector::OneVector;
+    float BaseBodyZ = -4.f;
 
     // V8.0 point-blank split-shot attenuation
     float SplitHitWindowRemaining = 0.f;

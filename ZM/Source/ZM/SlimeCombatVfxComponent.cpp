@@ -2,12 +2,27 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Rendering/Texture2DResource.h"
 #include "UObject/ConstructorHelpers.h"
+#include <atomic>
+
+struct USlimeCombatVfxComponent::FTurfUpload
+{
+    FTurfUpload(int32 Width, int32 Height) : Region(0, 0, 0, 0, Width, Height)
+    {
+        Bytes.SetNumUninitialized(Width * Height);
+    }
+    FUpdateTextureRegion2D Region;
+    TArray<uint8> Bytes;
+    std::atomic<bool> bInFlight{false};
+};
 
 namespace
 {
@@ -45,8 +60,16 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
 
     static ConstructorHelpers::FObjectFinder<UStaticMesh> DropMesh(TEXT("/Game/ZM/Combat/SM_GelDrop.SM_GelDrop"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Skin(TEXT("/Game/ZM/Combat/M_GelDrop.M_GelDrop"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> TurfMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInk.M_SlimeTurfInk"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> SlashMat(TEXT("/Game/ZM/Combat/M_SlimeSlashArc.M_SlimeSlashArc"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> RingMat(TEXT("/Game/ZM/Combat/M_SlimeShockRing.M_SlimeShockRing"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> BoltMat(TEXT("/Game/ZM/Combat/M_SlimeArcBolt.M_SlimeArcBolt"));
     GelMesh = DropMesh.Object;
     GelMaterial = Skin.Object;
+    TurfInkMaterial = TurfMat.Object;
+    SlashArcMaterial = SlashMat.Object;
+    ShockRingMaterial = RingMat.Object;
+    ArcBoltMaterial = BoltMat.Object;
     PlaneMesh = PlaneObj.Object;
     SphereMesh = SphereObj.Object;
     CylinderMesh = CylinderObj.Object;
@@ -73,8 +96,38 @@ void USlimeCombatVfxComponent::EndPlay(const EEndPlayReason::Type Reason)
     if (IsValid(SpikeISM)) SpikeISM->DestroyComponent();
 
     if (IsValid(GelISM)) GelISM->DestroyComponent();
+    if (IsValid(AcidTrailISM)) AcidTrailISM->DestroyComponent();
+    if (IsValid(TurfPatchISM)) TurfPatchISM->DestroyComponent();
+    if (IsValid(TurfOverlayMesh)) TurfOverlayMesh->DestroyComponent();
+    if (IsValid(SlashArcISM)) SlashArcISM->DestroyComponent();
+    if (IsValid(ShockRingISM)) ShockRingISM->DestroyComponent();
+    if (IsValid(ArcBoltISM)) ArcBoltISM->DestroyComponent();
     GelISM = nullptr;
     GelMID = nullptr;
+    AcidTrailISM = nullptr;
+    AcidTrailMID = nullptr;
+    AcidTransforms.Reset();
+    TurfPatchISM = nullptr;
+    TurfPatchMID = nullptr;
+    TurfTransforms.Reset();
+    TurfOverlayMesh = nullptr;
+    TurfInkMID = nullptr;
+    TurfMaskTex = nullptr;
+    for (auto& Upload : TurfUploads) Upload.Reset();
+    TurfTexW = TurfTexH = 0;
+    bTurfOverlayActive = false;
+    SlashArcISM = nullptr;
+    SlashArcTransforms.Reset();
+    SlashArcData.Reset();
+    SlashArcs.Reset();
+    ShockRingISM = nullptr;
+    ShockRingTransforms.Reset();
+    ShockRingData.Reset();
+    ShockRings.Reset();
+    ArcBoltISM = nullptr;
+    ArcBoltMID = nullptr;
+    ArcBoltTransforms.Reset();
+    ArcBolts.Reset();
     DropletISM = nullptr;
     BlobISM = nullptr;
     ThreadISM = nullptr;
@@ -133,6 +186,332 @@ void USlimeCombatVfxComponent::EnsureComponents()
     CreatePoolISM(ThreadISM, CylinderMesh);
     CreatePoolISM(SpikeISM, ConeMesh);
     if (GelMID) CreatePoolISM(GelISM, GelMesh);
+
+    if (!AcidTrailISM && CylinderMesh && DropletMaterial)
+    {
+        AcidTrailMID = UMaterialInstanceDynamic::Create(DropletMaterial, this);
+        if (AcidTrailMID)
+        {
+            AcidTrailMID->SetVectorParameterValue(TEXT("GelColor"), FLinearColor(0.16f, 0.96f, 0.34f, 1.f));
+            AcidTrailMID->SetVectorParameterValue(TEXT("CoreGlowColor"), FLinearColor(0.68f, 1.00f, 0.30f, 1.f));
+        }
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(CylinderMesh);
+        if (AcidTrailMID) ISM->SetMaterial(0, AcidTrailMID);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAffectDistanceFieldLighting(false);
+        ISM->SetAffectDynamicIndirectLighting(false);
+        ISM->SetVisibleInRayTracing(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        AcidTrailISM = ISM;
+    }
+
+    if (!TurfPatchISM && CylinderMesh && DropletMaterial)
+    {
+        TurfPatchMID = UMaterialInstanceDynamic::Create(DropletMaterial, this);
+        if (TurfPatchMID)
+        {
+            // Electric Splatoon aqua-lime glossy slime turf distinct from amber body & red enemy telegraphs.
+            TurfPatchMID->SetVectorParameterValue(TEXT("GelColor"), FLinearColor(0.05f, 0.88f, 0.72f, 1.f));
+            TurfPatchMID->SetVectorParameterValue(TEXT("CoreGlowColor"), FLinearColor(0.42f, 1.00f, 0.78f, 1.f));
+        }
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(CylinderMesh);
+        if (TurfPatchMID) ISM->SetMaterial(0, TurfPatchMID);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAffectDistanceFieldLighting(false);
+        ISM->SetAffectDynamicIndirectLighting(false);
+        ISM->SetVisibleInRayTracing(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        TurfPatchISM = ISM;
+    }
+
+    if (!TurfOverlayMesh && PlaneMesh && TurfInkMaterial)
+    {
+        TurfInkMID = UMaterialInstanceDynamic::Create(TurfInkMaterial, this);
+        UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(Owner);
+        MeshComp->SetStaticMesh(PlaneMesh);
+        if (TurfInkMID) MeshComp->SetMaterial(0, TurfInkMID);
+        MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        MeshComp->SetGenerateOverlapEvents(false);
+        MeshComp->SetCanEverAffectNavigation(false);
+        MeshComp->SetCastShadow(false);
+        MeshComp->SetAffectDistanceFieldLighting(false);
+        MeshComp->SetAffectDynamicIndirectLighting(false);
+        MeshComp->SetVisibleInRayTracing(false);
+        MeshComp->SetAbsolute(true, true, true);
+        MeshComp->SetVisibility(false);
+        MeshComp->SetupAttachment(Owner->GetRootComponent());
+        MeshComp->RegisterComponent();
+        TurfOverlayMesh = MeshComp;
+    }
+
+    if (!SlashArcISM && PlaneMesh && SlashArcMaterial)
+    {
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(PlaneMesh);
+        ISM->SetMaterial(0, SlashArcMaterial);
+        ISM->SetNumCustomDataFloats(6);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAffectDistanceFieldLighting(false);
+        ISM->SetAffectDynamicIndirectLighting(false);
+        ISM->SetVisibleInRayTracing(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        SlashArcISM = ISM;
+    }
+
+    if (!ShockRingISM && PlaneMesh && ShockRingMaterial)
+    {
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(PlaneMesh);
+        ISM->SetMaterial(0, ShockRingMaterial);
+        ISM->SetNumCustomDataFloats(4);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAffectDistanceFieldLighting(false);
+        ISM->SetAffectDynamicIndirectLighting(false);
+        ISM->SetVisibleInRayTracing(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        ShockRingISM = ISM;
+    }
+
+    if (!ArcBoltISM && CylinderMesh && (ArcBoltMaterial || DropletMaterial))
+    {
+        UMaterialInterface* BoltMatToUse = ArcBoltMaterial ? ArcBoltMaterial.Get() : DropletMaterial.Get();
+        ArcBoltMID = UMaterialInstanceDynamic::Create(BoltMatToUse, this);
+        if (ArcBoltMID && !ArcBoltMaterial)
+        {
+            ArcBoltMID->SetVectorParameterValue(TEXT("GelColor"), FLinearColor(0.28f, 0.85f, 1.00f, 1.f));
+            ArcBoltMID->SetVectorParameterValue(TEXT("CoreGlowColor"), FLinearColor(0.82f, 0.96f, 1.00f, 1.f));
+        }
+        UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
+        ISM->SetStaticMesh(CylinderMesh);
+        if (ArcBoltMID) ISM->SetMaterial(0, ArcBoltMID);
+        ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        ISM->SetGenerateOverlapEvents(false);
+        ISM->SetCanEverAffectNavigation(false);
+        ISM->SetCastShadow(false);
+        ISM->SetAffectDistanceFieldLighting(false);
+        ISM->SetAffectDynamicIndirectLighting(false);
+        ISM->SetVisibleInRayTracing(false);
+        ISM->SetAbsolute(true, true, true);
+        ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->RegisterComponent();
+        ArcBoltISM = ISM;
+    }
+}
+
+int32 USlimeCombatVfxComponent::GetAcidTrailInstanceCount() const
+{
+    return IsValid(AcidTrailISM) ? AcidTrailISM->GetInstanceCount() : 0;
+}
+
+int32 USlimeCombatVfxComponent::GetTurfInstanceCount() const
+{
+    if (bTurfOverlayActive && IsValid(TurfOverlayMesh)) return 1;
+    return IsValid(TurfPatchISM) ? TurfPatchISM->GetInstanceCount() : 0;
+}
+
+bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm,
+    float FloorZ, int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive)
+{
+    EnsureComponents();
+    if (!IsValid(TurfOverlayMesh) || !TurfInkMID || TexW <= 0 || TexH <= 0 || MaskBytes.Num() != TexW * TexH)
+    {
+        return false;
+    }
+
+    if (!bAnyActive)
+    {
+        bTurfOverlayActive = false;
+        if (TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(false);
+        return true;
+    }
+
+    if (!TurfMaskTex || TurfTexW != TexW || TurfTexH != TexH)
+    {
+        TurfMaskTex = UTexture2D::CreateTransient(TexW, TexH, PF_G8);
+        if (!TurfMaskTex) return false;
+        TurfMaskTex->NeverStream = true;
+        TurfMaskTex->SRGB = false;
+        TurfMaskTex->Filter = TF_Bilinear;
+        TurfMaskTex->AddressX = TA_Clamp;
+        TurfMaskTex->AddressY = TA_Clamp;
+        TurfMaskTex->CompressionSettings = TC_Grayscale;
+        TurfMaskTex->UpdateResource();
+        TurfInkMID->SetTextureParameterValue(TEXT("InkMaskTex"), TurfMaskTex);
+        TurfTexW = TexW;
+        TurfTexH = TexH;
+        for (auto& Upload : TurfUploads)
+        {
+            Upload = MakeShared<FTurfUpload, ESPMode::ThreadSafe>(TexW, TexH);
+        }
+        TurfUploadSlot = 0;
+    }
+
+    if (!TurfMaskTex->GetResource() || !TurfMaskTex->GetResource()->GetTexture2DResource()) return false;
+    // Only the game thread acquires a slot. Cleanup can run after resize or EndPlay.
+    int32 Tried = 0;
+    while (TurfUploads[TurfUploadSlot]->bInFlight.load(std::memory_order_acquire))
+    {
+        if (++Tried == TurfUploadRingSize) return false;
+        TurfUploadSlot = (TurfUploadSlot + 1) % TurfUploadRingSize;
+    }
+    const auto Upload = TurfUploads[TurfUploadSlot];
+    TurfUploadSlot = (TurfUploadSlot + 1) % TurfUploadRingSize;
+    FMemory::Memcpy(Upload->Bytes.GetData(), MaskBytes.GetData(), MaskBytes.Num());
+    Upload->bInFlight.store(true, std::memory_order_release);
+    TurfMaskTex->UpdateTextureRegions(0, 1, &Upload->Region, TexW, 1, Upload->Bytes.GetData(),
+        [Upload](uint8*, const FUpdateTextureRegion2D*)
+        {
+            Upload->bInFlight.store(false, std::memory_order_release);
+        });
+    bTurfOverlayActive = true;
+
+    const FVector Center(
+        GridOrigin.X + static_cast<double>(WorldWidthCm) * 0.5,
+        GridOrigin.Y + static_cast<double>(WorldHeightCm) * 0.5,
+        static_cast<double>(FloorZ) + 1.8);
+    // Engine BasicShapes/Plane is 100x100 cm with UV.x along +X and UV.y along +Y.
+    TurfOverlayMesh->SetWorldLocationAndRotation(Center, FRotator::ZeroRotator);
+    TurfOverlayMesh->SetWorldScale3D(FVector(WorldWidthCm / 100.f, WorldHeightCm / 100.f, 1.f));
+    if (!TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(true);
+    if (IsValid(TurfPatchISM) && TurfPatchISM->GetInstanceCount() > 0) TurfPatchISM->ClearInstances();
+    return true;
+}
+
+void USlimeCombatVfxComponent::UpdateTurfVisuals(const TArray<FSlimeVisualTurfPatch>& InPatches)
+{
+    // Legacy cylinder-disc fallback only used if TurfOverlayMesh failed to initialize.
+    if (IsValid(TurfOverlayMesh)) return;
+    EnsureComponents();
+    if (!IsValid(TurfPatchISM)) return;
+
+    TurfTransforms.Reset(InPatches.Num());
+    for (int32 I = 0; I < InPatches.Num(); ++I)
+    {
+        const FSlimeVisualTurfPatch& P = InPatches[I];
+        const float Alpha = FMath::Clamp(P.Alpha, 0.08f, 1.f);
+        const float SmoothFade = FMath::SmoothStep(0.f, 0.28f, Alpha);
+        const float DiamScale = (P.RadiusCm * 2.18f * (0.62f + 0.38f * SmoothFade)) / 100.f;
+        const float SquashX = DiamScale * (0.94f + 0.14f * FMath::Abs(FMath::Sin(P.YawDeg * 0.01745f)));
+        const float SquashY = DiamScale * (0.94f + 0.14f * FMath::Abs(FMath::Cos(P.YawDeg * 0.01745f)));
+        const float HeightScale = 0.028f * (0.45f + 0.55f * SmoothFade);
+        const double ZLift = 1.6 + static_cast<double>(I % 7) * 0.14;
+        const FQuat Rot(FVector::UpVector, FMath::DegreesToRadians(P.YawDeg));
+        TurfTransforms.Emplace(Rot, P.Location + FVector(0.0, 0.0, ZLift), FVector(SquashX, SquashY, HeightScale));
+    }
+    SubmitInstances(TurfPatchISM, TurfTransforms);
+}
+
+void USlimeCombatVfxComponent::SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
+    const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign)
+{
+    EnsureComponents();
+    SyncFluidColors(GelColor, CoreGlowColor);
+    const FVector Dir = Direction.GetSafeNormal2D();
+    if (Dir.IsNearlyZero()) return;
+
+    // V0.20.2 True sweeping HLSL liquid crescent arc (or 360-degree serrated Chomp ring when SweepSign == 0)!
+    if (IsValid(SlashArcISM))
+    {
+        if (SlashArcs.Num() >= 18) SlashArcs.RemoveAt(0);
+        FSlashArcVfx S;
+        S.Origin = Origin + FVector(0.0, 0.0, 32.0);
+        S.Direction = Dir;
+        S.RadiusCm = RadiusCm;
+        S.HalfAngleRad = FMath::DegreesToRadians(FMath::Clamp(HalfAngleDeg, 25.f, 180.f));
+        S.SweepSign = SweepSign;
+        S.Color = FLinearColor::LerpUsingHSV(GelColor, CoreGlowColor, 0.42f);
+        S.Age = 0.f;
+        S.Lifetime = FMath::Abs(SweepSign) < 0.25f ? 0.26f : 0.18f;
+        SlashArcs.Add(S);
+    }
+    if (FMath::Abs(SweepSign) < 0.25f)
+    {
+        SpawnShockRing(Origin, RadiusCm * 1.05f, CoreGlowColor, 0.28f);
+    }
+    SpawnImpactSplash(Origin + Dir * (RadiusCm * 0.42), Dir, RadiusCm * 0.78f, 8, FMath::Abs(SweepSign) < 0.25f, GelColor, CoreGlowColor);
+}
+
+void USlimeCombatVfxComponent::SpawnShockRing(const FVector& Center, float RadiusCm, const FLinearColor& Color, float DurationSeconds)
+{
+    EnsureComponents();
+    if (!IsValid(ShockRingISM) || RadiusCm <= 10.f) return;
+    if (ShockRings.Num() >= 24) ShockRings.RemoveAt(0);
+    FShockRingVfx R;
+    R.Center = Center + FVector(0.0, 0.0, 12.0);
+    R.RadiusCm = RadiusCm;
+    R.Color = Color;
+    R.Age = 0.f;
+    R.Lifetime = FMath::Max(0.12f, DurationSeconds);
+    ShockRings.Add(R);
+}
+
+void USlimeCombatVfxComponent::SpawnArcBolt(const FVector& Start, const FVector& End, float DurationSeconds)
+{
+    EnsureComponents();
+    if (!IsValid(ArcBoltISM)) return;
+    if (FVector::DistSquared(Start, End) < 64.0) return;
+    if (ArcBolts.Num() >= 36)
+    {
+        ArcBolts.RemoveAt(0);
+    }
+    FArcBoltVfx B;
+    B.Start = Start + FVector(0.0, 0.0, 32.0);
+    B.End = End + FVector(0.0, 0.0, 32.0);
+    B.Age = 0.f;
+    B.Lifetime = FMath::Max(0.08f, DurationSeconds);
+    B.Seed = Rng.FRandRange(0.f, 6.28f);
+    ArcBolts.Add(B);
+}
+
+int32 USlimeCombatVfxComponent::GetArcBoltInstanceCount() const
+{
+    return IsValid(ArcBoltISM) ? ArcBoltISM->GetInstanceCount() : 0;
+}
+
+void USlimeCombatVfxComponent::UpdateAcidTrailVisuals(const TArray<FSlimeVisualAcidSegment>& InSegments)
+{
+    EnsureComponents();
+    if (!IsValid(AcidTrailISM)) return;
+
+    AcidTransforms.Reset(InSegments.Num() * 2);
+    for (const FSlimeVisualAcidSegment& Seg : InSegments)
+    {
+        const float Alpha = FMath::Clamp(Seg.Alpha, 0.05f, 1.f);
+        const FVector Delta = Seg.End - Seg.Start;
+        const float Len = FMath::Max(24.f, static_cast<float>(Delta.Size2D()));
+        const FVector Dir = Delta.IsNearlyZero() ? FVector::ForwardVector : Delta.GetSafeNormal2D();
+        const FVector Mid = (Seg.Start + Seg.End) * 0.5 + FVector(0.0, 0.0, 2.5);
+        const FQuat Rot = Dir.ToOrientationQuat();
+        const float WidthScale = (Seg.RadiusCm * 1.45f * (0.55f + 0.45f * Alpha)) / 100.f;
+        const float LengthScale = (Len + Seg.RadiusCm * 0.85f) / 100.f;
+        const float HeightScale = (0.042f * Alpha);
+
+        // Smooth flattened elliptical acid pool strip hugging the arena floor
+        AcidTransforms.Emplace(Rot, Mid, FVector(LengthScale, WidthScale, HeightScale));
+    }
+    SubmitInstances(AcidTrailISM, AcidTransforms);
 }
 
 void USlimeCombatVfxComponent::SyncFluidColors(const FLinearColor& GelColor, const FLinearColor& CoreGlowColor)
@@ -406,6 +785,115 @@ void USlimeCombatVfxComponent::TickComponent(float Dt, ELevelTick TickType, FAct
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
     UpdateDroplets(SafeDt);
     UpdateSpikes(SafeDt);
+    UpdateArcBolts(SafeDt);
+    UpdateSlashArcs(SafeDt);
+    UpdateShockRings(SafeDt);
+}
+
+void USlimeCombatVfxComponent::UpdateSlashArcs(float Dt)
+{
+    if (!IsValid(SlashArcISM)) return;
+    if (SlashArcs.IsEmpty())
+    {
+        if (SlashArcISM->GetInstanceCount() > 0) SlashArcISM->ClearInstances();
+        return;
+    }
+
+    SlashArcTransforms.Reset(SlashArcs.Num());
+    SlashArcData.Reset(SlashArcs.Num() * 6);
+    for (int32 I = SlashArcs.Num() - 1; I >= 0; --I)
+    {
+        FSlashArcVfx& S = SlashArcs[I];
+        S.Age += Dt;
+        if (S.Age >= S.Lifetime)
+        {
+            SlashArcs.RemoveAtSwap(I);
+            continue;
+        }
+        const float AgeNorm = FMath::Clamp(S.Age / S.Lifetime, 0.f, 1.f);
+        const float DiamScale = (S.RadiusCm * 2.15f) / 100.f;
+        const FQuat Rot(FVector::UpVector, FMath::DegreesToRadians(S.Direction.Rotation().Yaw));
+        SlashArcTransforms.Emplace(Rot, S.Origin, FVector(DiamScale, DiamScale, 1.f));
+        SlashArcData.Add(AgeNorm);
+        SlashArcData.Add(S.HalfAngleRad);
+        SlashArcData.Add(S.SweepSign);
+        SlashArcData.Add(S.Color.R);
+        SlashArcData.Add(S.Color.G);
+        SlashArcData.Add(S.Color.B);
+    }
+    SubmitInstances(SlashArcISM, SlashArcTransforms, SlashArcData);
+}
+
+void USlimeCombatVfxComponent::UpdateShockRings(float Dt)
+{
+    if (!IsValid(ShockRingISM)) return;
+    if (ShockRings.IsEmpty())
+    {
+        if (ShockRingISM->GetInstanceCount() > 0) ShockRingISM->ClearInstances();
+        return;
+    }
+
+    ShockRingTransforms.Reset(ShockRings.Num());
+    ShockRingData.Reset(ShockRings.Num() * 4);
+    for (int32 I = ShockRings.Num() - 1; I >= 0; --I)
+    {
+        FShockRingVfx& R = ShockRings[I];
+        R.Age += Dt;
+        if (R.Age >= R.Lifetime)
+        {
+            ShockRings.RemoveAtSwap(I);
+            continue;
+        }
+        const float AgeNorm = FMath::Clamp(R.Age / R.Lifetime, 0.f, 1.f);
+        const float DiamScale = (R.RadiusCm * 2.10f) / 100.f;
+        ShockRingTransforms.Emplace(FQuat::Identity, R.Center, FVector(DiamScale, DiamScale, 1.f));
+        ShockRingData.Add(AgeNorm);
+        ShockRingData.Add(R.Color.R);
+        ShockRingData.Add(R.Color.G);
+        ShockRingData.Add(R.Color.B);
+    }
+    SubmitInstances(ShockRingISM, ShockRingTransforms, ShockRingData);
+}
+
+void USlimeCombatVfxComponent::UpdateArcBolts(float Dt)
+{
+    if (!IsValid(ArcBoltISM)) return;
+    if (ArcBolts.IsEmpty())
+    {
+        if (ArcBoltISM->GetInstanceCount() > 0) ArcBoltISM->ClearInstances();
+        return;
+    }
+
+    ArcBoltTransforms.Reset(ArcBolts.Num() * 3);
+    for (int32 I = ArcBolts.Num() - 1; I >= 0; --I)
+    {
+        FArcBoltVfx& B = ArcBolts[I];
+        B.Age += Dt;
+        if (B.Age >= B.Lifetime)
+        {
+            ArcBolts.RemoveAtSwap(I);
+            continue;
+        }
+        const float Fade = FMath::Clamp(1.f - B.Age / B.Lifetime, 0.1f, 1.f);
+        const FVector Delta = B.End - B.Start;
+        const FVector Right = FVector::CrossProduct(Delta.GetSafeNormal(), FVector::UpVector).GetSafeNormal();
+        const float Jitter = 22.f * Fade;
+        const FVector P0 = B.Start;
+        const FVector P1 = FMath::Lerp(B.Start, B.End, 0.34) + Right * (FMath::Sin(B.Seed + B.Age * 55.f) * Jitter) + FVector(0.0, 0.0, 8.0);
+        const FVector P2 = FMath::Lerp(B.Start, B.End, 0.67) - Right * (FMath::Cos(B.Seed * 1.7f + B.Age * 48.f) * Jitter) + FVector(0.0, 0.0, 4.0);
+        const FVector P3 = B.End;
+        const FVector Pts[4] = { P0, P1, P2, P3 };
+        const float Thick = (5.5f * Fade) / 100.f;
+        for (int32 K = 0; K < 3; ++K)
+        {
+            const FVector Seg = Pts[K + 1] - Pts[K];
+            const float Len = static_cast<float>(Seg.Size());
+            if (Len < 2.f) continue;
+            const FQuat Rot = FRotationMatrix::MakeFromZ(Seg / Len).ToQuat();
+            ArcBoltTransforms.Emplace(Rot, (Pts[K] + Pts[K + 1]) * 0.5, FVector(Thick, Thick, Len / 100.f));
+        }
+    }
+    SubmitInstances(ArcBoltISM, ArcBoltTransforms);
 }
 
 void USlimeCombatVfxComponent::UpdateSpikes(float Dt)

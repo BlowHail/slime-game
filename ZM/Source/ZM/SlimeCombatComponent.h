@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "SlimeBuildStats.h"
+#include "ZMCombatTarget.h"
 #include "SlimeCombatComponent.generated.h"
 
 class USlimeCombatVfxComponent;
@@ -13,6 +14,16 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSlimeRecallStarted, int32, ReadyB
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSlimeRecallCompleted, int32, RecalledBlobs, float, TotalRecallDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSlimeEnemyDevoured, AActor*, DevouredActor, float, VolumeGained);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_SixParams(FOnSlimeDamageDealt, AActor*, Target, FVector, HitLocation, float, AppliedDamage, bool, bIsCrit, bool, bIsRecall, bool, bTriggeredShred);
+
+/** V0.17.0 CPU-recorded slide acid segment (zero particles, zero recallable blobs, exact 1.5s lifetime). */
+struct FSlimeAcidSegment
+{
+    FVector Start = FVector::ZeroVector;
+    FVector End = FVector::ZeroVector;
+    float RadiusCm = 78.f;
+    float Age = 0.f;
+    float Lifetime = 1.5f;
+};
 
 /**
  * Plan A ("Agile Mass-Cast & Violent Recall") fluid combat engine for AZMPlayerCharacter.
@@ -134,13 +145,21 @@ public:
     UFUNCTION(BlueprintCallable, Category="Slime|Combat")
     bool ExecutePuddleBreakSpike(const FVector& AimDir);
 
-    /** Apply contact damage once per enemy during a slide. */
+    /** Apply contact damage once per enemy during a slide, and record V0.17.0 CPU acid trail / sharp-turn blades. */
     void TickPuddleCombat(const FVector& SlideDir, bool bResetHitList);
+
+    /** Finalizes V0.17.0 slide acid trail and triggers Wave Cutter exit blades if equipped. */
+    void OnPuddleSlideEnded(const FVector& SlideDir);
+
+    /** Returns active CPU acid trail segments for subtle floor rendering (exact match with damage lifetime). */
+    const TArray<FSlimeAcidSegment>& GetAcidSegments() const { return AcidSegments; }
 
     /** Shared by the execute prompt and the actual slam, including target immunity. */
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     bool CanDevourTarget(AActor* Target, float ChargePower) const;
 
+    bool CanDevourRef(FZMCombatTarget Target, float ChargePower) const;
+    int32 ShredRequirementFor(FZMCombatTarget Target) const;
     bool HasRecallInFlight() const;
 
     /** Sliding through a coated enemy reduces the next recall threshold by one. */
@@ -190,9 +209,92 @@ public:
     /** True if WorldPos overlaps any grounded (unattached, non-recalling) slime blob for enemy ground-slow. */
     bool IsOverlappingGroundBlob(const FVector& WorldPos, float ExtraRadiusCm) const;
 
+    // --- V0.20.0 Splatoon-Style Spatial Slime Turf Grid (O(1) query) ---
+    UFUNCTION(BlueprintCallable, Category="Slime|Turf")
+    void PaintTurfCircle(const FVector& WorldPos, float RadiusCm, float DurationSec = 8.0f);
+
+    void PaintTurfSegment(const FVector& Start, const FVector& End, float RadiusCm, float DurationSec = 8.0f);
+
+    UFUNCTION(BlueprintPure, Category="Slime|Turf")
+    float QueryTurfAlphaAt(const FVector& WorldPos) const;
+
+    /** Enemy speed multiplier on Slime Turf (0.65x for regular enemies, 0.82x for Bosses). */
+    float GetTurfSlowMultiplierAt(const FVector& WorldPos, bool bIsBoss = false) const;
+
+    /** Enemy incoming damage multiplier on Slime Turf (1.25x vulnerability). */
+    float GetTurfDamageTakenMultiplierAt(const FVector& WorldPos) const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Turf")
+    bool IsPlayerOnTurf() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Turf")
+    int32 GetActiveTurfCellCount() const { return ActiveTurfCellCount; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    bool IsInkReserveMode() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetInkSpentMass() const { return InkSpentMass; }
+
+    /** V0.20.0.1 Normalized usable Ink reserve (0.0 = at floor 0.35, 1.0 = full). */
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetInkReservePercent() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    bool IsInkRegenerating() const;
+
+    /** V0.20.0.1 MawDevour Frenzy stacks (0..5; +12% atk speed, +6% move speed, +10% range per stack). */
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetDevourFrenzyStacks() const { return DevourFrenzyStacks; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    float GetDevourFrenzyRemaining() const { return DevourFrenzyRemaining; }
+
+    float GetFrenzyMoveSpeedMultiplier() const { return 1.0f + 0.06f * static_cast<float>(DevourFrenzyStacks); }
+    float GetFrenzyAttackSpeedMultiplier() const { return 1.0f + 0.12f * static_cast<float>(DevourFrenzyStacks); }
+    float GetFrenzyRangeMultiplier() const { return 1.0f + 0.10f * static_cast<float>(DevourFrenzyStacks); }
+
+    /** V0.20.1 Hunting Frenzy stacks (0..5 from item_frenzy_kill) & proc telemetry. */
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetHuntFrenzyStacks() const { return HuntFrenzyStacks; }
+
+    float GetHuntFrenzyMoveSpeedMultiplier() const
+    {
+        return 1.0f + FMath::Min(0.45f, 0.04f * static_cast<float>(HuntFrenzyStacks * BuildStats.FrenzyKillStacks));
+    }
+
+    float GetHuntFrenzyAttackSpeedMultiplier() const
+    {
+        return 1.0f + FMath::Min(0.80f, 0.06f * static_cast<float>(HuntFrenzyStacks * BuildStats.FrenzyKillStacks));
+    }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetTotalProcTriggerCount() const { return TotalProcTriggerCount; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetTotalKillProcsDispatched() const { return TotalKillProcsDispatched; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetTotalInkDetonations() const { return TotalInkDetonations; }
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    int32 GetDerivedProjectileCount() const;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    static bool TestDerivedBudget();
+#endif
+
+    UFUNCTION(BlueprintPure, Category="Slime|Combat")
+    ESlimeAttackForm GetAttackForm() const { return BuildStats.AttackForm; }
+
+    UFUNCTION(BlueprintCallable, Category="Slime|Combat")
+    void SetAttackForm(ESlimeAttackForm NewForm);
+
+    void ClearTurfGrid();
+
     // --- Queries ---
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     int32 GetActiveBlobCount() const { return FieldBlobs.Num(); }
+    int32 GetFlyingShotCount() const { return Projectiles.Num(); }
 
     UFUNCTION(BlueprintPure, Category="Slime|Combat")
     int32 GetReadyRecallBlobCount() const;
@@ -246,11 +348,44 @@ private:
         float TraveledCm = 0.f;
         float MaxRangeCm = 460.f;
         int32 BouncesLeft = 0;
+        int32 PierceLeft = 0;
+        int32 WallBouncesLeft = 0;
+        uint32 VolleyId = 0;
+        uint32 ProcMask = 0;
+        float ProcCoeff = 1.0f;
+        int32 ProcDepth = 0;
         bool bIsHeavy = false;
         bool bIsSplit = false;
+        bool bIsSecondaryShard = false;
+        bool bIsInkShot = false;
         bool bHasPickaxe = false;
         bool bTetherAlive = true;
-        TSet<TWeakObjectPtr<AActor>> HitActors;
+        float NextInkDripDist = 110.f;
+        TSet<FZMCombatTarget> HitActors;
+    };
+
+    struct FTurfCell
+    {
+        float Remaining = 0.f;
+        float MaxDuration = 8.f;
+    };
+
+    static constexpr int32 TurfGridCols = 48;
+    static constexpr int32 TurfGridRows = 36;
+    static constexpr float TurfCellSizeCm = 48.f;
+    static constexpr int32 TurfTexWidth = 192;
+    static constexpr int32 TurfTexHeight = 144;
+    static constexpr float InkReserveFloorVolume = 0.35f;
+    static constexpr int32 MaxDerivedProjectilesActive = 48;
+    static constexpr int32 MaxProcChainDepth = 2;
+
+    struct FSlimeKillExplosion
+    {
+        FVector Center = FVector::ZeroVector;
+        FZMCombatTarget SourceTarget;
+        float RadiusCm = 180.f;
+        float Damage = 20.f;
+        uint32 VolleyId = 0;
     };
 
     struct FSlimeFieldBlob
@@ -258,7 +393,7 @@ private:
         FVector Pos = FVector::ZeroVector;
         FVector Vel = FVector::ZeroVector;
         FVector AttachLocalOffset = FVector::ZeroVector;
-        TWeakObjectPtr<AActor> AttachedTarget;
+        FZMCombatTarget AttachedTarget;
         float RadiusCm = 22.f;
         float Mass = 0.f;
         float Age = 0.f;
@@ -270,24 +405,66 @@ private:
         bool bLiftFromTarget = false;
         FVector ImpactNormal = FVector::UpVector;
         bool bHasPickaxe = false;
-        TSet<TWeakObjectPtr<AActor>> RecallHitActors;
+        TSet<FZMCombatTarget> RecallHitActors;
     };
 
     TArray<FSlimeProjectile> Projectiles;
+    TArray<FSlimeProjectile> PendingShards;
     TArray<FSlimeFieldBlob> FieldBlobs;
-    TSet<TWeakObjectPtr<AActor>> PuddleSlideHitActors;
-    TMap<TWeakObjectPtr<AActor>, int32> TargetRecallHitsThisCast;
-    TMap<TWeakObjectPtr<AActor>, int32> TargetCoatCounts;
+    TArray<FSlimeKillExplosion> PendingExplosions;
+    TArray<FSlimeAcidSegment> AcidSegments;
+    TArray<FTurfCell> TurfCells;
+    TArray<float> TurfShapeField;
+    TArray<uint8> TurfRenderBytes;
+    bool bTurfTextureDirty = false;
+    bool bTurfStampedThisFrame = false;
+    float TurfUploadAccum = 0.f;
+    FVector TurfGridOrigin = FVector::ZeroVector;
+    float TurfFloorZ = 0.f;
+    bool bTurfGridInitialized = false;
+    int32 ActiveTurfCellCount = 0;
+    float TurfDotAccum = 0.f;
+    float TurfHealAccum = 0.f;
+    float InkSpentMass = 0.f;
+    float InkRegenDelayRemaining = 0.f;
+    int32 DevourFrenzyStacks = 0;
+    float DevourFrenzyRemaining = 0.f;
+    static constexpr int32 MaxDevourFrenzyStacks = 5;
+    static constexpr float DevourFrenzyDurationSec = 5.0f;
+
+    // V0.20.1 RoR2 Proc-Chain runtime state
+    int32 HuntFrenzyStacks = 0;
+    float HuntFrenzyRemaining = 0.f;
+    float PostDashCritBuffRemaining = 0.f;
+    float WhipDefenseIcd = 0.f;
+    int32 FrameProcVfxBudget = 12;
+    int32 TotalProcTriggerCount = 0;
+    int32 TotalKillProcsDispatched = 0;
+    int32 TotalInkDetonations = 0;
+    TMap<FZMCombatTarget, float> InkDetonateNextTime;
+    TSet<uint32> ShardsTriggeredVolleys;
+    TSet<FZMCombatTarget> PuddleSlideHitActors;
+    TMap<FZMCombatTarget, int32> TargetRecallHitsThisCast;
+    TMap<FZMCombatTarget, int32> TargetCoatCounts;
 
     float CastCooldownRemaining = 0.f;
     float ComboResetRemaining = 0.f;
     int32 NextComboStep = 0;
+    uint32 VolleyCounter = 0;
     float CurrentRecallDamageAccum = 0.f;
     int32 CurrentRecallCountAccum = 0;
     bool bPickaxeOut = false;
     bool bRecallShredHitstopUsed = false;
-    TSet<TWeakObjectPtr<AActor>> PrimedThisRecall;
-    void ResolveRecallHit(FSlimeFieldBlob& Blob, AActor* Target, const FVector& Direction, const FVector& HitPos, bool bRip);
+    float AutoDevourCooldown = 0.f;
+    float DevourShockwaveCooldown = 0.f;
+    float AutoRecallTimer = 0.f;
+    float AcidTickAccum = 0.f;
+    float WaveBladeCooldown = 0.f;
+    FVector LastSlideSamplePos = FVector::ZeroVector;
+    FVector LastSlideDir = FVector::ForwardVector;
+    bool bHasSlideSample = false;
+    TSet<FZMCombatTarget> PrimedThisRecall;
+    void ResolveRecallHit(FSlimeFieldBlob& Blob, FZMCombatTarget Target, const FVector& Direction, const FVector& HitPos, bool bRip);
 
     USlimeVolumeComponent* GetVolumeComponent() const;
     USlimeCombatVfxComponent* GetVfxComponent() const;
@@ -298,12 +475,39 @@ private:
     void GetFluidColors(FLinearColor& OutGel, FLinearColor& OutCore) const;
 
     void EnforceBlobCap();
-    void SpawnFieldBlob(const FVector& WorldPos, float RadiusCm, float Mass, AActor* AttachTarget, bool bHasPickaxe, const FVector& ImpactNormal = FVector::ZeroVector);
-    void DecrementTargetCoat(AActor* Target);
-    bool IsValidCombatTarget(AActor* Actor) const;
-    float ApplyCombatDamage(AActor* Target, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
-        const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps, bool bIsSplit = false);
-    void TriggerRipNova(const FVector& Center, AActor* IgnoredActor);
+    void SpawnFieldBlob(const FVector& WorldPos, float RadiusCm, float Mass, FZMCombatTarget AttachTarget, bool bHasPickaxe, const FVector& ImpactNormal = FVector::ZeroVector);
+    void DecrementTargetCoat(FZMCombatTarget Target);
+    bool IsValidCombatTarget(FZMCombatTarget Actor) const;
+    float ApplyCombatDamage(FZMCombatTarget Target, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
+        const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps,
+        bool bIsSplit = false, float ProcCoeff = 1.0f, uint32 ProcMask = 0, int32 ProcDepth = 0);
+    void HandleProcOnHit(FZMCombatTarget Target, const FVector& HitLoc, float AppliedDamage, bool bWasRolledCrit,
+        float ProcCoeff, uint32 ProcMask, int32 ProcDepth);
+    void HandleProcOnKill(FZMCombatTarget KilledTarget, const FVector& KillLoc, uint32 ProcMask, int32 ProcDepth);
+    void HandleProcOnDevour(const FVector& DevourLoc);
+    void TriggerDashNova(const FVector& Center);
+    void TryTriggerRangedWhipDefense(const FVector& AimDir);
+    void FireForwardWhipWaves(const FVector& Dir, int32 WaveCount, float WaveDamage);
+    enum class EDerivedSpawn : uint8 { Immediate, Deferred, Paired };
+    TArrayView<FSlimeProjectile> AllocateDerivedProjectiles(int32 Count, EDerivedSpawn Mode, float Coeff,
+        uint32 Mask = 0, int32 Depth = 1);
+    void TriggerRipNova(const FVector& Center, FZMCombatTarget IgnoredActor);
+    void TriggerDevourShockwave(const FVector& Center, float DamageScale = 1.0f);
+    void SpawnSecondaryShards(const FVector& Origin, int32 ShardCount, float BaseDmg, bool bHomingDirected,
+        FZMCombatTarget IgnoredTarget, uint32 InheritProcMask = 0, float InheritProcCoeff = 0.25f,
+        int32 NextDepth = 1, int32 PierceCount = 0);
+    void FireSlideWaveBlades(const FVector& SlideDir);
+    void FireDashVolley(const FVector& AimDir);
+    bool ExecuteInkSplatterShot(const FVector& Dir, int32 Step, bool bHeavy);
+    bool ExecuteInkSiphonWhip(const FVector& Dir);
+    bool ExecuteMawWhipCleave(const FVector& Dir, int32 Step, bool bHeavy);
+    void TriggerInkSplashImpact(const FVector& ImpactLoc, float SplashDamage, FZMCombatTarget DirectTarget);
+    void TriggerDevourFrenzy();
+    void EnsureTurfGridInitialized();
+    void UpdateTurfGrid(float Dt);
+    void ProcessPendingExplosions();
+    void UpdateArchetypePassives(float Dt);
+    void UpdateAcidTrail(float Dt);
     void FireCrystalSpineBurst();
     void NotifyNearbyGroundMist(const FVector& WorldPos, float StrengthScale);
     void SyncMassAndVisuals();

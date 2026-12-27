@@ -29,6 +29,24 @@ struct FSlimeVisualThread
     float ThicknessCm = 8.f;
 };
 
+/** Single 3D ground acid trail ribbon segment submitted from CPU acid trail. */
+struct FSlimeVisualAcidSegment
+{
+    FVector Start = FVector::ZeroVector;
+    FVector End = FVector::ZeroVector;
+    float RadiusCm = 78.f;
+    float Alpha = 1.f;
+};
+
+/** V0.20.0 Single glossy 3D Splatoon-style slime turf cell instance. */
+struct FSlimeVisualTurfPatch
+{
+    FVector Location = FVector::ZeroVector;
+    float RadiusCm = 34.f;
+    float Alpha = 1.f;
+    float YawDeg = 0.f;
+};
+
 /**
  * Pure 3D volumetric fluid combat VFX pool (zero 2D ground fan planes).
  * Renders flying slime globs, grounded puddles, enemy-attached globs, returning
@@ -68,6 +86,19 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Gel")
     TObjectPtr<UMaterialInterface> GelMaterial;
 
+    /** V0.20.2 Custom HLSL VFX materials (organic ink turf, crescent slash, shock ring, glowing arc bolt). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> TurfInkMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> SlashArcMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> ShockRingMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> ArcBoltMaterial;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|VFX|Gel", meta=(ClampMin="0", ClampMax="1.4"))
     float TailStretch = 1.f;
 
@@ -101,6 +132,35 @@ public:
     /** Updates active 3D glob/puddle and elastic thread instances for the current frame. */
     void UpdateFieldVisuals(const TArray<FSlimeVisualBlob>& InBlobs, const TArray<FSlimeVisualThread>& InThreads,
         const FLinearColor& GelColor, const FLinearColor& CoreGlowColor);
+
+    /** Updates 3D glowing ground acid ribbons (replaces 2D HUD debug lines, zero particles). */
+    void UpdateAcidTrailVisuals(const TArray<FSlimeVisualAcidSegment>& InSegments);
+
+    /** V0.20.0 Updates glossy Splatoon-style ground slime turf patches (legacy fallback). */
+    void UpdateTurfVisuals(const TArray<FSlimeVisualTurfPatch>& InPatches);
+
+    /** False keeps the latest mask dirty for a retry without blocking the game thread. */
+    bool UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm, float FloorZ,
+        int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive);
+
+    UFUNCTION(BlueprintPure, Category="Slime|VFX")
+    int32 GetAcidTrailInstanceCount() const;
+
+    UFUNCTION(BlueprintPure, Category="Slime|VFX")
+    int32 GetTurfInstanceCount() const;
+
+    /** V0.20.2 Spawns a sweeping HLSL crescent slash arc (SweepSign: +1 L->R, -1 R->L, 0 = 360 Chomp). */
+    void SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
+        const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign = 1.f);
+
+    /** V0.20.2 Spawns an expanding additive HLSL liquid shockwave ring on the arena floor. */
+    void SpawnShockRing(const FVector& Center, float RadiusCm, const FLinearColor& Color, float DurationSeconds = 0.28f);
+
+    /** V0.20.1 Spawns a jagged electric corrosive arc lightning bolt between two world points. */
+    void SpawnArcBolt(const FVector& Start, const FVector& End, float DurationSeconds = 0.16f);
+
+    UFUNCTION(BlueprintPure, Category="Slime|VFX")
+    int32 GetArcBoltInstanceCount() const;
 
     /** Spawns a piercing 3D crystal fluid spear (puddle-break thrust or urchin spine burst). */
     void SpawnCrystalSpike(const FVector& Origin, const FVector& Direction, float LengthCm, float WidthCm,
@@ -144,6 +204,36 @@ private:
         float Lifetime = 0.22f;
     };
 
+    struct FArcBoltVfx
+    {
+        FVector Start = FVector::ZeroVector;
+        FVector End = FVector::ZeroVector;
+        float Age = 0.f;
+        float Lifetime = 0.16f;
+        float Seed = 0.f;
+    };
+
+    struct FSlashArcVfx
+    {
+        FVector Origin = FVector::ZeroVector;
+        FVector Direction = FVector::ForwardVector;
+        float RadiusCm = 240.f;
+        float HalfAngleRad = 1.15f;
+        float SweepSign = 1.f;
+        FLinearColor Color = FLinearColor(1.0f, 0.35f, 0.16f);
+        float Age = 0.f;
+        float Lifetime = 0.20f;
+    };
+
+    struct FShockRingVfx
+    {
+        FVector Center = FVector::ZeroVector;
+        float RadiusCm = 180.f;
+        FLinearColor Color = FLinearColor(0.25f, 0.96f, 0.72f);
+        float Age = 0.f;
+        float Lifetime = 0.28f;
+    };
+
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DropletISM;
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> BlobISM;
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> ThreadISM;
@@ -152,6 +242,43 @@ private:
 
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> GelISM;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GelMID;
+
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> AcidTrailISM;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> AcidTrailMID;
+    TArray<FTransform> AcidTransforms;
+
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> TurfPatchISM;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TurfPatchMID;
+    TArray<FTransform> TurfTransforms;
+
+    // V0.20.2 Single-drawcall organic HLSL Splatoon Ink Overlay Plane + dynamic G8 texture
+    // Each in-flight upload owns both the region and bytes through RHI cleanup.
+    static constexpr int32 TurfUploadRingSize = 4;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> TurfOverlayMesh;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TurfInkMID;
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> TurfMaskTex;
+    struct FTurfUpload;
+    TSharedPtr<FTurfUpload, ESPMode::ThreadSafe> TurfUploads[TurfUploadRingSize];
+    int32 TurfUploadSlot = 0;
+    int32 TurfTexW = 0;
+    int32 TurfTexH = 0;
+    bool bTurfOverlayActive = false;
+
+    // V0.20.2 HLSL Crescent Slash Arcs & Expanding Shockwave Rings
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> SlashArcISM;
+    TArray<FTransform> SlashArcTransforms;
+    TArray<float> SlashArcData;
+    TArray<FSlashArcVfx> SlashArcs;
+
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> ShockRingISM;
+    TArray<FTransform> ShockRingTransforms;
+    TArray<float> ShockRingData;
+    TArray<FShockRingVfx> ShockRings;
+
+    UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> ArcBoltISM;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> ArcBoltMID;
+    TArray<FTransform> ArcBoltTransforms;
+    TArray<FArcBoltVfx> ArcBolts;
 
     FVector ViewOrigin = FVector::ZeroVector;
     bool bFullDetail = false;
@@ -172,4 +299,7 @@ private:
     void EnsureComponents();
     void UpdateDroplets(float Dt);
     void UpdateSpikes(float Dt);
+    void UpdateArcBolts(float Dt);
+    void UpdateSlashArcs(float Dt);
+    void UpdateShockRings(float Dt);
 };

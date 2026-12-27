@@ -75,6 +75,9 @@ private:
     bool bFreeLook = false;
     bool bAttackHeldFromAction = false;
     bool bLungeHeldFromKey = false;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    bool bLabToggleHeld = false;
+#endif
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
 

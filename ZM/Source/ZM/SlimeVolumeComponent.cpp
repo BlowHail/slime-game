@@ -1,5 +1,9 @@
 #include "SlimeVolumeComponent.h"
 #include "ZMPlayerCharacter.h"
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+#include "Engine/World.h"
+#include "ZMRogueGameMode.h"
+#endif
 #include "Components/CapsuleComponent.h"
 #include "SlimeFieldBlur.h"
 #include "NiagaraComponent.h"
@@ -548,6 +552,11 @@ void USlimeVolumeComponent::DrawDebugPanel(AHUD* HUD, UCanvas* Canvas)
     auto* Character = Cast<ACharacter>(GetOwner());
     if (!bShowDebugPanel || !HUD || !GEngine || !Character || !Character->IsLocallyControlled()
         || HUD->GetOwningPlayerController() != Character->GetController() || !Capacity) return;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // Both panels use the upper right. Leave the user's fluid debug preference intact.
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && (GM->Lab.bOpen || GM->Lab.bActive))
+        return;
+#endif
     int32 Width=0, Height=0;
     HUD->GetOwningPlayerController()->GetViewportSize(Width,Height);
     if (Width <= 0 || Height <= 0) return;

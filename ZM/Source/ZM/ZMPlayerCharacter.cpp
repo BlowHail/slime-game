@@ -16,6 +16,7 @@
 #include "SlimeCombatVfxComponent.h"
 #include "SlimePassage.h"
 #include "SlimeVolumeComponent.h"
+#include "ZMCombatAudioSubsystem.h"
 #include "ZMInteractionSamplerComponent.h"
 #include "ZMRogueGameMode.h"
 
@@ -92,14 +93,17 @@ void AZMPlayerCharacter::BeginPlay()
         CameraBoom->bEnableCameraLag = false;
         bUseMovementFraming = false;
         ArenaBaseSpeed = GetCharacterMovement()->MaxWalkSpeed;
-        // A tap travels 294 cm (about 60% of the initial light shot range).
-        PuddleDurationSeconds = 0.28f;
+        // V0.20.0 Hades-style E-Dash: crisp 0.22s invulnerable burst (~246 cm), 2 charges, 0.14s cadence.
+        PuddleDurationSeconds = 0.22f;
         PuddleInvulnerableSeconds = PuddleDurationSeconds;
-        PuddleCooldownSeconds = 0.45f;
-        PuddleSlideSpeed = 1050.f;
-        PuddleHoldSlideSpeed = 810.f;
-        PuddleSteeringRateDeg = 270.f;
-        PuddleHoldSteeringRateDeg = 490.f;
+        PuddleCooldownSeconds = 0.14f;
+        PuddleSlideSpeed = 1120.f;
+        PuddleHoldSlideSpeed = 1120.f;
+        PuddleSteeringRateDeg = 320.f;
+        PuddleHoldSteeringRateDeg = 320.f;
+        DashRechargeSeconds = 0.62f;
+        DashCharges = GetMaxDashCharges();
+        DashRechargeElapsed = 0.f;
     }
     SetFreeCamera(false);
     CurrentHealth = GetMaxHealth();
@@ -200,7 +204,18 @@ float AZMPlayerCharacter::GetMaxHealth() const
 void AZMPlayerCharacter::HealPlayer(float Amount)
 {
     if (bIsDead || Amount <= 0.f) return;
-    CurrentHealth = FMath::Clamp(CurrentHealth + Amount, 0.f, GetMaxHealth());
+    const float MaxHp = GetMaxHealth();
+    const float Missing = FMath::Max(0.f, MaxHp - CurrentHealth);
+    const float AppliedHeal = FMath::Min(Amount, Missing);
+    CurrentHealth = FMath::Clamp(CurrentHealth + AppliedHeal, 0.f, MaxHp);
+
+    // V0.20.1 Overheal Gel Capacitor: converts overflow healing into Gel Shield.
+    const float Overflow = Amount - AppliedHeal;
+    if (Overflow > 0.f && CombatSystem && CombatSystem->BuildStats.OverhealShieldStacks > 0)
+    {
+        const float Ratio = FMath::Min(1.0f, 0.50f + 0.25f * static_cast<float>(CombatSystem->BuildStats.OverhealShieldStacks));
+        AddShield(Overflow * Ratio);
+    }
 }
 
 void AZMPlayerCharacter::AddShield(float Amount)
@@ -237,6 +252,7 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
         LaunchCharacter(FVector(KnockbackImpulse.X, KnockbackImpulse.Y, 80.0), false, false);
     }
     AddCameraPunch(-KnockbackImpulse.GetSafeNormal2D() * 14.0 + FVector(0.0, 0.0, -5.0));
+    UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::PlayerHit, 1.0f, 1.0f);
     OnPlayerDamaged.Broadcast(Remaining, Absorbed, GetActorLocation());
 
     if (CurrentHealth <= 0.f)
@@ -244,6 +260,7 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
         bIsDead = true;
         bAttackHeld = false;
         bPuddleHeld = false;
+        bGlideHeld = false;
         CancelLungeCharge();
         if (ActionState == ESlimeActionState::PuddleSlide) EndPuddleSlide();
         if (ActionState == ESlimeActionState::HydroLunge) FinishHydroLunge(false);
@@ -266,6 +283,9 @@ void AZMPlayerCharacter::RevivePlayer(const FVector& SpawnLocation)
     bIsDead = false;
     bAttackHeld = false;
     bPuddleHeld = false;
+    bGlideHeld = false;
+    DashCharges = GetMaxDashCharges();
+    DashRechargeElapsed = 0.f;
     CancelLungeCharge();
     if (ActionState == ESlimeActionState::PuddleSlide) EndPuddleSlide();
     if (ActionState == ESlimeActionState::HydroLunge) FinishHydroLunge(false);
@@ -303,6 +323,86 @@ void AZMPlayerCharacter::ResetPlayerForNewRun(const FVector& SpawnLocation)
     }
     RevivePlayer(SpawnLocation);
     PostHitInvulnRemaining = 0.f;
+}
+
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+void AZMPlayerCharacter::ResetLabTransientState()
+{
+    // Replay can be pressed on the very frame of a kill or during a buffered input.
+    if (HitstopRemaining > 0.f) UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+    HitstopRemaining = HitstopCooldownRemaining = 0.f;
+    CameraPunchOffset = FVector::ZeroVector;
+    AttackBufferRemaining = PuddleBufferRemaining = ComboResetRemaining = 0.f;
+    NextComboIndex = CurrentAttackComboIndex = 0;
+    CachedMoveInput = FVector::ZeroVector;
+    bGlideHeld = false;
+    DashCharges = GetMaxDashCharges();
+    DashRechargeElapsed = 0.f;
+    ConsumeMovementInputVector();
+    StopJumping();
+    if (auto* Movement = GetCharacterMovement())
+    {
+        Movement->ClearAccumulatedForces();
+        Movement->SetMovementMode(MOVE_Walking);
+    }
+}
+#endif
+
+void AZMPlayerCharacter::SetGlideHeld(bool bHeld)
+{
+    bGlideHeld = bHeld;
+    if (bArenaControls && SlimeVolumeControl && !IsPuddleSliding() && !bCrossing)
+    {
+        SlimeVolumeControl->SetPuddleTarget(IsQuickGliding() ? 0.32f : 0.f);
+    }
+}
+
+bool AZMPlayerCharacter::IsQuickGliding() const
+{
+    return bArenaControls && bGlideHeld && !bIsDead && !bCrossing && !IsPuddleSliding() && !IsHydroLunging();
+}
+
+int32 AZMPlayerCharacter::GetMaxDashCharges() const
+{
+    return CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MaxDashCharges, 1, 4) : 2;
+}
+
+float AZMPlayerCharacter::GetDashRechargeAlpha() const
+{
+    const int32 MaxCharges = GetMaxDashCharges();
+    if (DashCharges >= MaxCharges) return 1.f;
+    const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.35f, 2.f) : 1.f;
+    const float ReqTime = FMath::Max(0.18f, DashRechargeSeconds * CdMult);
+    return FMath::Clamp(DashRechargeElapsed / ReqTime, 0.f, 1.f);
+}
+
+void AZMPlayerCharacter::GrantDashCharge(int32 Amount)
+{
+    if (!bArenaControls || Amount <= 0) return;
+    const int32 MaxCharges = GetMaxDashCharges();
+    DashCharges = FMath::Min(MaxCharges, DashCharges + Amount);
+    if (DashCharges >= MaxCharges) DashRechargeElapsed = 0.f;
+}
+
+void AZMPlayerCharacter::AdvanceDashRecharge(float BonusSeconds)
+{
+    if (!bArenaControls || BonusSeconds <= 0.f) return;
+    const int32 MaxCharges = GetMaxDashCharges();
+    if (DashCharges >= MaxCharges) return;
+    const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.35f, 2.f) : 1.f;
+    const float ReqTime = FMath::Max(0.18f, DashRechargeSeconds * CdMult);
+    DashRechargeElapsed += BonusSeconds;
+    while (DashRechargeElapsed >= ReqTime && DashCharges < MaxCharges)
+    {
+        DashRechargeElapsed -= ReqTime;
+        ++DashCharges;
+    }
+    if (DashCharges >= MaxCharges) DashRechargeElapsed = 0.f;
+}
+
+bool AZMPlayerCharacter::IsPlayerOnTurf() const
+{
+    return bArenaControls && CombatSystem && CombatSystem->IsPlayerOnTurf();
 }
 
 float AZMPlayerCharacter::GetPuddleCooldownDuration() const
@@ -379,14 +479,33 @@ void AZMPlayerCharacter::PrepareArenaWalking(float DeltaSeconds)
     AddMovementInput(Next.GetSafeNormal2D(), FMath::Min(1.f, float(Next.Size2D()) / Movement->MaxWalkSpeed));
 }
 
+float AZMPlayerCharacter::GetArenaGrowthMoveMultiplier() const
+{
+    constexpr float BonusPerVolume = 0.10f;
+    constexpr float MaxGrowthBonus = 0.20f;
+    const float BaseVolume = SlimeVolumeControl ? SlimeVolumeControl->GetBaseVolume() : 1.f;
+    return 1.f + FMath::Clamp((BaseVolume - 1.f) * BonusPerVolume, 0.f, MaxGrowthBonus);
+}
+
+float AZMPlayerCharacter::ComputeArenaFullWalkSpeed() const
+{
+    const float BuildMoveMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MoveSpeedMultiplier, 0.5f, 1.6f) : 1.f;
+    const float FrenzyMult = CombatSystem ? (CombatSystem->GetFrenzyMoveSpeedMultiplier() * CombatSystem->GetHuntFrenzyMoveSpeedMultiplier()) : 1.f;
+    const float TurfMult = IsPlayerOnTurf() ? 1.22f : 1.f;
+    return ArenaBaseSpeed * BuildMoveMult * GetArenaGrowthMoveMultiplier() * FrenzyMult * TurfMult;
+}
+
 float AZMPlayerCharacter::GetMoveInputScale() const
 {
     if (bIsDead) return 0.f;
     const float BuildMoveMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.MoveSpeedMultiplier, 0.5f, 1.6f) : 1.f;
     if (UsesArenaWalking())
     {
-        if (bLungeCharging) return BuildMoveMult * (175.f / 345.f);
-        return BuildMoveMult * (bAttackHeld ? 295.f / 345.f : 1.f);
+        constexpr float ChargeMoveScale = 0.70f;
+        const float ActionScale = bLungeCharging ? ChargeMoveScale : 1.f;
+        const float FrenzyScale = CombatSystem ? (CombatSystem->GetFrenzyMoveSpeedMultiplier() * CombatSystem->GetHuntFrenzyMoveSpeedMultiplier()) : 1.f;
+        const float TurfScale = IsPlayerOnTurf() ? 1.22f : 1.f;
+        return BuildMoveMult * GetArenaGrowthMoveMultiplier() * ActionScale * FrenzyScale * TurfScale;
     }
     switch (ActionState)
     {
@@ -414,7 +533,8 @@ bool AZMPlayerCharacter::RequestPuddleSlide(const FVector& PreferredDirection)
     if (Dir.IsNearlyZero()) Dir = GetActorForwardVector().GetSafeNormal2D();
 
     const bool bGrounded = GetCharacterMovement()->IsMovingOnGround();
-    if (ActionState == ESlimeActionState::PuddleSlide || PuddleCooldownRemaining > 0.f || !bGrounded)
+    const bool bNoDashCharge = bArenaControls && DashCharges <= 0;
+    if (ActionState == ESlimeActionState::PuddleSlide || PuddleCooldownRemaining > 0.f || bNoDashCharge || !bGrounded)
     {
         // Buffer early input during jump landing or tail of cooldown.
         if (PuddleInputBufferSeconds > 0.f)
@@ -452,8 +572,17 @@ void AZMPlayerCharacter::StartPuddleSlide(const FVector& Direction)
     PuddleBufferRemaining = 0.f;
     PuddleElapsedSeconds = 0.f;
     AttackBufferRemaining = 0.f;
+    if (bArenaControls)
+    {
+        DashCharges = FMath::Max(0, DashCharges - 1);
+    }
     PuddleDirection = Direction.GetSafeNormal2D();
     if (PuddleDirection.IsNearlyZero()) PuddleDirection = GetActorForwardVector().GetSafeNormal2D();
+    PuddlePrevLocation = GetActorLocation();
+    PuddleSampleCount = 0;
+    bPuddleLastFrameStraddled = false;
+    LastMeasuredPuddleSpeed = PuddleSlideSpeed;
+    LastUnstraddledPuddleSpeed = PuddleSlideSpeed;
 
     StopJumping();
     SavedMaxWalkSpeed = Movement->MaxWalkSpeed;
@@ -480,6 +609,7 @@ void AZMPlayerCharacter::StartPuddleSlide(const FVector& Direction)
     }
 
     SetActionState(ESlimeActionState::PuddleSlide);
+    UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::PuddleSlide, 1.0f, 0.95f);
     OnPuddleStarted.Broadcast(PuddleDirection);
 }
 
@@ -493,8 +623,23 @@ void AZMPlayerCharacter::PreparePuddleMovement(float DeltaSeconds)
         return;
     }
 
+    // Measure actual post-collision displacement speed before overwriting velocity for this frame.
+    const FVector CurLoc = GetActorLocation();
+    if (PuddleSampleCount > 0)
+    {
+        const float ActualDispSpeed = static_cast<float>((CurLoc - PuddlePrevLocation).Size2D()) / FMath::Max(DeltaSeconds, 1e-4f);
+        LastMeasuredPuddleSpeed = ActualDispSpeed;
+        if (!bPuddleLastFrameStraddled)
+        {
+            LastUnstraddledPuddleSpeed = ActualDispSpeed;
+        }
+    }
+    PuddlePrevLocation = CurLoc;
+    ++PuddleSampleCount;
+
     // Weight a frame straddling the end of a burst by the time spent at each speed.
-    float SlideDt = bPuddleHeld ? DeltaSeconds : FMath::Min(DeltaSeconds, PuddleDurationSeconds - PuddleElapsedSeconds);
+    const bool bAllowHoldExtension = !bArenaControls && bPuddleHeld;
+    float SlideDt = bAllowHoldExtension ? DeltaSeconds : FMath::Min(DeltaSeconds, PuddleDurationSeconds - PuddleElapsedSeconds);
     if (PuddleMaxHoldDurationSeconds > 0.f)
         SlideDt = FMath::Min(SlideDt, PuddleMaxHoldDurationSeconds - PuddleElapsedSeconds);
     if (SlideDt <= UE_SMALL_NUMBER)
@@ -505,6 +650,7 @@ void AZMPlayerCharacter::PreparePuddleMovement(float DeltaSeconds)
     const float BurstDt = FMath::Clamp(PuddleDurationSeconds - PuddleElapsedSeconds, 0.f, SlideDt);
     const float HoldDt = SlideDt - BurstDt;
     const float Speed = (PuddleSlideSpeed * BurstDt + PuddleHoldSlideSpeed * HoldDt) / DeltaSeconds;
+    bPuddleLastFrameStraddled = (!bAllowHoldExtension && SlideDt < DeltaSeconds - UE_SMALL_NUMBER);
     Movement->MaxWalkSpeed = Speed;
 
     if (CachedMoveInput.SizeSquared2D() > 0.04)
@@ -541,7 +687,7 @@ void AZMPlayerCharacter::UpdatePuddleSlide(float DeltaSeconds)
 
     const bool bReachedMinDuration = PuddleElapsedSeconds + UE_SMALL_NUMBER >= PuddleDurationSeconds;
     const bool bReachedMaxDuration = PuddleMaxHoldDurationSeconds > 0.f && PuddleElapsedSeconds >= PuddleMaxHoldDurationSeconds;
-    if (bReachedMaxDuration || (bReachedMinDuration && !bPuddleHeld))
+    if (bReachedMaxDuration || (bReachedMinDuration && (bArenaControls || !bPuddleHeld)))
     {
         EndPuddleSlide();
     }
@@ -560,19 +706,62 @@ void AZMPlayerCharacter::EndPuddleSlide()
     Movement->MaxAcceleration = SavedMaxAcceleration;
     Movement->bOrientRotationToMovement = bSavedOrientToMovementForPuddle;
 
-    FVector Horiz(Movement->Velocity.X, Movement->Velocity.Y, 0.0);
-    if (Horiz.Size() > PuddleExitSpeedCap)
+    float EffectiveExitCap = PuddleExitSpeedCap;
+    const float InputMag = FMath::Clamp(static_cast<float>(CachedMoveInput.Size2D()), 0.f, 1.f);
+    const FVector MoveDir = CachedMoveInput.GetSafeNormal2D();
+    const bool bKeepForwardMomentum = bArenaControls && !bCrossing && !bIsDead &&
+        InputMag > 0.5f && FVector::DotProduct(MoveDir, PuddleDirection) > 0.7f;
+    if (bKeepForwardMomentum)
     {
-        Horiz = Horiz.GetSafeNormal() * PuddleExitSpeedCap;
+        const float DesiredWalkSpeed = ComputeArenaFullWalkSpeed() * InputMag;
+        EffectiveExitCap = DesiredWalkSpeed;
+        Movement->MaxWalkSpeed = FMath::Max(SavedMaxWalkSpeed, EffectiveExitCap);
+    }
+
+    FVector Horiz(Movement->Velocity.X, Movement->Velocity.Y, 0.0);
+    const float CurrentSpeed = static_cast<float>(Horiz.Size());
+    const float MeasuredSpeed = (PuddleSampleCount > 1) ? LastMeasuredPuddleSpeed : CurrentSpeed;
+    if (bKeepForwardMomentum)
+    {
+        // Cap by real post-collision displacement speed so wall-pinned slides NEVER receive a free exit boost.
+        float CarrySpeed = FMath::Min(CurrentSpeed, MeasuredSpeed);
+        if (bPuddleLastFrameStraddled && MeasuredSpeed > 15.f)
+        {
+            CarrySpeed = FMath::Max(CarrySpeed, LastUnstraddledPuddleSpeed);
+        }
+        const float FinalSpeed = FMath::Min(CarrySpeed, EffectiveExitCap);
+        if (FinalSpeed > 1.f && CurrentSpeed > 1.f)
+        {
+            Horiz = Horiz.GetSafeNormal() * FinalSpeed;
+            Movement->Velocity.X = Horiz.X;
+            Movement->Velocity.Y = Horiz.Y;
+        }
+        else
+        {
+            Movement->Velocity.X = 0.0;
+            Movement->Velocity.Y = 0.0;
+        }
+    }
+    else if (CurrentSpeed > EffectiveExitCap)
+    {
+        Horiz = Horiz.GetSafeNormal() * EffectiveExitCap;
         Movement->Velocity.X = Horiz.X;
         Movement->Velocity.Y = Horiz.Y;
     }
+    bPuddleLastFrameStraddled = false;
+    PuddleSampleCount = 0;
+    LastMeasuredPuddleSpeed = 0.f;
+    LastUnstraddledPuddleSpeed = 0.f;
 
+    if (CombatSystem)
+    {
+        CombatSystem->OnPuddleSlideEnded(PuddleDirection);
+    }
     const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.25f, 2.f) : 1.f;
     PuddleCooldownRemaining = PuddleCooldownSeconds * CdMult;
     if (SlimeVolumeControl)
     {
-        SlimeVolumeControl->SetPuddleTarget(0.f);
+        SlimeVolumeControl->SetPuddleTarget(IsQuickGliding() ? 0.32f : 0.f);
     }
 
     OnPuddleEnded.Broadcast(PuddleDirection);
@@ -645,8 +834,8 @@ bool AZMPlayerCharacter::RequestAttack(const FVector& AimDir)
     }
     SetActorRotation(FRotator(0.f, Dir.Rotation().Yaw, 0.f));
 
-    // Gentle backward fluid recoil on body + micro camera punch.
-    if (GetCharacterMovement()->IsMovingOnGround())
+    // 普通射击仅在非竞技场使用物理后坐力；竞技场保留视觉形变与镜头反馈以支持全速走射。
+    if (!bArenaControls && GetCharacterMovement()->IsMovingOnGround())
     {
         const double Recoil = bHeavy ? 140.0 : 65.0;
         GetCharacterMovement()->Velocity.X -= Dir.X * Recoil;
@@ -787,6 +976,12 @@ void AZMPlayerCharacter::UpdateHydroLunge(float DeltaSeconds)
                     break;
                 }
             }
+        }
+        if (auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); !bCollidedTarget && GM && GM->Crowd.Num())
+        {
+            TArray<FZMCombatHit> Hits;
+            GM->Crowd.Sweep(*GM, GetActorLocation(), GetActorLocation(), 64.f, 0, false, Hits);
+            bCollidedTarget = !Hits.IsEmpty();
         }
     }
 
@@ -1008,6 +1203,27 @@ void AZMPlayerCharacter::Tick(float DeltaSeconds)
     // Cooldowns and action windows follow game time even when a frame takes over 50 ms.
     const float SafeDt = FMath::Max(0.f, DeltaSeconds);
     if (PuddleCooldownRemaining > 0.f) PuddleCooldownRemaining = FMath::Max(0.f, PuddleCooldownRemaining - SafeDt);
+    if (bArenaControls)
+    {
+        const int32 MaxCharges = GetMaxDashCharges();
+        if (DashCharges > MaxCharges) DashCharges = MaxCharges;
+        if (DashCharges < MaxCharges && ActionState != ESlimeActionState::PuddleSlide)
+        {
+            const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.35f, 2.f) : 1.f;
+            const float ReqTime = FMath::Max(0.18f, DashRechargeSeconds * CdMult);
+            DashRechargeElapsed += SafeDt;
+            while (DashRechargeElapsed >= ReqTime && DashCharges < MaxCharges)
+            {
+                DashRechargeElapsed -= ReqTime;
+                ++DashCharges;
+            }
+            if (DashCharges >= MaxCharges) DashRechargeElapsed = 0.f;
+        }
+        else if (DashCharges >= MaxCharges)
+        {
+            DashRechargeElapsed = 0.f;
+        }
+    }
     if (AttackCooldownRemaining > 0.f) AttackCooldownRemaining = FMath::Max(0.f, AttackCooldownRemaining - SafeDt);
     if (LungeCooldownRemaining > 0.f) LungeCooldownRemaining = FMath::Max(0.f, LungeCooldownRemaining - SafeDt);
     if (RecallCooldownRemaining > 0.f) RecallCooldownRemaining = FMath::Max(0.f, RecallCooldownRemaining - SafeDt);
@@ -1071,8 +1287,9 @@ void AZMPlayerCharacter::Tick(float DeltaSeconds)
     if (PuddleBufferRemaining > 0.f)
     {
         PuddleBufferRemaining = FMath::Max(0.f, PuddleBufferRemaining - SafeDt);
+        const bool bHasCharge = !bArenaControls || DashCharges > 0;
         if (!bCrossing && ActionState != ESlimeActionState::PuddleSlide && ActionState != ESlimeActionState::HydroLunge &&
-            PuddleCooldownRemaining <= 0.f && GetCharacterMovement()->IsMovingOnGround() &&
+            PuddleCooldownRemaining <= 0.f && bHasCharge && GetCharacterMovement()->IsMovingOnGround() &&
             SlimeVolumeControl && SlimeVolumeControl->ActiveCount > 0)
         {
             const FVector Dir = CachedMoveInput.SizeSquared2D() > 0.04 ? CachedMoveInput : BufferedPuddleDir;

@@ -33,11 +33,16 @@ private:
     TWeakObjectPtr<AZMRogueGameMode> GameModePtr;
     float BossHpTrailRatio = 1.0f;
     uint32 LastDraftHash = 0;
+    uint32 LastShopHash = 0;
+    uint32 LastRouteHash = 0;
     uint32 LastSummaryHash = 0;
 
     TSharedPtr<SHorizontalBox> DraftCardContainer;
+    TSharedPtr<SHorizontalBox> RouteCardContainer;
+    TSharedPtr<SHorizontalBox> ShopCardContainer;
     TSharedPtr<SVerticalBox> SummaryAttrsContainer;
     TSharedPtr<SScrollBox> SummaryAffixesContainer;
+    TSharedPtr<SHorizontalBox> MetaTalentsContainer;
 
     AZMRogueGameMode* GetGM() const { return GameModePtr.Get(); }
     AZMPlayerCharacter* GetPlayer() const;
@@ -46,9 +51,17 @@ private:
     TSharedRef<SWidget> BuildBossHud();
     TSharedRef<SWidget> BuildBottomSkillDock();
     TSharedRef<SWidget> BuildDraftModal();
+    TSharedRef<SWidget> BuildRouteModal();
+    TSharedRef<SWidget> BuildShopModal();
+    TSharedRef<SWidget> BuildVictoryModal();
     TSharedRef<SWidget> BuildSummaryModal();
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    TSharedRef<SWidget> BuildLabPanel();
+#endif
 
     void RebuildDraftCards();
+    void RebuildRouteCards();
+    void RebuildShopCards();
     void RebuildSummaryDetails();
 
     FText GetRoomHeaderText() const;
@@ -84,6 +97,9 @@ private:
 
     // Modal visibility & controls
     EVisibility GetDraftVisibility() const;
+    EVisibility GetRouteVisibility() const;
+    EVisibility GetShopVisibility() const;
+    EVisibility GetVictoryVisibility() const;
     EVisibility GetSummaryVisibility() const;
     EVisibility GetRecallBannerVisibility() const;
     EVisibility GetNextBossWarnVisibility() const;

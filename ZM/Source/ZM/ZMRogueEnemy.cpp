@@ -9,8 +9,21 @@
 #include "Materials/MaterialInterface.h"
 #include "SlimeCombatComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "ZMCombatAudioSubsystem.h"
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
+
+namespace
+{
+    float EnemyRoll(const AZMRogueEnemy& Enemy, float Low, float High)
+    {
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (auto* GM = Enemy.GetWorld()->GetAuthGameMode<AZMRogueGameMode>())
+            return GM->EnemyRandom(Low, High);
+#endif
+        return FMath::FRandRange(Low, High);
+    }
+}
 
 AZMRogueEnemy::AZMRogueEnemy()
 {
@@ -35,22 +48,49 @@ AZMRogueEnemy::AZMRogueEnemy()
     CoreEyeMesh->SetRelativeLocation(FVector(16.0, 0.0, 14.0));
     CoreEyeMesh->SetRelativeScale3D(FVector(0.28f));
 
+    AccentLeftMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AccentLeftMesh"));
+    AccentLeftMesh->SetupAttachment(BodyMesh);
+    AccentLeftMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    AccentLeftMesh->SetCastShadow(false);
+
+    AccentRightMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AccentRightMesh"));
+    AccentRightMesh->SetupAttachment(BodyMesh);
+    AccentRightMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    AccentRightMesh->SetCastShadow(false);
+
+    CrownOrShieldMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CrownOrShieldMesh"));
+    CrownOrShieldMesh->SetupAttachment(BodyMesh);
+    CrownOrShieldMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    CrownOrShieldMesh->SetCastShadow(false);
+
     static ConstructorHelpers::FObjectFinder<UStaticMesh> CylObj(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereObj(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> MatObj(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> CrawlerObj(TEXT("/Game/ZM/Combat/SM_CrowdCrawler.SM_CrowdCrawler"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> PrismObj(TEXT("/Game/ZM/Scene/Mines/Depths/SM_Prism.SM_Prism"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> FangObj(TEXT("/Game/ZM/Scene/Mines/Depths/SM_Fang.SM_Fang"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> ScaleObj(TEXT("/Game/ZM/Scene/Mines/Depths/SM_Scale.SM_Scale"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> ObsidianObj(TEXT("/Game/ZM/Scene/Mines/Depths/SM_Obsidian.SM_Obsidian"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> RibObj(TEXT("/Game/ZM/Scene/Mines/Depths/SM_DrakeRib.SM_DrakeRib"));
 
-    if (CylObj.Succeeded())
-    {
-        BodyMesh->SetStaticMesh(CylObj.Object);
-    }
-    if (SphereObj.Succeeded())
-    {
-        CoreEyeMesh->SetStaticMesh(SphereObj.Object);
-    }
+    FallbackCylinder = CylObj.Object;
+    SharedBaseMaterial = MatObj.Object;
+    MeshCrawler = CrawlerObj.Object;
+    MeshPrism = PrismObj.Object;
+    MeshFang = FangObj.Object;
+    MeshDragonScale = ScaleObj.Object;
+    MeshObsidian = ObsidianObj.Object;
+    MeshDrakeRib = RibObj.Object;
+
+    if (CylObj.Succeeded()) BodyMesh->SetStaticMesh(CylObj.Object);
+    if (SphereObj.Succeeded()) CoreEyeMesh->SetStaticMesh(SphereObj.Object);
     if (MatObj.Succeeded())
     {
         BodyMesh->SetMaterial(0, MatObj.Object);
         CoreEyeMesh->SetMaterial(0, MatObj.Object);
+        AccentLeftMesh->SetMaterial(0, MatObj.Object);
+        AccentRightMesh->SetMaterial(0, MatObj.Object);
+        CrownOrShieldMesh->SetMaterial(0, MatObj.Object);
     }
 }
 
@@ -80,11 +120,11 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
         MaxHealth = FMath::RoundToFloat(85.f * InHpScale);
         BodyRadiusCm = 34.f;
         HalfHeight = 44.f;
-        MoveSpeedCmPerSec = FMath::FRandRange(285.f, 335.f);
+        MoveSpeedCmPerSec = EnemyRoll(*this, 285.f, 335.f);
         KnockbackResistance = 0.05f;
         DevourVolumeReward = 0.20f;
         bIsHeavyEnemy = false;
-        AiTimer = FMath::FRandRange(0.6f, 1.5f);
+        AiTimer = EnemyRoll(*this, 0.6f, 1.5f);
         MeshScale = FVector(0.90f, 0.56f, 0.65f);
         break;
 
@@ -97,7 +137,7 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
         KnockbackResistance = 0.10f;
         DevourVolumeReward = 0.20f;
         bIsHeavyEnemy = false;
-        AiTimer = FMath::FRandRange(1.1f, 2.2f);
+        AiTimer = EnemyRoll(*this, 1.1f, 2.2f);
         MeshScale = FVector(0.68f, 0.68f, 1.05f);
         break;
 
@@ -110,7 +150,7 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
         KnockbackResistance = 0.65f;
         DevourVolumeReward = 0.36f;
         bIsHeavyEnemy = true;
-        AiTimer = FMath::FRandRange(1.4f, 2.5f);
+        AiTimer = EnemyRoll(*this, 1.4f, 2.5f);
         MeshScale = FVector(1.15f, 1.15f, 1.35f);
         break;
 
@@ -185,27 +225,159 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     }
 
     CurrentHealth = MaxHealth;
+    VisualAnimTime = EnemyRoll(*this, 0.f, 6.283f);
+    BaseMeshScale = MeshScale;
+    BaseBodyZ = -4.f;
     if (CollisionCapsule)
     {
         CollisionCapsule->SetCapsuleSize(BodyRadiusCm, HalfHeight);
         SetActorLocation(FVector(GetActorLocation().X, GetActorLocation().Y, static_cast<double>(GroundZ) + HalfHeight));
     }
+
+    auto ApplyMat = [this](UStaticMeshComponent* Comp, TObjectPtr<UMaterialInstanceDynamic>& MID)
+    {
+        if (!Comp) return;
+        if (SharedBaseMaterial) Comp->SetMaterial(0, SharedBaseMaterial);
+        if (!MID && Comp->GetMaterial(0))
+        {
+            MID = Comp->CreateAndSetMaterialInstanceDynamic(0);
+        }
+        else if (MID)
+        {
+            Comp->SetMaterial(0, MID);
+        }
+    };
+
+    // Configure distinct stylized silhouette per archetype using sculpted project meshes
+    UStaticMesh* ChosenBody = FallbackCylinder;
+    if (AccentLeftMesh) AccentLeftMesh->SetVisibility(false);
+    if (AccentRightMesh) AccentRightMesh->SetVisibility(false);
+    if (CrownOrShieldMesh) CrownOrShieldMesh->SetVisibility(false);
+
+    switch (EnemyType)
+    {
+    case EZMRogueEnemyType::Crawler:
+        if (MeshCrawler) { ChosenBody = MeshCrawler; BaseMeshScale = FVector(1.0f); BaseBodyZ = 0.f; }
+        break;
+    case EZMRogueEnemyType::Spitter:
+        if (MeshPrism) { ChosenBody = MeshPrism; BaseMeshScale = FVector(0.55f, 0.55f, 0.92f); BaseBodyZ = -18.f; }
+        if (AccentLeftMesh && AccentRightMesh && MeshFang)
+        {
+            AccentLeftMesh->SetStaticMesh(MeshFang);
+            AccentLeftMesh->SetRelativeLocationAndRotation(FVector(-6.f, -34.f, 44.f), FRotator(18.f, 0.f, -28.f));
+            AccentLeftMesh->SetRelativeScale3D(FVector(0.45f, 0.45f, 0.55f));
+            AccentLeftMesh->SetVisibility(true);
+            AccentRightMesh->SetStaticMesh(MeshFang);
+            AccentRightMesh->SetRelativeLocationAndRotation(FVector(-6.f, 34.f, 44.f), FRotator(18.f, 0.f, 28.f));
+            AccentRightMesh->SetRelativeScale3D(FVector(0.45f, 0.45f, 0.55f));
+            AccentRightMesh->SetVisibility(true);
+        }
+        break;
+    case EZMRogueEnemyType::Golem:
+        if (MeshObsidian) { ChosenBody = MeshObsidian; BaseMeshScale = FVector(0.85f, 0.92f, 0.98f); BaseBodyZ = -18.f; }
+        if (AccentLeftMesh && AccentRightMesh && MeshDragonScale)
+        {
+            AccentLeftMesh->SetStaticMesh(MeshDragonScale);
+            AccentLeftMesh->SetRelativeLocationAndRotation(FVector(4.f, -52.f, 36.f), FRotator(0.f, -15.f, -32.f));
+            AccentLeftMesh->SetRelativeScale3D(FVector(0.62f, 0.62f, 0.62f));
+            AccentLeftMesh->SetVisibility(true);
+            AccentRightMesh->SetStaticMesh(MeshDragonScale);
+            AccentRightMesh->SetRelativeLocationAndRotation(FVector(4.f, 52.f, 36.f), FRotator(0.f, 15.f, 32.f));
+            AccentRightMesh->SetRelativeScale3D(FVector(0.62f, 0.62f, 0.62f));
+            AccentRightMesh->SetVisibility(true);
+        }
+        break;
+    case EZMRogueEnemyType::BossEgg:
+        if (MeshPrism) { ChosenBody = MeshPrism; BaseMeshScale = FVector(0.62f, 0.62f, 0.85f); BaseBodyZ = -22.f; }
+        break;
+    case EZMRogueEnemyType::BossJuggernaut:
+        if (MeshObsidian) { ChosenBody = MeshObsidian; BaseMeshScale = FVector(1.30f, 1.38f, 1.32f); BaseBodyZ = -22.f; }
+        if (AccentLeftMesh && AccentRightMesh && MeshFang)
+        {
+            AccentLeftMesh->SetStaticMesh(MeshFang);
+            AccentLeftMesh->SetRelativeLocationAndRotation(FVector(36.f, -44.f, 34.f), FRotator(-52.f, -18.f, -15.f));
+            AccentLeftMesh->SetRelativeScale3D(FVector(0.70f, 0.70f, 0.90f));
+            AccentLeftMesh->SetVisibility(true);
+            AccentRightMesh->SetStaticMesh(MeshFang);
+            AccentRightMesh->SetRelativeLocationAndRotation(FVector(36.f, 44.f, 34.f), FRotator(-52.f, 18.f, 15.f));
+            AccentRightMesh->SetRelativeScale3D(FVector(0.70f, 0.70f, 0.90f));
+            AccentRightMesh->SetVisibility(true);
+        }
+        if (CrownOrShieldMesh && MeshPrism)
+        {
+            CrownOrShieldMesh->SetStaticMesh(MeshPrism);
+            CrownOrShieldMesh->SetRelativeLocationAndRotation(FVector(0.f, 0.f, 64.f), FRotator(0.f, 0.f, 0.f));
+            CrownOrShieldMesh->SetRelativeScale3D(FVector(0.72f, 0.72f, 0.36f));
+            CrownOrShieldMesh->SetVisibility(true);
+        }
+        break;
+    case EZMRogueEnemyType::BossPrismQueen:
+        if (MeshPrism) { ChosenBody = MeshPrism; BaseMeshScale = FVector(1.10f, 1.10f, 1.48f); BaseBodyZ = -18.f; }
+        if (AccentLeftMesh && AccentRightMesh && MeshPrism)
+        {
+            AccentLeftMesh->SetStaticMesh(MeshPrism);
+            AccentLeftMesh->SetRelativeLocationAndRotation(FVector(-12.f, -60.f, 36.f), FRotator(0.f, 0.f, -38.f));
+            AccentLeftMesh->SetRelativeScale3D(FVector(0.45f, 0.45f, 0.85f));
+            AccentLeftMesh->SetVisibility(true);
+            AccentRightMesh->SetStaticMesh(MeshPrism);
+            AccentRightMesh->SetRelativeLocationAndRotation(FVector(-12.f, 60.f, 36.f), FRotator(0.f, 0.f, 38.f));
+            AccentRightMesh->SetRelativeScale3D(FVector(0.45f, 0.45f, 0.85f));
+            AccentRightMesh->SetVisibility(true);
+        }
+        if (CrownOrShieldMesh && MeshFang)
+        {
+            CrownOrShieldMesh->SetStaticMesh(MeshFang);
+            CrownOrShieldMesh->SetRelativeLocationAndRotation(FVector(0.f, 0.f, 82.f), FRotator(0.f, 0.f, 0.f));
+            CrownOrShieldMesh->SetRelativeScale3D(FVector(0.55f, 0.55f, 0.65f));
+            CrownOrShieldMesh->SetVisibility(true);
+        }
+        break;
+    case EZMRogueEnemyType::BossDragonCore:
+    case EZMRogueEnemyType::BossClone:
+        if (MeshObsidian)
+        {
+            const float CloneScale = (EnemyType == EZMRogueEnemyType::BossClone) ? 0.78f : 1.18f;
+            ChosenBody = MeshObsidian;
+            BaseMeshScale = FVector(CloneScale, CloneScale, CloneScale * 1.08f);
+            BaseBodyZ = -16.f;
+        }
+        if (AccentLeftMesh && AccentRightMesh && MeshDrakeRib)
+        {
+            AccentLeftMesh->SetStaticMesh(MeshDrakeRib);
+            AccentLeftMesh->SetRelativeLocationAndRotation(FVector(0.f, -48.f, 14.f), FRotator(0.f, -20.f, -18.f));
+            AccentLeftMesh->SetRelativeScale3D(FVector(0.58f, 0.58f, 0.58f));
+            AccentLeftMesh->SetVisibility(true);
+            AccentRightMesh->SetStaticMesh(MeshDrakeRib);
+            AccentRightMesh->SetRelativeLocationAndRotation(FVector(0.f, 48.f, 14.f), FRotator(0.f, 200.f, -18.f));
+            AccentRightMesh->SetRelativeScale3D(FVector(0.58f, 0.58f, 0.58f));
+            AccentRightMesh->SetVisibility(true);
+        }
+        if (CrownOrShieldMesh && MeshFang)
+        {
+            CrownOrShieldMesh->SetStaticMesh(MeshFang);
+            CrownOrShieldMesh->SetRelativeLocationAndRotation(FVector(0.f, 0.f, 72.f), FRotator(0.f, 0.f, 0.f));
+            CrownOrShieldMesh->SetRelativeScale3D(FVector(0.52f, 0.52f, 0.68f));
+            CrownOrShieldMesh->SetVisibility(true);
+        }
+        break;
+    }
+
     if (BodyMesh)
     {
-        BodyMesh->SetRelativeScale3D(MeshScale);
-        if (!BodyMID && BodyMesh->GetMaterial(0))
-        {
-            BodyMID = BodyMesh->CreateAndSetMaterialInstanceDynamic(0);
-        }
+        if (ChosenBody) BodyMesh->SetStaticMesh(ChosenBody);
+        BodyMesh->SetRelativeLocation(FVector(0.0, 0.0, BaseBodyZ));
+        BodyMesh->SetRelativeScale3D(BaseMeshScale);
+        ApplyMat(BodyMesh, BodyMID);
     }
     if (CoreEyeMesh)
     {
-        CoreEyeMesh->SetVisibility(EnemyType != EZMRogueEnemyType::BossEgg);
-        if (!EyeMID && CoreEyeMesh->GetMaterial(0))
-        {
-            EyeMID = CoreEyeMesh->CreateAndSetMaterialInstanceDynamic(0);
-        }
+        const bool bShowEye = (EnemyType != EZMRogueEnemyType::BossEgg && !(EnemyType == EZMRogueEnemyType::Crawler && MeshCrawler != nullptr));
+        CoreEyeMesh->SetVisibility(bShowEye);
+        ApplyMat(CoreEyeMesh, EyeMID);
     }
+    ApplyMat(AccentLeftMesh, AccentMID);
+    if (AccentRightMesh && AccentMID) AccentRightMesh->SetMaterial(0, AccentMID);
+    ApplyMat(CrownOrShieldMesh, CrownMID);
 
     UpdateVisualAppearance(0.f);
 }
@@ -259,9 +431,10 @@ void AZMRogueEnemy::ApplyBossPhase2Transition(AZMRogueGameMode* GM)
 
     GM->PushFloatingText(
         GetActorLocation() + FVector(0.0, 0.0, 130.0),
-        TEXT("☠ 二阶段狂暴!"),
+        TEXT("[!] 二阶段狂暴！"),
         FLinearColor(0.98f, 0.57f, 0.24f),
         1.55f);
+    UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::BossPhase2, 1.0f, 1.0f);
 
     if (AZMPlayerCharacter* Player = GM->GetSlimePlayer())
     {
@@ -402,6 +575,9 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
     }
 
     FinalDamage = FMath::Max(0.f, HealthBefore - CurrentHealth);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    if (GM && GM->Lab.bActive) GM->Lab.RecordHit(GetWorld()->GetTimeSeconds(), FinalDamage);
+#endif
 
     // Boss Clone forwards 75% damage to main Boss
     if (EnemyType == EZMRogueEnemyType::BossClone && OwnerBoss.IsValid() && !OwnerBoss->bDead && OwnerBoss->PhaseInvulnRemaining <= 0.f)
@@ -517,15 +693,7 @@ float AZMRogueEnemy::ConsumeByDevour_Implementation(AActor* Devourer)
     }
     else if (GM)
     {
-        const int32 Bonus = FMath::Max(0, (GM->GetCurrentRoom() - 1) / 3);
-        const int32 DropCount = (EnemyType == EZMRogueEnemyType::Golem) ? 4 : 2;
-        const int32 GoldGain = DropCount * (((EnemyType == EZMRogueEnemyType::Crawler) ? 2 : 3) + Bonus);
-        GM->AddGold(GoldGain, GetActorLocation() + FVector(0.0, 0.0, 70.0), false);
-        GM->PushFloatingText(
-            GetActorLocation() + FVector(0.0, 0.0, 80.0),
-            FString::Printf(TEXT("吞噬! +%d金"), GoldGain),
-            FLinearColor(0.29f, 0.87f, 0.50f),
-            1.28f);
+        GM->AwardDevourGold(GetActorLocation(), EnemyType);
     }
 
     HandleDeath(true);
@@ -591,7 +759,7 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
                     640.f,
                     FMath::RoundToFloat(10.f * GM->GetEnemyDamageScale()),
                     20.f);
-                AiTimer = FMath::FRandRange(1.9f, 2.6f);
+                AiTimer = EnemyRoll(*this, 1.9f, 2.6f);
             }
         }
         else if (AiTimer <= 0.f && Dist2D < 940.0)
@@ -665,7 +833,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                     Player->AddCameraPunch(FVector(0.0, 0.0, -14.0));
                     for (int32 K = 0; K < 2; ++K)
                     {
-                        const FVector CorePos = GM->ClampToArena(MyLoc - ChargeDir * 80.0 + FVector(FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-90.f, 90.f), 0.0));
+                        const FVector CorePos = GM->ClampToArena(MyLoc - ChargeDir * 80.0 + FVector(EnemyRoll(*this, -90.f, 90.f), EnemyRoll(*this, -90.f, 90.f), 0.0));
                         GM->SpawnCoreDrop(CorePos, 0.16f, 18.f);
                     }
                 }
@@ -802,7 +970,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                     const float HpScale = GM->GetRoomHpScale(GM->GetCurrentRoom());
                     for (int32 K = 0; K < SpawnN; ++K)
                     {
-                        const float A = FMath::FRandRange(0.f, 2.f * PI);
+                        const float A = EnemyRoll(*this, 0.f, 2.f * PI);
                         const FVector EggPos = GM->ClampToArena(GM->ArenaCenter + FVector(FMath::Cos(A) * 560.0, FMath::Sin(A) * 380.0, 0.0));
                         GM->SpawnEnemy(EZMRogueEnemyType::BossEgg, EggPos, HpScale, this);
                     }
@@ -846,7 +1014,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
     {
         WindupRemaining -= Dt;
         HorizontalVelocity *= FMath::Exp(-Dt * 10.f);
-        BossCastLabel = FString::Printf(TEXT("⚠ 吸胶回血预警 %.1fs · 快按 [E] 回抽打断！"), FMath::Max(0.f, WindupRemaining));
+        BossCastLabel = FString::Printf(TEXT("[!] 吸胶回血预警 %.1fs · 快按 [E] 回抽打断！"), FMath::Max(0.f, WindupRemaining));
         if (WindupRemaining <= 0.f)
         {
             BossAction = TEXT("vortex");
@@ -936,15 +1104,16 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                 BossAction = TEXT("vortex_windup");
                 WindupRemaining = 1.25f;
                 VortexEatenCount = 0;
-                BossCastLabel = TEXT("⚠ 吸胶回血预警 · 快按 [E] 回抽打断！");
-                GM->PushFloatingText(MyLoc + FVector(0.0, 0.0, 125.0), TEXT("⚠ 准备吸胶回血！快按 [E] 回抽！"), FLinearColor(0.99f, 0.88f, 0.28f), 1.32f);
+                BossCastLabel = TEXT("[!] 吸胶回血预警 · 快按 [E] 回抽打断！");
+                GM->PushFloatingText(MyLoc + FVector(0.0, 0.0, 125.0), TEXT("[!] 准备吸胶回血！快按 [E] 回抽！"), FLinearColor(0.99f, 0.88f, 0.28f), 1.32f);
+                UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::BossTelegraph, 1.0f, 1.0f);
             }
             else if (BossActionStep == 1)
             {
                 const int32 PoolN = bP2 ? 4 : 3;
                 for (int32 K = 0; K < PoolN; ++K)
                 {
-                    const FVector PoolPos = GM->ClampToArena(PlayerLoc + FVector(FMath::FRandRange(-280.f, 280.f), FMath::FRandRange(-220.f, 220.f), 0.0));
+                    const FVector PoolPos = GM->ClampToArena(PlayerLoc + FVector(EnemyRoll(*this, -280.f, 280.f), EnemyRoll(*this, -220.f, 220.f), 0.0));
                     GM->SpawnBossHazard(
                         EZMRogueHazardKind::DragonPool,
                         PoolPos,
@@ -971,7 +1140,34 @@ void AZMRogueEnemy::UpdateVisualAppearance(float Dt)
 {
     if (!BodyMesh) return;
 
+    VisualAnimTime += Dt;
     const float FlashAlpha = FMath::Clamp(HitFlashRemaining / 0.14f, 0.f, 1.f);
+
+    // Alive procedural body motion (hover/breathe + hit squash + windup lean)
+    const float BreathFreq = IsBoss() ? 3.2f : ((EnemyType == EZMRogueEnemyType::BossEgg) ? 5.5f : 4.8f);
+    const float Wave = FMath::Sin(VisualAnimTime * BreathFreq);
+    const float HoverZ = (EnemyType == EZMRogueEnemyType::BossPrismQueen || EnemyType == EZMRogueEnemyType::Spitter) ? (Wave * 8.f + 6.f) : (FMath::Abs(Wave) * 3.5f);
+    const float HitPop = 1.f + FlashAlpha * 0.12f;
+    const float SquashXY = (1.f + Wave * 0.04f) * HitPop;
+    const float StretchZ = (1.f - Wave * 0.04f) * (1.f - FlashAlpha * 0.06f);
+    BodyMesh->SetRelativeLocation(FVector(0.0, 0.0, BaseBodyZ + HoverZ));
+    BodyMesh->SetRelativeScale3D(FVector(BaseMeshScale.X * SquashXY, BaseMeshScale.Y * SquashXY, BaseMeshScale.Z * StretchZ));
+    BodyMesh->SetRelativeRotation(FRotator(WindupRemaining > 0.f ? -12.f : (ChargingRemaining > 0.f ? -18.f : 0.f), 0.f, 0.f));
+
+    if (CrownOrShieldMesh)
+    {
+        if (EnemyType == EZMRogueEnemyType::BossJuggernaut)
+        {
+            CrownOrShieldMesh->SetVisibility(BossShield > 0.5f);
+            CrownOrShieldMesh->SetRelativeRotation(FRotator(0.f, VisualAnimTime * 85.f, 0.f));
+        }
+        else if (CrownOrShieldMesh->IsVisible())
+        {
+            const float SpinRate = IsVortexWarningOrActive() ? 240.f : 72.f;
+            CrownOrShieldMesh->SetRelativeRotation(FRotator(0.f, VisualAnimTime * SpinRate, 0.f));
+        }
+    }
+
     if (BodyMID)
     {
         FLinearColor BaseCol = FLinearColor(0.24f, 0.34f, 0.52f);
@@ -992,6 +1188,20 @@ void AZMRogueEnemy::UpdateVisualAppearance(float Dt)
         }
         const FLinearColor FinalCol = FMath::Lerp(BaseCol, FLinearColor::White, FlashAlpha);
         BodyMID->SetVectorParameterValue(TEXT("Color"), FinalCol);
+        if (AccentMID)
+        {
+            const FLinearColor AccentCol = (EnemyType == EZMRogueEnemyType::BossDragonCore || EnemyType == EZMRogueEnemyType::BossClone)
+                ? FLinearColor(0.86f, 0.78f, 0.64f)
+                : FMath::Lerp(BaseCol * 1.45f, FLinearColor(0.40f, 0.90f, 1.0f), 0.35f);
+            AccentMID->SetVectorParameterValue(TEXT("Color"), FMath::Lerp(AccentCol, FLinearColor::White, FlashAlpha));
+        }
+        if (CrownMID)
+        {
+            const FLinearColor CrownCol = (EnemyType == EZMRogueEnemyType::BossJuggernaut)
+                ? FLinearColor(0.22f, 0.82f, 1.0f)
+                : (EnemyType == EZMRogueEnemyType::BossDragonCore ? FLinearColor(1.0f, 0.22f, 0.28f) : FLinearColor(0.86f, 0.45f, 1.0f));
+            CrownMID->SetVectorParameterValue(TEXT("Color"), FMath::Lerp(CrownCol, FLinearColor::White, FlashAlpha));
+        }
     }
 
     if (EyeMID)
@@ -1002,7 +1212,6 @@ void AZMRogueEnemy::UpdateVisualAppearance(float Dt)
         else if (WindupRemaining > 0.f || IsBoss()) EyeCol = FLinearColor(0.98f, 0.26f, 0.42f);
         EyeMID->SetVectorParameterValue(TEXT("Color"), EyeCol);
     }
-
 }
 
 void AZMRogueEnemy::Tick(float DeltaSeconds)
@@ -1022,6 +1231,9 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
     AZMRogueGameMode* GM = World ? Cast<AZMRogueGameMode>(World->GetAuthGameMode()) : nullptr;
     AZMPlayerCharacter* Player = GM ? GM->GetSlimePlayer() : nullptr;
 
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    FZMLabTickScope TickSample(GM && GM->Lab.bActive ? &GM->Lab : nullptr);
+#endif
     // Dragonblood Burn DoT
     if (BurnRemaining > 0.f)
     {
@@ -1045,14 +1257,26 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
         }
     }
 
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // Keep damage, debuff timers and hit flashes running on stationary targets.
+    if (GM && GM->Lab.bActive && GM->Lab.bFrozen)
+    {
+        HorizontalVelocity = FVector::ZeroVector;
+        UpdateVisualAppearance(Dt);
+        return;
+    }
+#endif
+
     // Slow from attached coating + walking over ground blobs
     bool bGroundSlow = false;
+    float TurfSlow = 1.f;
     if (Player && Player->GetCombatSystem())
     {
         bGroundSlow = Player->GetCombatSystem()->IsOverlappingGroundBlob(GetActorLocation(), BodyRadiusCm);
+        TurfSlow = Player->GetCombatSystem()->GetTurfSlowMultiplierAt(GetActorLocation(), IsBoss());
     }
     const float CoatSlow = ActiveCoatCount > 0 ? FMath::Max(0.42f, 1.f - static_cast<float>(ActiveCoatCount) * 0.18f) : 1.f;
-    const float SlowMult = CoatSlow * (bGroundSlow ? 0.72f : 1.f);
+    const float SlowMult = CoatSlow * (bGroundSlow ? 0.72f : 1.f) * TurfSlow;
 
     if (GM && IsValid(Player) && !Player->IsDead() && StunRemaining <= 0.f)
     {
@@ -1091,6 +1315,8 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
         }
     }
 
+    if (GM && GM->Crowd.Num() > 0 && EnemyType != EZMRogueEnemyType::BossEgg)
+        MyLoc += GM->Crowd.Separation(MyLoc, BodyRadiusCm) * Dt;
     MyLoc.X += HorizontalVelocity.X * Dt;
     MyLoc.Y += HorizontalVelocity.Y * Dt;
     if (GM)
