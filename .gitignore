@@ -4,7 +4,6 @@
 !/.gitattributes
 !/README.md
 !/ZM/
-!/slime-game-design/
 !/slime-dev/
 
 # Select the UE project files. Exclude generated builds, IDE files and platform branding.
@@ -41,8 +40,6 @@
 
 /ZM/Docs/*
 !/ZM/Docs/README.md
-/slime-game-design/*
-!/slime-game-design/README.md
 /slime-dev/*
 !/slime-dev/README.md
 !/slime-dev/images/

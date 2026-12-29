@@ -1,6 +1,6 @@
 # Slime Knight · 流体与渲染技术
 
-[返回首页](../README.md) · [工程说明](../ZM/Docs/README.md) · [设计概要](../slime-game-design/README.md)
+[返回首页](../README.md) · [工程说明](../ZM/Docs/README.md)
 
 ## 1. 史莱姆主角：从粒子到玻璃表面
 
