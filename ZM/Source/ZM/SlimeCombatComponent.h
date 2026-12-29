@@ -501,7 +501,7 @@ private:
     bool ExecuteInkSplatterShot(const FVector& Dir, int32 Step, bool bHeavy);
     bool ExecuteInkSiphonWhip(const FVector& Dir);
     bool ExecuteMawWhipCleave(const FVector& Dir, int32 Step, bool bHeavy);
-    void TriggerInkSplashImpact(const FVector& ImpactLoc, float SplashDamage, FZMCombatTarget DirectTarget);
+    void TriggerInkSplashImpact(const FVector& ImpactLoc, const FVector& ShotDir, float SplashDamage, FZMCombatTarget DirectTarget);
     void TriggerDevourFrenzy();
     void EnsureTurfGridInitialized();
     void UpdateTurfGrid(float Dt);

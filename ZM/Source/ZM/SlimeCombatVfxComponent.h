@@ -9,6 +9,18 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
 
+// Integer part (nearest) of the eighth float in M_GelDropBarrage. Zero is
+// reserved for the original field, return and launch filament deformation.
+enum class EZMGelProfile : uint8
+{
+    Light = 1, Heavy, Ink, Prism, Contact,
+    // V0.21.3b.2, in sync with GelDrop.ush. Fractional part drives the liquid core.
+    Liquid = 6, DoubleCore, Paint, Crystal, Burst, Bead, Strand, Recall, Split, Settled,
+    // V0.21.3b.3. Mirrored in ActiveGel.ush, with a signed phase per instance.
+    Aqua = 16, Amber, Iris, Bud, Needle, Pearl, Honey, Dye, Dew,
+    Ribbon, Caramel, Streak, Stream, Pool, Gather, Bloom, Petal
+};
+
 /** Single 3D fluid glob/puddle instance submitted by USlimeCombatComponent each tick. */
 struct FSlimeVisualBlob
 {
@@ -16,6 +28,7 @@ struct FSlimeVisualBlob
     FQuat Rotation = FQuat::Identity;
     FVector Scale3D = FVector(0.2f);
     FVector TailOffset = FVector::ZeroVector;
+    FVector FrameTravel = FVector::ZeroVector;
     float Pull = 0.f;
     float Pulse = 0.f;
     bool bGel = false;
@@ -86,9 +99,18 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Gel")
     TObjectPtr<UMaterialInterface> GelMaterial;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Gel")
+    TObjectPtr<UMaterialInterface> BarrageMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Gel")
+    TObjectPtr<UMaterialInterface> LiquidMaterial;
+
     /** V0.20.2 Custom HLSL VFX materials (organic ink turf, crescent slash, shock ring, glowing arc bolt). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
     TObjectPtr<UMaterialInterface> TurfInkMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> WetTurfMaterial;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
     TObjectPtr<UMaterialInterface> SlashArcMaterial;
@@ -116,7 +138,18 @@ public:
     int32 DetailCount = 12;
 
     bool UseGel() const;
-    void PrepareGelDetail(int32 MovingCount);
+    bool UseBarrage() const;
+    bool UseLiquid() const;
+    bool UseActiveGel() const;
+    void AppendActiveGel(TArray<FSlimeVisualBlob>& Out, FSlimeVisualBlob& Head, EZMGelProfile Profile,
+        float Radius, float Age, float Phase, const FVector& TailDirection, bool bSplit) const;
+    void PrepareGelDetail(int32 MovingCount, float Dt);
+    void ShapeBarrage(FSlimeVisualBlob& Drop, EZMGelProfile Profile, float Radius, const FVector& Velocity,
+        const FVector& TailDirection, float Age, float Phase, float FlightLeft, float Rate) const;
+    void AppendLiquidDetails(TArray<FSlimeVisualBlob>& Out, FSlimeVisualBlob& Drop, EZMGelProfile Profile,
+        float Radius, float Age, float Phase, const FVector& TailDirection, bool bSplit) const;
+    void ShowGelContact(const FVector& Point, const FVector& Normal, float Radius, EZMGelProfile Profile);
+    void ResetGelContacts();
     bool ShowGelDetail(const FVector& Position) const;
     void ShedGelDrops(const FVector& Origin, const FVector& Velocity);
     void AppendFilament(TArray<FSlimeVisualBlob>& Out, const FVector& A, const FVector& B,
@@ -138,6 +171,8 @@ public:
 
     /** V0.20.0 Updates glossy Splatoon-style ground slime turf patches (legacy fallback). */
     void UpdateTurfVisuals(const TArray<FSlimeVisualTurfPatch>& InPatches);
+
+    void ShowTurfImpact(const FVector& RelativePosition, const FVector& Direction, float RadiusCm);
 
     /** False keeps the latest mask dirty for a retry without blocking the game thread. */
     bool UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm, float FloorZ,
@@ -180,6 +215,22 @@ protected:
     virtual void TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
 
 private:
+    struct FGelContact
+    {
+        FVector Point;
+        FQuat Rotation;
+        float Radius;
+        double Start;
+        EZMGelProfile Profile;
+        bool bPetals;
+    };
+    TArray<FGelContact> GelContacts;
+    void PushGel(const FSlimeVisualBlob& Blob, bool bWithMotion);
+    void AppendBloom(const FGelContact& Contact, float Time);
+    float BarrageDetail = 1.f;
+    float LiquidDetailDistance = 3000.f;
+    float SatelliteDetail = 1.f;
+
     struct FDroplet
     {
         FVector Pos = FVector::ZeroVector;
@@ -242,6 +293,8 @@ private:
 
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> GelISM;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GelMID;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BarrageMID;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> LiquidMID;
 
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> AcidTrailISM;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> AcidTrailMID;
@@ -256,6 +309,15 @@ private:
     static constexpr int32 TurfUploadRingSize = 4;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> TurfOverlayMesh;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TurfInkMID;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WetTurfMID;
+    void SelectTurfMaterial();
+    // Three local pulses in the existing draw call. No particles or extra texture uploads.
+    struct FTurfPulse
+    {
+        FVector2D Center = FVector2D::ZeroVector;
+        float Start = -1.f;
+    };
+    FTurfPulse TurfPulses[3];
     UPROPERTY(Transient) TObjectPtr<UTexture2D> TurfMaskTex;
     struct FTurfUpload;
     TSharedPtr<FTurfUpload, ESPMode::ThreadSafe> TurfUploads[TurfUploadRingSize];
@@ -284,6 +346,7 @@ private:
     bool bFullDetail = false;
     TArray<FTransform> Transforms;
     TArray<FTransform> GelTransforms;
+    TArray<FTransform> GelPrevious;
     TArray<float> GelData;
     void SubmitInstances(UInstancedStaticMeshComponent* Pool, const TArray<FTransform>& Poses,
         TConstArrayView<float> Custom = {});

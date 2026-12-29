@@ -1,0 +1,49 @@
+#pragma once
+
+// Hit = centre.xy (cm from grid origin), effective radius. Flow = shot direction.xy, game time.
+// Only projectile impacts feed these slots. Trail stamps never light up the whole path.
+float ZMTurfLanding(float2 p, float time, float3 hit, float3 flow)
+{
+    float t = (time - flow.z) / 0.14;
+    if (hit.z <= 0 || t < 0 || t >= 1) return 0;
+    float2 d = (p - hit.xy) / hit.z;
+    float2 q = float2(dot(d, flow.xy), dot(d, float2(-flow.y, flow.x)));
+    float r = length(q);
+    float front = lerp(0.35, 1.0, t * (2.0 - t));
+    float arc = (1.0 - smoothstep(0.012, 0.055, abs(r - front)))
+              * smoothstep(-0.12, 0.45, q.x);
+    // Small, forward-scattered beads in the film, clipped by the same coverage as the arc.
+    float2 a = q - float2(front * 0.94,  0.27);
+    float2 b = q - float2(front * 0.77, -0.44);
+    float beads = 1.0 - smoothstep(0.0003, 0.0024, min(dot(a,a),dot(b,b)));
+    return (arc * 0.55 + beads) * (1.0 - t);
+}
+
+float4 ZMWetInk(float2 uv, float mask, float clock, float3 core, float3 edge, float3 spec,
+                float3 style, float3 h0, float3 f0, float3 h1, float3 f1, float3 h2, float3 f2)
+{
+    // Single G8 lookup. Derivatives are evaluated before any divergent return.
+    float2 g = float2(ddx(mask), ddy(mask));
+    float slope = max(length(g), 0.0001);
+    float px = (mask - 0.085) / slope;
+    float cover = smoothstep(-0.65, 0.65, px);
+    if (cover <= 0.0) return 0;
+    float2 p = uv * float2(2304.0, 1728.0);
+    float depth = smoothstep(0.09, 0.74, mask);
+    float film = smoothstep(0.08, 0.32, mask);
+    float3 base = lerp(edge, core, 0.20 + depth * 0.80) * float3(1.0, 1.65, 1.25);
+    // A dark contact line, then a broken strip of reflected light on the lit side only.
+    float rim = 1.0 - smoothstep(0.45, 1.25, abs(px / max(style.y, 0.25) - 1.0));
+    float facing = saturate(dot(g / slope, float2(0.54, 0.84)));
+    float glints = smoothstep(-0.52, 0.65, sin(dot(p,float2(0.071,0.045))) +
+                                         0.56 * sin(dot(p,float2(-0.11,0.106))));
+    base *= 0.66 + 0.34 * smoothstep(0.0, 3.5, px);
+    float sheen = rim * facing * glints * smoothstep(0.003, 0.018, slope);
+    float lip = smoothstep(0.11, 0.19, mask) * (1.0 - smoothstep(0.19, 0.30, mask));
+    base += edge * lip * (0.10 + 0.52 * facing * glints);
+    float splash = max(ZMTurfLanding(p,clock,h0,f0),
+                   max(ZMTurfLanding(p,clock,h1,f1), ZMTurfLanding(p,clock,h2,f2)));
+    // InkStyle.rgb = interior opacity, wet edge width (px), reflection gain.
+    base += spec * style.z * (1.15 * sheen + splash * film);
+    return float4(base, cover * saturate(style.x * lerp(0.80, 1.0, film) + 0.18 * sheen));
+}

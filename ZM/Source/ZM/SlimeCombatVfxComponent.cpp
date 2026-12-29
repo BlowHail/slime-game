@@ -29,6 +29,12 @@ namespace
     TAutoConsoleVariable<int32> CVarGelQuality(TEXT("zm.Combat.GelQuality"), 2,
         TEXT("0 original, 1 simplified gel, 2 adaptive gel"));
     constexpr int32 GelStride = 8;
+    TAutoConsoleVariable<int32> CVarBarrage(TEXT("zm.Combat.BarrageVfx"), 3,
+        TEXT("0: original gel, 1: V0.21.3b, 2: layered liquid, 3: active gel. Requires GelQuality > 0."));
+    TAutoConsoleVariable<int32> CVarWetTurf(TEXT("zm.Combat.WetTurf"), 1,
+        TEXT("0: original ink, 1: wet film drawn behind the slime"));
+    const FName TurfHitNames[] = { TEXT("InkHit0"), TEXT("InkHit1"), TEXT("InkHit2") };
+    const FName TurfFlowNames[] = { TEXT("InkFlow0"), TEXT("InkFlow1"), TEXT("InkFlow2") };
 }
 
 bool USlimeCombatVfxComponent::UseGel() const
@@ -36,17 +42,42 @@ bool USlimeCombatVfxComponent::UseGel() const
     return GelISM && CVarGelQuality.GetValueOnGameThread() > 0;
 }
 
-void USlimeCombatVfxComponent::PrepareGelDetail(int32 MovingCount)
+bool USlimeCombatVfxComponent::UseBarrage() const
+{
+    return UseGel() && BarrageMID && CVarBarrage.GetValueOnGameThread() != 0;
+}
+
+bool USlimeCombatVfxComponent::UseLiquid() const
+{
+    return LiquidMID && UseBarrage() && CVarBarrage.GetValueOnGameThread() >= 2;
+}
+
+bool USlimeCombatVfxComponent::UseActiveGel() const
+{
+    return UseLiquid() && CVarBarrage.GetValueOnGameThread() >= 3;
+}
+
+void USlimeCombatVfxComponent::PrepareGelDetail(int32 MovingCount, float Dt)
 {
     bFullDetail = MovingCount > 0 && MovingCount <= DetailCount && GelISM && CVarGelQuality.GetValueOnGameThread() >= 2;
-    if (!bFullDetail) return;
+    // Fade the whole volley across the detail boundary, including on a sudden split.
+    const float Limit = FMath::Max(1.f, float(DetailCount));
+    const float Target = 1.f - FMath::SmoothStep(0.55f * Limit, 1.25f * Limit, float(MovingCount));
+    BarrageDetail = FMath::Lerp(BarrageDetail, Target, 1.f - FMath::Exp(-26.f * Dt));
+    SatelliteDetail = 1.f - FMath::SmoothStep(Limit, 2.5f * Limit, float(MovingCount));
+    if (!bFullDetail && !UseBarrage()) return;
     const APlayerController* PC = GetWorld()->GetFirstPlayerController();
     ViewOrigin = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : GetOwner()->GetActorLocation();
+    // Arena cameras move back when the lens narrows. Match a 45-degree view
+    // so that a large on-screen drop still has its close-up details.
+    const float Fov = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetFOVAngle() : 45.f;
+    LiquidDetailDistance = DetailDistance * FMath::Clamp(0.414214f /
+        FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Fov, 15.f, 100.f) * 0.5f)), 1.f, 2.f);
 }
 
 bool USlimeCombatVfxComponent::ShowGelDetail(const FVector& Position) const
 {
-    return bFullDetail && FVector::DistSquared(ViewOrigin, Position) <= FMath::Square(DetailDistance);
+    return bFullDetail && FVector::DistSquared(ViewOrigin, Position) <= FMath::Square(UseLiquid() ? LiquidDetailDistance : DetailDistance);
 }
 
 USlimeCombatVfxComponent::USlimeCombatVfxComponent()
@@ -60,13 +91,21 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
 
     static ConstructorHelpers::FObjectFinder<UStaticMesh> DropMesh(TEXT("/Game/ZM/Combat/SM_GelDrop.SM_GelDrop"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Skin(TEXT("/Game/ZM/Combat/M_GelDrop.M_GelDrop"));
+    static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> BarrageSkin(
+        TEXT("/Game/ZM/Combat/M_GelDropBarrage.M_GelDropBarrage"), LOAD_NoWarn);
+    static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> LiquidSkin(
+        TEXT("/Game/ZM/Combat/M_GelDropLiquid.M_GelDropLiquid"), LOAD_NoWarn);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> TurfMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInk.M_SlimeTurfInk"));
+    static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> WetMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInkWet.M_SlimeTurfInkWet"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> SlashMat(TEXT("/Game/ZM/Combat/M_SlimeSlashArc.M_SlimeSlashArc"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> RingMat(TEXT("/Game/ZM/Combat/M_SlimeShockRing.M_SlimeShockRing"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> BoltMat(TEXT("/Game/ZM/Combat/M_SlimeArcBolt.M_SlimeArcBolt"));
     GelMesh = DropMesh.Object;
     GelMaterial = Skin.Object;
+    BarrageMaterial = BarrageSkin.Get();
+    LiquidMaterial = LiquidSkin.Get();
     TurfInkMaterial = TurfMat.Object;
+    WetTurfMaterial = WetMat.Get();
     SlashArcMaterial = SlashMat.Object;
     ShockRingMaterial = RingMat.Object;
     ArcBoltMaterial = BoltMat.Object;
@@ -104,6 +143,9 @@ void USlimeCombatVfxComponent::EndPlay(const EEndPlayReason::Type Reason)
     if (IsValid(ArcBoltISM)) ArcBoltISM->DestroyComponent();
     GelISM = nullptr;
     GelMID = nullptr;
+    BarrageMID = nullptr;
+    LiquidMID = nullptr;
+    ResetGelContacts();
     AcidTrailISM = nullptr;
     AcidTrailMID = nullptr;
     AcidTransforms.Reset();
@@ -112,6 +154,7 @@ void USlimeCombatVfxComponent::EndPlay(const EEndPlayReason::Type Reason)
     TurfTransforms.Reset();
     TurfOverlayMesh = nullptr;
     TurfInkMID = nullptr;
+    WetTurfMID = nullptr;
     TurfMaskTex = nullptr;
     for (auto& Upload : TurfUploads) Upload.Reset();
     TurfTexW = TurfTexH = 0;
@@ -152,6 +195,8 @@ void USlimeCombatVfxComponent::EnsureComponents()
     if (!GelMID && GelMaterial)
     {
         GelMID = UMaterialInstanceDynamic::Create(GelMaterial, this);
+        if (BarrageMaterial) BarrageMID = UMaterialInstanceDynamic::Create(BarrageMaterial, this);
+        if (LiquidMaterial) LiquidMID = UMaterialInstanceDynamic::Create(LiquidMaterial, this);
     }
 
     auto CreatePoolISM = [&](TObjectPtr<UInstancedStaticMeshComponent>& Target, UStaticMesh* Mesh)
@@ -239,9 +284,11 @@ void USlimeCombatVfxComponent::EnsureComponents()
     if (!TurfOverlayMesh && PlaneMesh && TurfInkMaterial)
     {
         TurfInkMID = UMaterialInstanceDynamic::Create(TurfInkMaterial, this);
+        if (WetTurfMaterial) WetTurfMID = UMaterialInstanceDynamic::Create(WetTurfMaterial, this);
         UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(Owner);
         MeshComp->SetStaticMesh(PlaneMesh);
-        if (TurfInkMID) MeshComp->SetMaterial(0, TurfInkMID);
+        TurfOverlayMesh = MeshComp;
+        SelectTurfMaterial();
         MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         MeshComp->SetGenerateOverlapEvents(false);
         MeshComp->SetCanEverAffectNavigation(false);
@@ -253,7 +300,6 @@ void USlimeCombatVfxComponent::EnsureComponents()
         MeshComp->SetVisibility(false);
         MeshComp->SetupAttachment(Owner->GetRootComponent());
         MeshComp->RegisterComponent();
-        TurfOverlayMesh = MeshComp;
     }
 
     if (!SlashArcISM && PlaneMesh && SlashArcMaterial)
@@ -331,6 +377,38 @@ int32 USlimeCombatVfxComponent::GetTurfInstanceCount() const
     return IsValid(TurfPatchISM) ? TurfPatchISM->GetInstanceCount() : 0;
 }
 
+void USlimeCombatVfxComponent::SelectTurfMaterial()
+{
+    const bool bWet = WetTurfMID && CVarWetTurf.GetValueOnGameThread() != 0;
+    UMaterialInstanceDynamic* Desired = bWet ? WetTurfMID.Get() : TurfInkMID.Get();
+    if (!Desired || TurfOverlayMesh->GetMaterial(0) == Desired) return;
+    // Both wet film and ray-marched slime render BeforeDOF. Distance sorting a room-sized
+    // plane against the moving player is unstable. Draw below mist (-1) and the body (0).
+    TurfOverlayMesh->SetTranslucentSortPriority(bWet ? -2 : 0);
+    TurfOverlayMesh->SetMaterial(0, Desired);
+}
+
+void USlimeCombatVfxComponent::ShowTurfImpact(const FVector& RelativePosition, const FVector& Direction, float RadiusCm)
+{
+    if (!WetTurfMID || !GetWorld() || !CVarWetTurf.GetValueOnGameThread()) return;
+    const float Now = GetWorld()->GetTimeSeconds();
+    const FVector2D Pos(RelativePosition);
+    int32 Slot = 0;
+    for (int32 I = 0; I < UE_ARRAY_COUNT(TurfPulses); ++I)
+    {
+        const FTurfPulse& Pulse = TurfPulses[I];
+        if (Now - Pulse.Start < 0.14f && FVector2D::DistSquared(Pos, Pulse.Center) < FMath::Square(0.35f * RadiusCm))
+        {
+            Slot = I;
+            break;
+        }
+        if (Pulse.Start < TurfPulses[Slot].Start) Slot = I;
+    }
+    TurfPulses[Slot] = {Pos, Now};
+    WetTurfMID->SetVectorParameterValue(TurfHitNames[Slot], FLinearColor(Pos.X, Pos.Y, RadiusCm));
+    WetTurfMID->SetVectorParameterValue(TurfFlowNames[Slot], FLinearColor(Direction.X, Direction.Y, Now));
+}
+
 bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm,
     float FloorZ, int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive)
 {
@@ -342,6 +420,12 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
 
     if (!bAnyActive)
     {
+        for (int32 I = 0; I < UE_ARRAY_COUNT(TurfPulses); ++I)
+        {
+            if (WetTurfMID && TurfPulses[I].Start >= 0.f)
+                WetTurfMID->SetVectorParameterValue(TurfHitNames[I], FLinearColor::Black);
+            TurfPulses[I] = {};
+        }
         bTurfOverlayActive = false;
         if (TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(false);
         return true;
@@ -359,6 +443,7 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
         TurfMaskTex->CompressionSettings = TC_Grayscale;
         TurfMaskTex->UpdateResource();
         TurfInkMID->SetTextureParameterValue(TEXT("InkMaskTex"), TurfMaskTex);
+        if (WetTurfMID) WetTurfMID->SetTextureParameterValue(TEXT("InkMaskTex"), TurfMaskTex);
         TurfTexW = TexW;
         TurfTexH = TexH;
         for (auto& Upload : TurfUploads)
@@ -530,6 +615,16 @@ void USlimeCombatVfxComponent::SyncFluidColors(const FLinearColor& GelColor, con
         GelMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
         GelMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
     }
+    if (BarrageMID)
+    {
+        BarrageMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
+        BarrageMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
+    }
+    if (LiquidMID)
+    {
+        LiquidMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
+        LiquidMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
+    }
     SharedFluidMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
     SharedFluidMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
 }
@@ -562,12 +657,26 @@ void USlimeCombatVfxComponent::SubmitInstances(UInstancedStaticMeshComponent* Po
     {
         Pool->SetCustomData(0, Count - 1, Custom, false);
     }
-    if (Old)
+    if (Pool == GelISM && !GelPrevious.IsEmpty())
+    {
+        Pool->BatchUpdateInstancesTransforms(0, Poses, GelPrevious, true, false, true);
+    }
+    else if (Old)
     {
         // UE 5.8 notifies the instance data manager for changed transforms and
         // custom data. Avoid rebuilding the entire scene proxy on every tick.
         Pool->BatchUpdateInstancesTransforms(0, MakeArrayView(Poses).Left(FMath::Min(Old, Count)), true, false, true);
     }
+}
+
+void USlimeCombatVfxComponent::PushGel(const FSlimeVisualBlob& B, bool bWithMotion)
+{
+    GelTransforms.Emplace(B.Rotation, B.Location, B.Scale3D);
+    // Beads split and merge. The last occupant of this slot can be unrelated.
+    if (bWithMotion) GelPrevious.Emplace(B.Rotation, B.Location - B.FrameTravel, B.Scale3D);
+    const FVector3f Axis(B.Rotation.GetAxisX() * (B.Scale3D.Y * 50.0));
+    const FVector3f Tail(B.TailOffset);
+    GelData.Append({Axis.X, Axis.Y, Axis.Z, Tail.X, Tail.Y, Tail.Z, B.Pull, B.Pulse});
 }
 
 void USlimeCombatVfxComponent::UpdateFieldVisuals(const TArray<FSlimeVisualBlob>& InBlobs, const TArray<FSlimeVisualThread>& InThreads,
@@ -577,20 +686,54 @@ void USlimeCombatVfxComponent::UpdateFieldVisuals(const TArray<FSlimeVisualBlob>
 
     Transforms.Reset();
     GelTransforms.Reset();
+    GelPrevious.Reset();
     GelData.Reset();
+    const bool bLiquid = UseLiquid();
+    if (GelISM) GelISM->SetHasPerInstancePrevTransforms(bLiquid);
     for (const FSlimeVisualBlob& B : InBlobs)
     {
         if (B.bGel && GelISM)
         {
-            GelTransforms.Emplace(B.Rotation, B.Location, B.Scale3D);
-            // M_GelDrop vertex inputs: axial radius, delayed tip displacement, pull, ripple.
-            const FVector3f Axis(B.Rotation.GetAxisX() * (B.Scale3D.Y * 50.0));
-            const FVector3f Tail(B.TailOffset);
-            GelData.Append({Axis.X, Axis.Y, Axis.Z, Tail.X, Tail.Y, Tail.Z, B.Pull, B.Pulse});
+            PushGel(B, bLiquid);
         }
         else
         {
             Transforms.Emplace(B.Rotation, B.Location, B.Scale3D);
+        }
+    }
+    const bool bBarrage = UseBarrage();
+    if (InBlobs.IsEmpty()) BarrageDetail = 1.f;
+    UMaterialInstanceDynamic* Skin = bLiquid ? LiquidMID.Get() : bBarrage ? BarrageMID.Get() : GelMID.Get();
+    if (GelISM && GelISM->GetMaterial(0) != Skin) GelISM->SetMaterial(0, Skin);
+    if (!bBarrage) GelContacts.Reset();
+    if (!GelContacts.IsEmpty())
+    {
+        // Render-only. The projectile can already be removed and its mass recalled.
+        const double Now = GetWorld()->GetTimeSeconds();
+        const bool bActive = UseActiveGel();
+        for (int32 I = GelContacts.Num() - 1; I >= 0; --I)
+        {
+            const FGelContact& Hit = GelContacts[I];
+            const float T = float((Now - Hit.Start) / (bActive ? 0.14 : 0.072));
+            if (T >= 1.f)
+            {
+                GelContacts.RemoveAtSwap(I, 1, EAllowShrinking::No);
+                continue;
+            }
+            if (bActive)
+            {
+                AppendBloom(Hit, T);
+                continue;
+            }
+            const float Spread = FMath::Lerp(0.92f, 1.38f, FMath::SmoothStep(0.f, 0.42f, T));
+            const float Thickness = FMath::Lerp(0.54f, 0.12f, FMath::SmoothStep(0.f, 0.55f, T));
+            const float Size = (1.f - FMath::SmoothStep(0.42f, 1.f, T)) * Hit.Radius;
+            if (Size < 0.25f) continue;
+            GelTransforms.Emplace(Hit.Rotation, Hit.Point + Hit.Rotation.GetAxisX() * (Thickness * Size),
+                FVector(Thickness, Spread, Spread) * (Size / 50.f));
+            if (bLiquid) GelPrevious.Add(GelTransforms.Last());
+            GelData.Append({0.f,0.f,0.f,0.f,0.f,0.f,0.f,bLiquid
+                ? float(EZMGelProfile::Burst) + 0.32f * T : float(EZMGelProfile::Contact)});
         }
     }
     SubmitInstances(GelISM, GelTransforms, GelData);
@@ -607,6 +750,110 @@ void USlimeCombatVfxComponent::UpdateFieldVisuals(const TArray<FSlimeVisualBlob>
         Transforms.Emplace(Rot, (T.Start + T.End) * 0.5, FVector(Width, Width, Len / 100.0));
     }
     SubmitInstances(ThreadISM, Transforms);
+}
+
+void USlimeCombatVfxComponent::ResetGelContacts()
+{
+    GelContacts.Reset();
+    BarrageDetail = 1.f;
+}
+
+void USlimeCombatVfxComponent::ShowGelContact(const FVector& Point, const FVector& Normal, float Radius,
+    EZMGelProfile Profile)
+{
+    if (!UseBarrage() || GelContacts.Num() >= 16 || Normal.IsNearlyZero()) return;
+    // The last moving shot may disappear this frame. Keep its chosen LOD
+    // through the burst, even if the next frame has no moving shots.
+    const bool bPetals = UseActiveGel() && GelContacts.Num() < 6 && ShowGelDetail(Point);
+    GelContacts.Add(FGelContact{Point, Normal.ToOrientationQuat(), Radius, GetWorld()->GetTimeSeconds(),
+        Profile, bPetals});
+}
+
+void USlimeCombatVfxComponent::ShapeBarrage(FSlimeVisualBlob& Drop, EZMGelProfile Profile, float Radius,
+    const FVector& Velocity, const FVector& TailDirection, float Age, float Phase, float FlightLeft, float Rate) const
+{
+    const bool bHeavy = Profile == EZMGelProfile::Heavy;
+    const bool bInk = Profile == EZMGelProfile::Ink;
+    const bool bPrism = Profile == EZMGelProfile::Prism;
+    const float Distance = float(FVector::Distance(ViewOrigin, Drop.Location));
+    const float Limit = UseLiquid() ? LiquidDetailDistance : DetailDistance;
+    const float Near = 1.f - FMath::SmoothStep(0.82f * Limit, Limit, Distance);
+    const float Detail = CVarGelQuality.GetValueOnGameThread() >= 2 ? BarrageDetail * Near : 0.f;
+    const float Sparse = Detail * (1.f - FMath::SmoothStep(1.6f, 4.5f, Rate));
+    const float Speed = FMath::Clamp(float(Velocity.Size()) / 1550.f, 0.25f, 1.25f);
+    const float Wave = Phase + Age * (bHeavy ? 18.f : 29.f);
+    const float Pulse = FMath::Sin(Wave);
+    const float Rise = FMath::SmoothStep(0.f, 0.056f, Age);
+    const float Release = FMath::SmoothStep(0.f, 0.035f, FlightLeft);
+    const FVector Axis = Drop.Rotation.GetAxisX();
+    const FVector Lag = FVector::VectorPlaneProject(-TailDirection, Axis);
+    // At a head-on bounce transverse lag vanishes. Fold the tail in and
+    // release it along the reflected path instead of flipping a long spike.
+    const float Turn = FMath::Clamp(float(FVector::DotProduct(Axis,TailDirection)), 0.f, 1.f);
+    const float Length = (bPrism ? 0.65f : bHeavy ? 0.83f : 1.f) * (1.f + 0.075f * Pulse);
+    Drop.bGel = true;
+    Drop.Scale3D = FVector((Radius / 50.f) * (bPrism ? 0.88f : 0.96f));
+    Drop.Pull = FMath::Clamp(TailStretch * Speed * Length * Rise * Release *
+        FMath::Lerp(0.70f, 1.f, Sparse) * FMath::Lerp(0.12f, 1.f, Turn), 0.f, 1.25f);
+    Drop.Pulse = float(Profile) + 0.068f * Pulse * (0.4f + 0.6f * Detail);
+    const float Sway = (bPrism ? 0.04f : bHeavy ? 0.18f : 0.36f) * FMath::Cos(Wave);
+    const float Sag = bInk ? 0.66f : bPrism ? 0.f : 0.15f;
+    Drop.TailOffset = (Lag * 1.68 + Drop.Rotation.GetAxisY() * Sway - FVector::UpVector * Sag)
+        * (Radius * TailInertia * Rise * Release * FMath::Lerp(0.58f, 1.f, Sparse));
+}
+
+void USlimeCombatVfxComponent::AppendLiquidDetails(TArray<FSlimeVisualBlob>& Out, FSlimeVisualBlob& Drop,
+    EZMGelProfile Profile, float Radius, float Age, float Phase, const FVector& TailDirection, bool bSplit) const
+{
+    const bool Heavy = Profile == EZMGelProfile::Heavy;
+    const bool Ink = Profile == EZMGelProfile::Ink;
+    const bool Prism = Profile == EZMGelProfile::Prism;
+    const EZMGelProfile Kind = Prism ? EZMGelProfile::Crystal : Ink ? EZMGelProfile::Paint :
+        Heavy ? EZMGelProfile::DoubleCore : bSplit ? EZMGelProfile::Split : EZMGelProfile::Liquid;
+    const FVector Forward = Drop.Rotation.GetAxisX();
+    const FVector Side = Drop.Rotation.GetAxisY();
+    // At launch the core lags. After reflection it continues towards the old contact.
+    const float Turn = FMath::Clamp(float(FVector::DotProduct(Forward, TailDirection)), 0.f, 1.f);
+    const float Wave = Phase + Age * (Heavy ? 13.f : 19.f);
+    const float Slosh = FMath::Sin(Wave) * 0.61f - 0.38f * (1.f - FMath::SmoothStep(0.f, 0.12f, Age));
+    Drop.Pulse = float(Kind) + 0.36f * FMath::Lerp(-1.f, Slosh, Turn);
+    Drop.Pull *= bSplit ? 0.82f : 1.f;
+    Drop.TailOffset += Side * (Radius * Drop.Pull * 0.44f * FMath::Cos(Wave));
+    if (Prism || SatelliteDetail <= 0.f || CVarGelQuality.GetValueOnGameThread() < 2 ||
+        FVector::DistSquared(ViewOrigin, Drop.Location) > FMath::Square(LiquidDetailDistance)) return;
+
+    // Evaluate the small drops directly from flight time. No actors, simulation,
+    // collision or extra RNG. Their necks pinch off before the droplets separate.
+    const float Open = Turn * FMath::SmoothStep(0.04f, 0.1f, Age) * FMath::SmoothStep(0.f, 0.42f, Drop.Pull);
+    const float Fade = Open * SatelliteDetail;
+    if (Fade < 0.08f) return;
+    const int32 Count = !bFullDetail ? 1 : Heavy ? 3 : Ink ? 2 : 1;
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const float Sign = (FMath::Cos(Phase) < 0.f) != (I == 1) ? -1.f : 1.f;
+        const float Cycle = Wave + 2.18f * I;
+        const float Separate = 0.5f + 0.5f * FMath::Sin(Cycle);
+        const float Drift = (0.78f + 0.65f * Separate + 0.15f * FMath::Cos(Cycle * 1.4f)) * Sign;
+        const float Back = 1.34f + I * 0.65f + Separate * 1.34f;
+        const float Size = (0.36f - I * 0.069f) * Fade * (bSplit ? 0.84f : 1.f);
+        const FVector Offset = Side * Drift - Forward * Back +
+            FVector::UpVector * (Ink ? -0.45f - 0.55f * Separate : 0.21f * FMath::Cos(Cycle));
+        const FVector Pos = Drop.Location + Offset * (Radius * Open) + Drop.TailOffset * (0.65f * Open);
+        const float Join = 1.f - FMath::SmoothStep(0.46f, 0.89f, Separate);
+        if (Join > 0.05f && I < 2 && bFullDetail)
+        {
+            const FVector Root = Drop.Location - Forward * (Radius * 0.44f);
+            AppendFilament(Out, Root, Pos, Radius * Size * 0.72f * Join, 0.40f + 0.46f * Separate);
+        }
+        FSlimeVisualBlob& Bead = Out.AddDefaulted_GetRef();
+        Bead.bGel = true;
+        Bead.Location = Pos;
+        Bead.FrameTravel = Drop.FrameTravel;
+        Bead.Rotation = (-Offset).ToOrientationQuat();
+        Bead.Scale3D = FVector(Radius / 50.f * Size);
+        Bead.Pull = 0.42f * Join;
+        Bead.Pulse = float(EZMGelProfile::Bead) + 0.2f * Separate;
+    }
 }
 
 void USlimeCombatVfxComponent::ShedGelDrops(const FVector& Origin, const FVector& Velocity)
@@ -638,6 +885,7 @@ void USlimeCombatVfxComponent::AppendFilament(TArray<FSlimeVisualBlob>& Out,
     const double Width = FMath::Min(Radius * FilamentWidth / 50.0, Len * 0.004);
     Stem.Scale3D = FVector(Len * 0.01, Width, Width);
     Stem.Pull = -Neck;
+    if (UseLiquid()) Stem.Pulse = float(UseActiveGel() ? EZMGelProfile::Stream : EZMGelProfile::Strand);
     if (ShowGelDetail(A))
     {
         Stem.TailOffset = FVector::DownVector * FMath::Min(9.0, Len * 0.049);
@@ -650,6 +898,7 @@ void USlimeCombatVfxComponent::AppendImpact(TArray<FSlimeVisualBlob>& Out, const
     FSlimeVisualBlob& Blob = Out.AddDefaulted_GetRef();
     Blob.bGel = true;
     Blob.Location = Position;
+    if (UseLiquid()) Blob.Pulse = float(UseActiveGel() ? EZMGelProfile::Pool : EZMGelProfile::Settled) + 0.3f * FMath::Min(1.f, Age * 4.f);
     // A wall hit still settles on the traced floor. Its normal only drives the initial squash.
     const float Settle = FMath::SmoothStep(0.f, 0.115f, Age);
     const FVector Up = bAttached ? Normal : FVector::UpVector;
@@ -679,6 +928,48 @@ void USlimeCombatVfxComponent::AppendReturn(TArray<FSlimeVisualBlob>& Out, const
     const FVector Rest = bAttached ? FVector(0.96, 0.96, 0.75) : FVector(1.2, 1.2, 0.24);
     Drop.Scale3D = FMath::Lerp(Rest, FVector(0.84), Rise) * Base;
     Drop.Pull = FMath::Clamp((Rise * 0.39f + Flying * 0.6f) * TailStretch, 0.f, 1.24f);
+    if (UseLiquid())
+    {
+        Drop.FrameTravel = Velocity * FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, 0.05f);
+        if (UseActiveGel())
+        {
+            Drop.Pulse = float(EZMGelProfile::Gather) + 0.34f * Rise;
+            if (ShowGelDetail(Position) && Rise > 0.25f && Distance > 45.f)
+            {
+                const FVector Side = Drop.Rotation.GetAxisY();
+                const FVector Join = Drop.Location - Axis * (Radius * Size * 0.37f);
+                const FVector Travel = Drop.FrameTravel;
+                const float Reach = Radius * Size * Rise * FMath::SmoothStep(45.f, 228.f, Distance);
+                for (float Sign : {-1.f, 1.f})
+                {
+                    const FVector End = Join + (Side * (0.84 * Sign) - Axis * (Sign < 0 ? 2.7 : 1.8)) * Reach;
+                    AppendFilament(Out, Join, End, 0.26f * Reach, 0.22f);
+                    if (Reach < 3.f) continue;
+                    FSlimeVisualBlob& Bead = Out.AddDefaulted_GetRef();
+                    Bead.bGel = true;
+                    Bead.Location = End;
+                    Bead.Scale3D = FVector(Reach * 0.006f);
+                    Bead.FrameTravel = Travel;
+                    Bead.Pulse = float(EZMGelProfile::Dew);
+                }
+            }
+            return;
+        }
+        Drop.Pulse = float(EZMGelProfile::Recall) + 0.32f * Rise;
+        // Two filaments gather into one as the drop reaches the player.
+        if (ShowGelDetail(Position) && Distance > 70.f && Rise > 0.35f)
+        {
+            const FVector Side = Drop.Rotation.GetAxisY();
+            const FVector Join = Drop.Location - Axis * (Radius * Size * 0.6f);
+            const float Width = Radius * Size * Rise;
+            for (float Sign : {-1.f, 1.f})
+            {
+                AppendFilament(Out, Join, Join + (Side * (0.62 * Sign) - Axis * (Sign < 0 ? 2.4 : 1.7)) * Width,
+                    Width * 0.16f, 0.3f);
+            }
+            return;
+        }
+    }
     if (ShowGelDetail(Position))
     {
         Drop.TailOffset = FVector::DownVector * (Radius * Size * Rise * 0.52f);
@@ -782,6 +1073,7 @@ void USlimeCombatVfxComponent::SpawnRecallDroplets(const FVector& Origin, float 
 void USlimeCombatVfxComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(Dt, TickType, TickFunction);
+    if (bTurfOverlayActive && IsValid(TurfOverlayMesh)) SelectTurfMaterial();
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
     UpdateDroplets(SafeDt);
     UpdateSpikes(SafeDt);

@@ -1,4 +1,5 @@
 #pragma once
+#include "ActiveGel.ush"
 
 float3 ZMGelDeform(float2 UV, float3 N, float Ax, float Ay, float Az,
     float Bx, float By, float Bz, float Pull, float Pulse)
@@ -38,4 +39,166 @@ float3 ZMGelSkin(float3 Gel, float3 Core, float3 N, float3 ViewDir, float3 Pos, 
     float3 dye=lerp(Gel*Gel*Gel,Gel,rim)*(0.045+0.12*lit+0.22*rim);
     float3 glow=Core.rgb*(0.045*caustic*f+0.17*rim*rim);
     return dye+glow+float3(1,0.97,0.9)*(1.1*pow(h,100)+0.075*pow(h,15)+0.074*pow(rim,5));
+}
+
+// V0.21.3b. Keep the original eight floats. The last one carries a small signed
+// oscillation around an integer profile: 0 = original (return/filament/field),
+// 1 = light, 2 = heavy, 3 = ink, 4 = prism, 5 = contact.
+float3 ZMBarrageDeform(float2 uv, float3 n, float ax, float ay, float az,
+    float bx, float by, float bz, float pull, float pulse)
+{
+    float kind = round(pulse);
+    if (kind >= 25 && kind <= 27)
+        return ZMActiveJet(2*uv.x-1,n,float3(ax,ay,az),float3(bx,by,bz),-pull);
+    if (kind < 0.5 || pull < 0)
+        return ZMGelDeform(uv,n,ax,ay,az,bx,by,bz,pull,pulse);
+    if (kind >= 16) return ZMActiveShape(n,float3(ax,ay,az),float3(bx,by,bz),pull,kind,(pulse-kind)*2.77);
+    if (kind == 13)
+        return ZMGelDeform(uv,n,ax,ay,az,bx,by,bz,pull,0.035);
+    if (kind == 15) return 0;
+    if (kind >= 6 && kind != 10)
+    {
+        float3 axis = float3(ax,ay,az);
+        float3 bend = float3(bx,by,bz);
+        float u = uv.x*2-1;
+        float3 ring = n*length(axis)-u*axis;
+        float back = saturate(-u);
+        float lag = back*back;
+        float swing = (pulse-kind)*2.75;
+        float taper = smoothstep(0.08,0.92,back);
+        float width = 1-taper*lerp(0.34,0.84,saturate(pull));
+        // Uneven shoulders and a swelling of liquid behind the pinched waist.
+        float bulge = sin(uv.y*12.566 + swing*2.3 + u*3.8);
+        width += (0.073*bulge + 0.042*swing) * (1-u*u);
+        width += 0.22*smoothstep(0.79,0.99,back);
+        if (kind == 7) width += 0.09*(1-back);
+        if (kind == 8) width += 0.13*(1-taper);
+        if (kind == 9) width = (0.85-0.62*abs(u))*(1+0.14*cos(uv.y*37.699));
+        if (kind == 11) width = 1-0.36*taper;
+        return ring*(width-1)+(bend-axis*(1.72*pull))*lag;
+    }
+    if (kind > 4.5) return 0;
+
+    float3 a = float3(ax,ay,az);
+    float3 radial = n * length(a) - a * (2 * uv.x - 1);
+    float x = 2 * uv.x - 1;
+    // No axial displacement at or ahead of the equator. Elongate the rear
+    // rings only. A narrow waist opens out slightly at the travelling tip.
+    float t = saturate(-x);
+    float lag = t * t;
+    float neck = smoothstep(0.04, 0.91, t);
+    float width = 1.0 - neck * lerp(0.40, 0.84, saturate(pull));
+    width += (pulse - kind) * (1.0 - x*x);
+    width += 0.12 * smoothstep(0.86, 1.0, t);
+    if (kind == 2) width += 0.07 * (1.0 - t);
+    if (kind == 4) width = 0.76 - 0.54 * abs(x);
+    float3 bend = float3(bx,by,bz);
+    return radial * (width - 1) + (bend - a * (1.92 * pull)) * lag;
+}
+
+// V0.21.3b.2. The shell, displaced internal lenses and caustics are evaluated on
+// one opaque surface. No scene-colour read or translucent sorting dependency.
+float3 ZMLiquidSkin(float3 gel, float3 n, float3 v, float3 pos, float2 uv, float kind, float state)
+{
+    float3 geom = normalize(cross(ddy(pos),ddx(pos))+1e-8);
+    geom = faceforward(geom,-v,geom);
+    float3 axisX = normalize(cross(v,float3(0,0,1))+float3(0.00001,0,0));
+    float3 axisY = cross(axisX,v);
+    float2 p = float2(dot(n,axisX),dot(n,axisY));
+    float wave = state*2.75;
+    float head = smoothstep(0.12,0.54,uv.x);
+    float3 nn = normalize(lerp(n,geom,0.32));
+    float f = saturate(dot(nn,v));
+    float sky = saturate(0.52+0.42*p.y-0.26*p.x);
+    float3 mint = float3(0.08,1.26,0.84);
+    float3 deep = float3(0.009,0.275,0.23);
+    float3 milk = float3(0.80,2.16,1.76);
+    if (kind == 8) { mint = float3(0.09,1.34,1.22); deep = float3(0.008,0.43,0.48); }
+    if (kind == 9) { mint = float3(0.37,1.18,1.78); deep = float3(0.08,0.33,0.76); }
+    // Keep the warm affinity of the maw form.
+    if (gel.r > gel.g) { mint = float3(1.78,0.62,0.23); deep = float3(0.78,0.12,0.045); milk = float3(2.5,1.8,0.91); }
+    float3 shell = lerp(mint,milk,sky*sky*0.84);
+    float band = saturate(1-abs(f-0.49)*4.0);
+    shell = lerp(deep*0.46,shell,smoothstep(0.04,0.43,f));
+    shell += milk * band*band*(0.30+0.23*sky);
+    float3 color = shell;
+    if (kind != 11 && kind != 12)
+    {
+        // Parallax from the undeformed radial normal. Shift the core axially
+        // during launch and reflection without shifting the projectile.
+        float2 q = p - float2(0.16*wave,-0.12 + 0.07*wave);
+        float u = uv.x*2-1-0.22*wave;
+        float2 c = q + float2(0.04*sin(p.y*6+wave*2),0.04*sin(5*q.x-wave));
+        float d = length(c*float2(0.96,1.07)) + 0.14*abs(u);
+        if (kind == 7)
+            d = min(length(c+float2(0.28,0.04))*1.53,length(c-float2(0.41,0.15))*2.16);
+        if (kind == 9) d = abs(u)*0.5 + abs(q.x+0.35*q.y);
+        float lens = 1-smoothstep(0.50,0.67,d);
+        float caustic = saturate(1-abs(d-0.60)*10);
+        float3 inner = lerp(deep,mint,saturate(0.17-0.78*q.y+0.40*q.x));
+        inner += milk*0.26*caustic*saturate(0.46-p.y);
+        color = lerp(shell,inner,lens*smoothstep(0.08,0.37,uv.x));
+        color += milk*caustic*caustic*head*(0.15+0.24*saturate(-p.y));
+        if (kind == 9) color += milk*pow(saturate(1-abs(uv.y-0.57)*7),2)*2;
+        if (kind == 10) color = lerp(milk*1.24,color,saturate(3.1*state));
+        if (kind == 15) color = lerp(color,lerp(deep,mint,0.36+0.24*f),saturate(state*2.5));
+    }
+    // Broad, soft studio reflection and a tiny pin light at the far edge.
+    float2 spec = p - float2(-0.36+0.11*wave,0.43);
+    float2 arc = float2(spec.x+0.67*spec.y,spec.y-0.67*spec.x);
+    float gloss = 1-smoothstep(0.12,0.38,length(arc*float2(1,2.1)));
+    float pin = 1-smoothstep(0.05,0.15,length(p-float2(0.41,0.34+0.13*wave)));
+    color += float3(2.6,3.1,2.8)*(gloss*0.74+pin*0.82);
+    if (kind == 7 || kind == 9)
+    {
+        float2 star = abs(p-float2(0.41,0.34+0.13*wave));
+        float flare = saturate(1-12*min(star.x,star.y)-2.6*max(star.x,star.y));
+        color += milk * flare * (1.4+wave);
+    }
+    color += milk*pow(saturate(1-abs(f-0.55)*4.6),2)*saturate(-p.y*1.4);
+    if (kind == 12) return lerp(deep,mint,0.2+0.7*f);
+    if (kind == 11) return lerp(mint*0.42,milk,f) + gloss*2;
+    return color*(0.72+0.28*head);
+}
+
+float3 ZMBarrageSkin(float3 gel, float3 core, float3 n, float3 viewDir, float3 pos,
+    float clock, float2 uv, float pulse)
+{
+    float kind = round(pulse);
+    if (kind >= 16) return ZMActiveSkin(n,viewDir,pos,uv,kind,(pulse-kind)*2.77);
+    if (kind >= 6) return ZMLiquidSkin(gel,n,viewDir,pos,uv,kind,pulse-kind);
+    // Interpolated profile is constant across an instance. The return and
+    // landed drop must still match the old surface at the point of handoff.
+    if (kind < 0.5) return ZMGelSkin(gel,core,n,viewDir,pos,clock,uv);
+    float3 geom = normalize(cross(ddy(pos),ddx(pos)) + 1e-8);
+    geom = faceforward(geom,-viewDir,geom);
+    n = normalize(lerp(n,geom,0.26));
+    float ripple = (pulse - kind) * 12.0;
+    float3 light = normalize(float3(-0.42 + 0.16*ripple,0.27,0.86));
+    float h = saturate(dot(n,normalize(light + viewDir)));
+    float facing = saturate(dot(n,viewDir));
+    float rim = 1 - facing;
+    float lit = saturate(0.48 + 0.52*dot(n,light));
+    float head = smoothstep(0.20,0.72,uv.x);
+    float lens = saturate(1 - abs(uv.x - 0.72 - 0.04*ripple) * 4.4);
+    float backlight = saturate(dot(n,normalize(float3(0.32,-0.5,-0.82))) + 0.25);
+    // Opaque emerald body, light through the far side, a broken mint rim and
+    // one small specular reflection on the leading bulb, never a white tail.
+    float3 tint = lerp(gel*gel,gel,0.38 + 0.54*lit);
+    float3 body = tint * (0.12 + 0.28*lit + 0.36*head);
+    float pool = smoothstep(0.36,0.76,uv.x) * (0.55 + 0.45 * facing);
+    body += lerp(gel,core,0.30) * pool * float3(0.58,0.57,0.40);
+    body += core * (0.32*lens*lens*facing + 0.54*rim*rim*(0.28+lit) + 0.32*backlight*head);
+    body += float3(0.89,1,0.97) * (0.72*pow(h,88) + 0.13*pow(h,12)) * (0.53+0.47*head);
+    // Keep a legible leading crescent even when the camera looks down the tail.
+    float cap = saturate(1 - abs(facing - 0.33) * 4.4);
+    float glint = saturate(1 - abs(n.z - (0.84 + ripple * 0.07)) * 6);
+    body += float3(0.36,1.0,0.84) * (cap*cap*head*head*(0.4+0.86*glint));
+    body += float3(0.86,1.0,0.95) * glint*glint*lens*lens * 1.55;
+    if (kind == 4)
+    {
+        float spine = saturate(1 - abs(uv.y - 0.57) * 9.0);
+        body = lerp(body, float3(0.15,0.56,0.64),0.38) + float3(0.62,0.93,1)*spine*head;
+    }
+    return body * (0.55 + 0.45*head);
 }

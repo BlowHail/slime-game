@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GroundMist.h"
 #include "Kismet/GameplayStatics.h"
 #include "SlimeCombatVfxComponent.h"
@@ -25,6 +26,12 @@ namespace
     constexpr uint32 ProcFlag_DashNova      = 1u << 5;
     constexpr uint32 ProcFlag_MawBarrage    = 1u << 6;
     constexpr uint32 ProcFlag_WhipWave      = 1u << 7;
+
+    EZMGelProfile ProjectileSkin(uint32 Mask, bool bInk, bool bHeavy)
+    {
+        return (Mask & ProcFlag_PrismShrapnel) ? EZMGelProfile::Prism :
+            bInk ? EZMGelProfile::Ink : bHeavy ? EZMGelProfile::Heavy : EZMGelProfile::Light;
+    }
 
     bool SweepCombat(UWorld* World, TArray<FZMCombatHit>& Out, const FVector& Start, const FVector& End,
         const FCollisionObjectQueryParams& Types, const FCollisionShape& Shape, const FCollisionQueryParams& Params,
@@ -1165,6 +1172,7 @@ void USlimeCombatComponent::SpawnSecondaryShards(const FVector& Origin, int32 Sh
         Shard.Pos = Origin + Dirs[K] * 14.0;
         Shard.Vel = Dirs[K] * Speed;
         Shard.TailDirection = Dirs[K];
+        Shard.RipplePhase = K * 2.4f;
         Shard.RadiusCm = 13.f;
         Shard.Mass = 0.f;
         Shard.Damage = FMath::Max(8.f, BaseDmg);
@@ -1197,6 +1205,7 @@ void USlimeCombatComponent::FireSlideWaveBlades(const FVector& SlideDir)
             Blade.Pos = Origin + ShotDir * 24.0;
             Blade.Vel = ShotDir * (BaseProjectileSpeed * 1.05f);
             Blade.TailDirection = ShotDir;
+            Blade.RipplePhase = K * 2.4f + Side;
             Blade.RadiusCm = 20.f;
             Blade.Mass = 0.f;
             Blade.Damage = BladeDmg;
@@ -1589,6 +1598,7 @@ int32 USlimeCombatComponent::TriggerViolentRecall()
 
 void USlimeCombatComponent::ClearAllFieldFluid()
 {
+    if (USlimeCombatVfxComponent* Vfx = GetVfxComponent()) Vfx->ResetGelContacts();
     for (const FSlimeFieldBlob& B : FieldBlobs)
     {
         if (const FZMCombatTarget Target = B.AttachedTarget)
@@ -1636,6 +1646,9 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
     UWorld* World = GetWorld();
     if (!World || Projectiles.IsEmpty()) return;
     const bool bArena = World->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    USlimeCombatVfxComponent* GelVfx = GetVfxComponent();
+    const bool bBarrage = GelVfx && GelVfx->UseBarrage();
+    const float TailFollow = 1.f - FMath::Exp((bBarrage ? -43.f : -18.f) * Dt);
 
     const FVector OwnerCenter = GetOwnerBodyCenter();
     FLinearColor Gel, Core;
@@ -1653,7 +1666,7 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
                 Vfx->ShedGelDrops(P.Pos - P.Vel.GetSafeNormal() * (P.RadiusCm * 2.2f), P.Vel);
             }
         }
-        P.TailDirection = FMath::Lerp(P.TailDirection, P.Vel.GetSafeNormal(), 1.f - FMath::Exp(-18.f * Dt));
+        P.TailDirection = FMath::Lerp(P.TailDirection, P.Vel.GetSafeNormal(), TailFollow);
         const FVector PrevPos = P.Pos;
         const FVector Step = P.Vel * Dt;
         const FVector NextPos = PrevPos + Step;
@@ -1717,7 +1730,7 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
             ApplyCombatDamage(HitActor, P.Damage, HitDir, P.bIsHeavy ? 420.f : 200.f, ImpactLoc, P.bIsHeavy, false, false, 0.f, 0.f, P.bIsSplit, ShotProcCoeff, P.ProcMask, P.ProcDepth);
             if (P.bIsInkShot)
             {
-                TriggerInkSplashImpact(ImpactLoc, P.Damage * 0.30f, HitActor);
+                TriggerInkSplashImpact(ImpactLoc, HitDir, P.Damage * 0.30f, HitActor);
             }
 
             if (!P.bIsSecondaryShard && !IsValidCombatTarget(HitActor))
@@ -1739,7 +1752,11 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
                 }
             }
 
-            if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+            if (bBarrage && (P.PierceLeft > 0 || P.BouncesLeft > 0))
+            {
+                GelVfx->SpawnImpactSplash(ImpactLoc, HitDir, 44.f, 2, false, Gel, Core);
+            }
+            else if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
                 Vfx->SpawnImpactSplash(ImpactLoc, HitDir, P.bIsHeavy ? 115.f : 80.f, P.bIsHeavy ? 8 : 4, P.bIsHeavy && P.PierceLeft == 0, Gel, Core);
             }
@@ -1795,6 +1812,8 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
             }
             // The terminal hit owns all of the mass and any pickaxe, including
             // when bounce charges remain but there is no valid destination.
+            if (bBarrage) GelVfx->ShowGelContact(ImpactLoc, ImpactNorm, P.RadiusCm,
+                ProjectileSkin(P.ProcMask, P.bIsInkShot, P.bIsHeavy));
             if (!P.bIsSecondaryShard && !P.bIsInkShot)
                 SpawnFieldBlob(ImpactLoc, P.bIsHeavy ? 23.f : 18.f, P.Mass, HitActor, P.bHasPickaxe, ImpactNorm);
             bLanded = true;
@@ -1819,9 +1838,11 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
                 }
                 continue;
             }
+            if (bBarrage) GelVfx->ShowGelContact(WallHit.ImpactPoint, WallHit.ImpactNormal, P.RadiusCm,
+                ProjectileSkin(P.ProcMask, P.bIsInkShot, P.bIsHeavy));
             if (P.bIsInkShot)
             {
-                TriggerInkSplashImpact(WallHit.ImpactPoint - HitDir * 14.0, P.Damage * 0.30f, nullptr);
+                TriggerInkSplashImpact(WallHit.ImpactPoint - HitDir * 14.0, HitDir, P.Damage * 0.30f, nullptr);
             }
             else if (!P.bIsSecondaryShard)
             {
@@ -1841,15 +1862,16 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
             {
                 if (P.bIsInkShot)
                 {
-                    TriggerInkSplashImpact(P.Pos, P.Damage * 0.30f, nullptr);
+                    TriggerInkSplashImpact(P.Pos, HitDir, P.Damage * 0.30f, nullptr);
                 }
                 else if (!P.bIsSecondaryShard)
                 {
                     SpawnFieldBlob(P.Pos, P.bIsHeavy ? 27.f : 21.f, P.Mass, nullptr, P.bHasPickaxe, FVector::UpVector);
                 }
-                if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+                // Range expiry still deposits a recallable field blob or ink. No false hit burst.
+                if (GelVfx && !bBarrage)
                 {
-                    Vfx->SpawnImpactSplash(P.Pos, P.Vel.GetSafeNormal2D(), P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 4, P.bIsHeavy, Gel, Core);
+                    GelVfx->SpawnImpactSplash(P.Pos, P.Vel.GetSafeNormal2D(), P.bIsHeavy ? 105.f : 72.f, P.bIsHeavy ? 9 : 4, P.bIsHeavy, Gel, Core);
                 }
                 bLanded = true;
             }
@@ -2017,8 +2039,12 @@ void USlimeCombatComponent::SyncMassAndVisuals()
     TArray<FSlimeVisualBlob> VisualBlobs;
     TArray<FSlimeVisualThread> VisualThreads;
     const bool bGel = Vfx->UseGel();
+    const bool bBarrage = Vfx->UseBarrage();
+    const bool bLiquid = Vfx->UseLiquid();
+    const bool bActiveGel = Vfx->UseActiveGel();
+    const float FireRate = bBarrage ? BuildStats.GetEffectiveFireRateMultiplier() * GetHuntFrenzyAttackSpeedMultiplier() : 1.f;
     const int32 NumBlobs = Projectiles.Num() + FieldBlobs.Num();
-    VisualBlobs.Reserve(bGel ? 2 * NumBlobs : NumBlobs);
+    VisualBlobs.Reserve((bGel ? 2 * NumBlobs : NumBlobs) + (bLiquid ? FMath::Min(36, 3 * Projectiles.Num()) : 0));
     if (!bGel) VisualThreads.Reserve(NumBlobs);
     // Flying projectiles + elastic launch tethers
     for (const FSlimeProjectile& P : Projectiles)
@@ -2027,10 +2053,25 @@ void USlimeCombatComponent::SyncMassAndVisuals()
         VB.Location = P.Pos;
         VB.Rotation = P.Vel.IsNearlyZero() ? FQuat::Identity : P.Vel.ToOrientationQuat();
         const float Base = (P.RadiusCm * 2.f) / 100.f;
-        if (bGel)
+        if (bBarrage)
+        {
+            const EZMGelProfile Profile = ProjectileSkin(P.ProcMask, P.bIsInkShot, P.bIsHeavy);
+            const float Phase = P.RipplePhase + (P.VolleyId % 31u) * 2.39996f;
+            const float Left = (P.MaxRangeCm - P.TraveledCm) / FMath::Max(1.f, float(P.Vel.Size()));
+            Vfx->ShapeBarrage(VB, Profile, P.RadiusCm, P.Vel, P.TailDirection, P.FlightAge, Phase, Left, FireRate);
+            if (bLiquid)
+            {
+                VB.FrameTravel = P.Vel * FMath::Min(P.FlightAge, FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, 0.05f));
+                if (bActiveGel)
+                    Vfx->AppendActiveGel(VisualBlobs, VB, Profile, P.RadiusCm, P.FlightAge, Phase, P.TailDirection, P.bIsSplit);
+                else
+                    Vfx->AppendLiquidDetails(VisualBlobs, VB, Profile, P.RadiusCm, P.FlightAge, Phase, P.TailDirection, P.bIsSplit);
+            }
+        }
+        else if (bGel)
         {
             const FVector Axis = VB.Rotation.GetAxisX();
-            const float Phase = P.FlightAge * 35.f + P.RipplePhase + static_cast<float>(Axis.Y * 4.0);
+            const float Phase = P.FlightAge * 35.f + (P.bIsSecondaryShard ? 0.f : P.RipplePhase) + static_cast<float>(Axis.Y * 4.0);
             const float Speed = FMath::Clamp(static_cast<float>(P.Vel.Size()) / 1550.f, 0.25f, 1.2f);
             VB.bGel = true;
             VB.Scale3D = FVector(Base * (1.f - 0.075f * Speed));
@@ -2056,12 +2097,13 @@ void USlimeCombatComponent::SyncMassAndVisuals()
             if (P.bTetherAlive)
             {
                 const float Stretch = FMath::SmoothStep(40.f, 230.f, static_cast<float>(FVector::Distance(OwnerCenter, P.Pos)));
-                const float Radius = (P.bIsHeavy ? 16.f : 12.f) * (1.f - 0.44f * Stretch);
-                Vfx->AppendFilament(VisualBlobs, OwnerCenter, P.Pos, Radius, 0.42f + 0.48f * Stretch);
+                const float Radius = (P.bIsHeavy ? 16.f : 12.f) * (1.f - (bBarrage ? 0.61f : 0.44f) * Stretch);
+                const float Neck = bBarrage ? 0.27f + 0.69f * Stretch : 0.42f + 0.48f * Stretch;
+                Vfx->AppendFilament(VisualBlobs, OwnerCenter, P.Pos, Radius, Neck);
             }
             else if (P.DetachTime >= 0.f && Vfx->ShowGelDetail(P.Pos))
             {
-                const float Left = 1.f - FMath::SmoothStep(0.f, 0.075f, P.FlightAge - P.DetachTime);
+                const float Left = 1.f - FMath::SmoothStep(0.f, bBarrage ? 0.058f : 0.075f, P.FlightAge - P.DetachTime);
                 if (Left > 0.05f)
                 {
                     // Retract each broken end towards its own moving anchor.
@@ -2188,7 +2230,7 @@ void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorC
     {
         if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
         {
-            Vfx->PrepareGelDetail(Projectiles.Num() + FieldBlobs.Num() - GetReadyRecallBlobCount());
+            Vfx->PrepareGelDetail(Projectiles.Num() + FieldBlobs.Num() - GetReadyRecallBlobCount(), SafeDt);
         }
     }
     UpdateProjectiles(SafeDt);
@@ -2438,6 +2480,7 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
 
     int32 AliveCells = 0;
     bool bAnyCellExpired = false;
+    bool bLostCoverage = false;
     for (int32 Row = 0; Row < TurfGridRows; ++Row)
     {
         for (int32 Col = 0; Col < TurfGridCols; ++Col)
@@ -2445,7 +2488,10 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
             FTurfCell& Cell = TurfCells[Row * TurfGridCols + Col];
             if (Cell.Remaining > 0.f)
             {
+                const float Cutoff = Cell.MaxDuration * 0.05f;
+                const bool bWasEffective = Cell.Remaining > Cutoff;
                 Cell.Remaining = FMath::Max(0.f, Cell.Remaining - Dt);
+                bLostCoverage |= bWasEffective && Cell.Remaining <= Cutoff;
                 if (Cell.Remaining > 0.f)
                 {
                     ++AliveCells;
@@ -2475,7 +2521,7 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
 
     // V0.20.6 Unified single-source-of-truth texture synthesis throttled to 30 Hz (immediate on fresh stamp or full clear).
     TurfUploadAccum += Dt;
-    const bool bShouldSyncTex = bTurfStampedThisFrame || bAnyCellExpired || ActiveTurfCellCount == 0 || TurfUploadAccum >= (1.f / 30.f);
+    const bool bShouldSyncTex = bTurfStampedThisFrame || bLostCoverage || bAnyCellExpired || ActiveTurfCellCount == 0 || TurfUploadAccum >= (1.f / 30.f);
     if (bShouldSyncTex)
     {
         TurfUploadAccum = 0.f;
@@ -2497,10 +2543,10 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
                     const float RawAlpha = (Cell.Remaining > 0.f)
                         ? FMath::Clamp(Cell.Remaining / FMath::Max(0.1f, Cell.MaxDuration), 0.f, 1.f)
                         : 0.f;
-                    // Match logic active threshold (> 0.05): keep ink clearly visible while active, dissolve cleanly in final 5%.
+                    // Do not leave a refill-looking patch after the HUD buff has ended.
                     const float VisAlpha = (RawAlpha > 0.05f)
                         ? FMath::Lerp(0.35f, 1.0f, (RawAlpha - 0.05f) / 0.95f)
-                        : (RawAlpha / 0.05f) * 0.35f;
+                        : 0.f;
                     const int32 BaseX = Col * 4;
                     const int32 BaseY = Row * 4;
                     if (VisAlpha <= 0.f)
@@ -2624,6 +2670,7 @@ void USlimeCombatComponent::FireDashVolley(const FVector& AimDir)
         P.Pos = Origin;
         P.Vel = ShotDir * Speed;
         P.TailDirection = ShotDir;
+        P.RipplePhase = K * 2.4f;
         P.RadiusCm = 15.f;
         P.Mass = 0.f;
         P.Damage = ShotDmg;
@@ -2635,13 +2682,17 @@ void USlimeCombatComponent::FireDashVolley(const FVector& AimDir)
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::CastLight, 1.16f, 0.92f);
 }
 
-void USlimeCombatComponent::TriggerInkSplashImpact(const FVector& ImpactLoc, float SplashDamage, FZMCombatTarget DirectTarget)
+void USlimeCombatComponent::TriggerInkSplashImpact(const FVector& ImpactLoc, const FVector& ShotDir, float SplashDamage, FZMCombatTarget DirectTarget)
 {
     PaintTurfCircle(ImpactLoc, 115.f, 8.0f);
+    const float SplashR = 115.f * FMath::Clamp(BuildStats.TurfRadiusMultiplier, 0.6f, 2.4f);
+    if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
+    {
+        Vfx->ShowTurfImpact(ImpactLoc - TurfGridOrigin, ShotDir, SplashR);
+    }
     UWorld* World = GetWorld();
     if (!World || SplashDamage <= 0.f) return;
 
-    const float SplashR = 115.f * FMath::Clamp(BuildStats.TurfRadiusMultiplier, 0.6f, 2.4f);
     FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeInkSplash), false, GetOwner());
     FCollisionObjectQueryParams ObjParams;
     ObjParams.AddObjectTypesToQuery(ECC_Pawn);
@@ -3259,6 +3310,7 @@ void USlimeCombatComponent::FireForwardWhipWaves(const FVector& Dir, int32 WaveC
         Blade.Pos = Origin;
         Blade.Vel = ShotDir * Speed;
         Blade.TailDirection = ShotDir;
+        Blade.RipplePhase = K * 2.4f;
         Blade.RadiusCm = 20.f;
         Blade.Mass = 0.f;
         Blade.Damage = BuildStats.GetEffectiveCastDamage(WaveDamage, false, 0);

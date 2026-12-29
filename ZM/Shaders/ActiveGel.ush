@@ -1,0 +1,147 @@
+#pragma once
+
+// V0.21.3b.3. Profiles 16..32 correspond to EZMGelProfile::Aqua through Petal.
+// Smooth union of the main sphere and two rolling rear lobes. Project the
+// mesh outwards on each vertex ray, keeping the leading hemisphere anchored.
+float ZMSoftJoin(float a, float b, float width)
+{
+    float h = saturate(0.5 + 0.5*(b-a)/width);
+    return lerp(b,a,h)-width*h*(1-h);
+}
+
+// Non-uniformly scaled strands use the original axial UV to recover each
+// ring's radius. Bend their centreline without displacing either endpoint.
+float3 ZMActiveJet(float x, float3 n, float3 a, float3 bend, float pinch)
+{
+    float r = max(0.001,length(a));
+    float3 axis = a/r;
+    float3 side = n-axis*dot(n,axis);
+    float arc = saturate(1-x*x);
+    float3 ring = side*rsqrt(max(1e-7,dot(side,side))) * r*sqrt(arc);
+    float scale = lerp(1.27,0.08,smoothstep(-0.94,0.78,x));
+    scale *= 1.0-saturate(pinch-0.24)*arc;
+    return ring*(scale-1.0)+bend*arc*(0.48-1.52*x);
+}
+
+float3 ZMActiveShape(float3 n, float3 a, float3 lag, float pull, float kind, float wave)
+{
+    if (kind == 29 || kind >= 31) return 0;
+    float r = max(0.001,length(a));
+    float3 axis = a/r;
+    float u = dot(n,axis);
+    if (kind == 20)
+    {
+        float3 edge = n-axis*u;
+        float s = (0.81-0.7*abs(u)) * (1+0.18*cos(6*atan2(edge.z,dot(edge,cross(axis,float3(0,0,1)))+0.0001)));
+        return edge * ((s-1)*r) + axis * (min(u,0)*0.92*r);
+    }
+    if (kind >= 21 && kind <= 24) return 0;
+    float3 side = normalize(cross(float3(0,0,1),axis)+float3(0,0.0001,0));
+    side = normalize(side + cross(axis,side)*wave*0.64);
+    float heavy = kind == 17;
+    float ink = kind == 18;
+    float split = kind == 19;
+    float3 back = -axis;
+    float3 c1 = back*(0.52+0.17*heavy+0.18*ink) + side*(0.68+wave*0.14);
+    float3 c2 = back*(0.68+wave*0.14) - side*(0.57+0.18*heavy);
+    float3 c3 = back*1.06 + float3(0,0,0.32);
+    float dist = 1.08;
+    [unroll] for(int i=0;i<4;++i)
+    {
+        float3 p = dist*n;
+        float d = dist - (0.98+wave*0.024);
+        d = ZMSoftJoin(d,length(p-c1)-(0.47+0.19*heavy-0.09*split),0.22);
+        d = ZMSoftJoin(d,length(p-c2)-(0.43+0.13*heavy+0.12*ink),0.18);
+        if (kind == 17) d = ZMSoftJoin(d,length(p-c3)-0.62,0.18);
+        dist -= d;
+    }
+    float rear = saturate(-u);
+    return n*((dist-1)*r) + lag*0.42*rear*rear - a*(0.11*pull*rear);
+}
+
+// The cool shadow, bright body and warm transmitted edge remain separated at
+// game scale. The inner highlight sweeps with the lobe, independently of view.
+float3 ZMActiveSkin(float3 n, float3 v, float3 pos, float2 uv, float kind, float wave)
+{
+    float3 geom = normalize(cross(ddy(pos),ddx(pos))+1e-8);
+    geom = faceforward(geom,-v,geom);
+    float3 right = normalize(cross(v,float3(0,0,1)) + float3(0.0001,0,0));
+    float3 up = cross(right,v);
+    float3 normal = normalize(lerp(n,geom,0.49));
+    float2 q = float2(dot(normal,right),dot(normal,up));
+    float f = saturate(dot(normal,v));
+    bool gold = kind == 17 || kind == 22 || kind == 26;
+    bool violet = kind == 18 || kind == 23 || kind == 27;
+    bool beam = kind == 20;
+    bool small = kind >= 21 && kind <= 24;
+    bool strand = kind >= 25 && kind <= 28;
+    float3 ink = float3(0.004,0.050,0.16);
+    float3 mid = float3(0.006,0.45,0.89);
+    float3 sun = float3(0.016,1.24,0.56);
+    float3 cap = float3(0.88,2.24,0.29);
+    if (gold)
+    {
+        ink = float3(0.21,0.019,0.072);
+        mid = float3(1.42,0.115,0.023);
+        sun = float3(2.05,0.59,0.015);
+        cap = float3(3.65,2.22,0.32);
+    }
+    if (violet)
+    {
+        ink = float3(0.052,0.018,0.23);
+        mid = float3(0.22,0.16,1.54);
+        sun = float3(0.06,1.5,1.9);
+        cap = float3(1.15,2.6,2.8);
+    }
+    if (beam || kind == 24 || kind == 30 || kind == 32)
+    {
+        ink = float3(0.005,0.08,0.27);
+        mid = float3(0.013,0.62,1.53);
+        sun = float3(0.15,2.2,1.81);
+        cap = float3(1.35,2.6,2.7);
+    }
+    float shine = saturate(0.56+0.44*q.y-0.26*q.x);
+    if (strand)
+    {
+        float3 trail = lerp(ink,mid,0.10+0.84*f);
+        return lerp(trail,lerp(mid,sun,uv.x),0.46*shine+0.12) + float3(0.18,0.5,0.54)*pow(f,16);
+    }
+    float3 body = lerp(ink,mid,smoothstep(0.06,0.60,f));
+    float2 p = float2(dot(n,right),dot(n,up));
+    float2 c = p-float2(wave*0.17,-0.18);
+    float lens = length(c*float2(1.06,1.22)) + 0.06*sin(6*c.x+wave);
+    float inside = 1-smoothstep(0.32,0.82,lens);
+    float belly = saturate(inside+0.19*q.y);
+    float3 juice = lerp(sun,cap,saturate(0.04-1.62*c.y+0.15*wave));
+    body = lerp(body,juice,belly*smoothstep(0.24,0.72,f));
+    float arc = 1-smoothstep(0.075,0.23,abs(f-0.48));
+    body += lerp(mid,cap,0.76)*arc*arc*saturate(-q.y+q.x*0.42);
+    float2 s = p - float2(-0.39+wave*0.09,0.43);
+    float2 skew = float2(s.x+0.76*s.y,s.y-0.76*s.x);
+    float white = 1-smoothstep(0.14,0.40,length(skew*float2(0.87,1.94)));
+    white += 1-smoothstep(0.06,0.15,length(p-float2(0.08,0.65)));
+    float2 glint = abs(q-float2(0.50,0.27+wave*0.12));
+    white += saturate(1-2.7*max(glint.x,glint.y)-13*min(glint.x,glint.y))*1.5;
+    if (small || kind == 32) body = lerp(mid*0.46,sun,0.85*f);
+    if (kind == 29) body = lerp(mid*0.38,sun*0.57,f*0.59);
+    if (kind == 31) body = lerp(mid,lerp(cap,sun,saturate(2.1*wave)),0.81*f);
+    if (beam)
+    {
+        float split = frac(uv.y*6.0);
+        float shard = step(0.46,split);
+        float fracture = 1-smoothstep(0.01,0.064,abs(uv.x-0.60+0.18*abs(split-0.42)));
+        body = lerp(mid*0.28,cap,shard*0.68+uv.x*0.30)+fracture*2.3;
+    }
+    if (kind < 20)
+    {
+        // The suspended bubbles refract the coloured core on their far side.
+        float2 bubble = p-float2(0.26+0.16*wave,-0.23+0.07*wave);
+        float d = length(bubble);
+        body = lerp(body,mid,0.8*(1-smoothstep(0.11,0.18,d)));
+        body += cap*(1-smoothstep(0.01,0.065,abs(d-0.145)))*saturate(0.45-4*bubble.y);
+        white += 1-smoothstep(0.01,0.073,length(bubble-float2(-0.045,0.051)));
+        white += 0.67*(1-smoothstep(0.01,0.087,length(bubble-float2(-0.28,-0.13))));
+    }
+    float3 color = body + float3(3.3,3.6,3.6)*white;
+    return lerp(ink,color,smoothstep(0.04,0.31,f));
+}
