@@ -387,7 +387,7 @@ bool USlimeCombatVfxComponent::HasTurfOverlay() const
     if (!bTurfOverlayActive || !IsValid(TurfOverlayMesh) || !TurfOverlayMesh->IsRegistered() ||
         !TurfOverlayMesh->IsVisible() || !TurfOverlayMesh->GetStaticMesh() ||
         !IsValid(TurfMaskTex) || !TurfMaskTex->GetResource() ||
-        !TurfMaskTex->GetResource()->GetTexture2DResource() || !TurfMaskTex->GetResource()->IsInitialized() || !TurfInkMID)
+        !TurfMaskTex->GetResource()->GetTexture2DResource() || !TurfInkMID)
     {
         return false;
     }
@@ -490,8 +490,13 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
         TurfUploadSlot = 0;
     }
 
+    // This is a transient, non-streaming 2D texture. UTexture::UpdateResource queues InitResource
+    // before UpdateTextureRegions queues the upload. Do not read render-thread-owned
+    // FRenderResource::IsInitialized/ListIndex on the game thread or wait on a render fence.
+    // Check the same game-thread preconditions as UpdateTextureRegions so a rejected upload
+    // cannot silently suppress the 3D fallback or leave an upload-ring slot in flight.
     if (!TurfMaskTex->GetResource() || !TurfMaskTex->GetResource()->GetTexture2DResource() ||
-        !TurfMaskTex->GetResource()->IsInitialized()) return Fail();
+        TurfMaskTex->IsCurrentlyVirtualTextured() || TurfMaskTex->IsStreamable()) return Fail();
     SelectTurfMaterial();
     const UMaterialInterface* ActiveMaterial = TurfOverlayMesh->GetMaterial(0);
     if (!ActiveMaterial || (ActiveMaterial != TurfInkMID.Get() && ActiveMaterial != WetTurfMID.Get())) return Fail();
