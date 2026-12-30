@@ -12,6 +12,10 @@
 #include "Rendering/Texture2DResource.h"
 #include "UObject/ConstructorHelpers.h"
 #include <atomic>
+#if WITH_EDITOR
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 struct USlimeCombatVfxComponent::FTurfUpload
 {
@@ -99,7 +103,8 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
         TEXT("/Game/ZM/Combat/M_GelDropLiquid.M_GelDropLiquid"), LOAD_NoWarn);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> TurfMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInk.M_SlimeTurfInk"));
     static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> WetMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInkWet.M_SlimeTurfInkWet"));
-    static ConstructorHelpers::FObjectFinder<UMaterialInterface> SlashMat(TEXT("/Game/ZM/Combat/M_SlimeSlashArc.M_SlimeSlashArc"));
+    static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> SlashMat(
+        TEXT("/Game/ZM/Combat/M_SlimeSlashArc.M_SlimeSlashArc"), LOAD_NoWarn);
     static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Slash3cMat(
         TEXT("/Game/ZM/Combat/M_SlimeSlashArc3c.M_SlimeSlashArc3c"), LOAD_NoWarn);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> RingMat(TEXT("/Game/ZM/Combat/M_SlimeShockRing.M_SlimeShockRing"));
@@ -110,7 +115,7 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
     LiquidMaterial = LiquidSkin.Get();
     TurfInkMaterial = TurfMat.Object;
     WetTurfMaterial = WetMat.Get();
-    SlashArcMaterial = SlashMat.Object;
+    SlashArcMaterial = SlashMat.Get();
     SlashArc3cMaterial = Slash3cMat.Get();
     ShockRingMaterial = RingMat.Object;
     ArcBoltMaterial = BoltMat.Object;
@@ -168,6 +173,7 @@ void USlimeCombatVfxComponent::EndPlay(const EEndPlayReason::Type Reason)
     SlashArcTransforms.Reset();
     SlashArcData.Reset();
     SlashArcs.Reset();
+    EffectiveSlashArcMode = SlimeWhipVisualMode::EMode::Hidden;
     ShockRingISM = nullptr;
     ShockRingTransforms.Reset();
     ShockRingData.Reset();
@@ -312,7 +318,7 @@ void USlimeCombatVfxComponent::EnsureComponents()
         MeshComp->RegisterComponent();
     }
 
-    if (!SlashArcISM && PlaneMesh && (SlashArc3cMaterial || SlashArcMaterial))
+    if (!IsValid(SlashArcISM) && IsValid(PlaneMesh) && (IsValid(SlashArc3cMaterial) || IsValid(SlashArcMaterial)))
     {
         UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
         ISM->SetStaticMesh(PlaneMesh);
@@ -326,6 +332,7 @@ void USlimeCombatVfxComponent::EnsureComponents()
         ISM->SetVisibleInRayTracing(false);
         ISM->SetAbsolute(true, true, true);
         ISM->SetupAttachment(Owner->GetRootComponent());
+        ISM->SetVisibility(false);
         ISM->RegisterComponent();
         SlashArcISM = ISM;
         SelectSlashArcMaterial();
@@ -561,33 +568,62 @@ void USlimeCombatVfxComponent::UpdateTurfVisuals(const TArray<FSlimeVisualTurfPa
     SubmitInstances(TurfPatchISM, TurfTransforms);
 }
 
+SlimeWhipVisualMode::EMode USlimeCombatVfxComponent::ResolveSlashArcMode() const
+{
+    return SlimeWhipVisualMode::Resolve(CVarWhipVfx.GetValueOnGameThread(), IsValid(PlaneMesh),
+        IsValid(SlashArcMaterial), IsValid(SlashArc3cMaterial));
+}
+
 bool USlimeCombatVfxComponent::UseWhip3c() const
 {
-    return CVarWhipVfx.GetValueOnGameThread() >= 1 && SlashArc3cMaterial != nullptr;
+    return ResolveSlashArcMode() == SlimeWhipVisualMode::EMode::Whip3c;
+}
+
+void USlimeCombatVfxComponent::ClearSlashArcInstances()
+{
+    SlashArcs.Reset();
+    SlashArcTransforms.Reset();
+    SlashArcData.Reset();
+    if (IsValid(SlashArcISM) && SlashArcISM->GetInstanceCount() > 0) SlashArcISM->ClearInstances();
 }
 
 void USlimeCombatVfxComponent::SelectSlashArcMaterial()
 {
-    if (!IsValid(SlashArcISM)) return;
-    const int32 Mode = CVarWhipVfx.GetValueOnGameThread();
-    if (Mode <= -2)
+    using SlimeWhipVisualMode::EMode;
+    if (!IsValid(SlashArcISM) || !SlashArcISM->IsRegistered() || !SlashArcISM->GetStaticMesh())
     {
-        SlashArcISM->SetVisibility(false);
+        ClearSlashArcInstances();
+        EffectiveSlashArcMode = EMode::Hidden;
+        if (IsValid(SlashArcISM) && SlashArcISM->IsVisible()) SlashArcISM->SetVisibility(false);
         return;
     }
-    SlashArcISM->SetVisibility(true);
-    UMaterialInterface* Desired = (Mode >= 1 && SlashArc3cMaterial) ? SlashArc3cMaterial.Get() : SlashArcMaterial.Get();
-    if (Desired && SlashArcISM->GetMaterial(0) != Desired)
+
+    const EMode Mode = ResolveSlashArcMode();
+    UMaterialInterface* Desired = Mode == EMode::Whip3c ? SlashArc3cMaterial.Get()
+        : (Mode == EMode::Legacy ? SlashArcMaterial.Get() : nullptr);
+    const bool bMaterialChanged = Desired && SlashArcISM->GetMaterial(0) != Desired;
+    if (SlimeWhipVisualMode::MustClear(EffectiveSlashArcMode, Mode, bMaterialChanged))
     {
-        SlashArcISM->SetMaterial(0, Desired);
+        // Existing arcs have mode-specific origin, nominal radius, angle and color.
+        // Do not reinterpret a live arc using the other material/scale, or revive a hidden arc.
+        ClearSlashArcInstances();
     }
+    EffectiveSlashArcMode = Mode;
+    if (!Desired)
+    {
+        if (SlashArcISM->IsVisible()) SlashArcISM->SetVisibility(false);
+        return;
+    }
+    if (bMaterialChanged) SlashArcISM->SetMaterial(0, Desired);
+    if (!SlashArcISM->IsVisible()) SlashArcISM->SetVisibility(true);
 }
 
 void USlimeCombatVfxComponent::SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
     const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign, bool bDidHit)
 {
     EnsureComponents();
-    const bool bUse3c = UseWhip3c();
+    SelectSlashArcMaterial();
+    const bool bUse3c = EffectiveSlashArcMode == SlimeWhipVisualMode::EMode::Whip3c;
     if (!bUse3c)
     {
         SyncFluidColors(GelColor, CoreGlowColor);
@@ -595,13 +631,15 @@ void USlimeCombatVfxComponent::SpawnWhipCleaveVisual(const FVector& Origin, cons
     const FVector Dir = Direction.GetSafeNormal2D();
     if (Dir.IsNearlyZero()) return;
 
-    SelectSlashArcMaterial();
-
     // V0.20.2 / V0.21.3c Sweeping HLSL liquid crescent arc (or dual-jaw 360 Chomp when SweepSign == 0).
-    if (IsValid(SlashArcISM))
+    if (IsValid(SlashArcISM) && EffectiveSlashArcMode != SlimeWhipVisualMode::EMode::Hidden && SlashArcISM->IsVisible())
     {
         if (SlashArcs.Num() >= 18) SlashArcs.RemoveAt(0);
         FSlashArcVfx S;
+#if WITH_EDITOR
+        static const bool bWhipBenchAudit = FParse::Param(FCommandLine::Get(), TEXT("ZMWhipBench"));
+        if (bWhipBenchAudit) S.AuditSerial = ++SlashArcSerialCounter;
+#endif
         S.Origin = Origin + FVector(0.0, 0.0, bUse3c ? 6.0 : 32.0);
         S.Direction = Dir;
         S.RadiusCm = RadiusCm;
@@ -733,6 +771,7 @@ void USlimeCombatVfxComponent::GetSlashArcAuditList(TArray<FSlashArcAuditInfo>& 
     for (const FSlashArcVfx& S : SlashArcs)
     {
         FSlashArcAuditInfo Info;
+        Info.Serial = S.AuditSerial;
         Info.Origin = S.Origin;
         Info.Direction = S.Direction;
         Info.RadiusCm = S.RadiusCm;
@@ -748,8 +787,24 @@ void USlimeCombatVfxComponent::GetSlashArcAuditList(TArray<FSlashArcAuditInfo>& 
 FString USlimeCombatVfxComponent::GetSlashArcActiveMaterialName() const
 {
     if (!IsValid(SlashArcISM)) return TEXT("None");
+    if (!IsSlashArcVisible()) return TEXT("Hidden");
     UMaterialInterface* Mat = SlashArcISM->GetMaterial(0);
     return Mat ? Mat->GetPathName() : TEXT("NullMaterial");
+}
+int32 USlimeCombatVfxComponent::GetSlashArcRequestedMode() const
+{
+    return CVarWhipVfx.GetValueOnGameThread();
+}
+
+bool USlimeCombatVfxComponent::IsSlashArcVisible() const
+{
+    return IsValid(SlashArcISM) && SlashArcISM->IsVisible() &&
+        EffectiveSlashArcMode != SlimeWhipVisualMode::EMode::Hidden;
+}
+
+int32 USlimeCombatVfxComponent::GetSlashArcVisibleInstanceCount() const
+{
+    return IsSlashArcVisible() ? SlashArcISM->GetInstanceCount() : 0;
 }
 #endif
 
@@ -1295,15 +1350,15 @@ void USlimeCombatVfxComponent::TickComponent(float Dt, ELevelTick TickType, FAct
 
 void USlimeCombatVfxComponent::UpdateSlashArcs(float Dt)
 {
-    if (!IsValid(SlashArcISM)) return;
     SelectSlashArcMaterial();
+    if (!IsValid(SlashArcISM) || EffectiveSlashArcMode == SlimeWhipVisualMode::EMode::Hidden) return;
     if (SlashArcs.IsEmpty())
     {
         if (SlashArcISM->GetInstanceCount() > 0) SlashArcISM->ClearInstances();
         return;
     }
 
-    const bool bUse3c = UseWhip3c();
+    const bool bUse3c = EffectiveSlashArcMode == SlimeWhipVisualMode::EMode::Whip3c;
     const float PlaneScaleFactor = bUse3c ? 2.04f : 2.15f;
     SlashArcTransforms.Reset(SlashArcs.Num());
     SlashArcData.Reset(SlashArcs.Num() * 6);

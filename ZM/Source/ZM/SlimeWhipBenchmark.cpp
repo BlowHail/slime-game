@@ -14,6 +14,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
+#include "Materials/MaterialInterface.h"
 #include "SceneView.h"
 #include "SlimeCombatVfxComponent.h"
 #include "SlimeVolumeComponent.h"
@@ -28,6 +29,9 @@ namespace
     {
         int32 AttackCounter = 0;
         FVector AnchorFoot = FVector::ZeroVector;
+        TWeakObjectPtr<USlimeCombatVfxComponent> MaterialFixtureOwner;
+        TWeakObjectPtr<UMaterialInterface> SavedLegacy;
+        TWeakObjectPtr<UMaterialInterface> Saved3c;
     };
 
     FWhipBenchState GBench;
@@ -45,7 +49,7 @@ namespace
         return Loc;
     }
 
-    void ClearBenchEntities(UWorld* World, AZMRogueGameMode* GM, USlimeCombatComponent* Combat)
+    void ClearBenchSpawnedEntities(UWorld* World, AZMRogueGameMode* GM)
     {
         if (GM)
         {
@@ -65,6 +69,11 @@ namespace
             }
             for (AZMRogueHazard* H : Haz) H->Destroy();
         }
+    }
+
+    void ClearBenchEntities(UWorld* World, AZMRogueGameMode* GM, USlimeCombatComponent* Combat)
+    {
+        ClearBenchSpawnedEntities(World, GM);
         if (Combat)
         {
             Combat->ClearAllFieldFluid();
@@ -183,21 +192,23 @@ namespace
         const FVector PLoc = Player ? Player->GetActorLocation() : FVector::ZeroVector;
         const FVector PVel = Player && Player->GetCharacterMovement() ? Player->GetCharacterMovement()->Velocity : FVector::ZeroVector;
         UE_LOG(LogTemp, Display,
-            TEXT("ZMWHIP_VFX tag=%s frame=%llu time=%.4f arcs=%d rings=%d drops=%d mat=%s gel=(%.3f,%.3f,%.3f) core=(%.3f,%.3f,%.3f) ppos=(%.2f,%.2f,%.2f) pvel=(%.1f,%.1f)"),
+            TEXT("ZMWHIP_VFX tag=%s frame=%llu time=%.4f arcs=%d rings=%d drops=%d mat=%s gel=(%.3f,%.3f,%.3f) core=(%.3f,%.3f,%.3f) ppos=(%.2f,%.2f,%.2f) pvel=(%.1f,%.1f) requestedMode=%d effectiveMode=%d visible=%d visibleInstances=%d hasLegacy=%d has3c=%d"),
             *Tag, GFrameCounter, World->GetTimeSeconds(),
             Arcs.Num(), Vfx->GetShockRingActiveCount(), Vfx->GetDropletActiveCount(),
             *Vfx->GetSlashArcActiveMaterialName(),
             GelC.R, GelC.G, GelC.B, CoreC.R, CoreC.G, CoreC.B,
-            PLoc.X, PLoc.Y, PLoc.Z, PVel.X, PVel.Y);
+            PLoc.X, PLoc.Y, PLoc.Z, PVel.X, PVel.Y, Vfx->GetSlashArcRequestedMode(), Vfx->GetSlashArcEffectiveMode(),
+            Vfx->IsSlashArcVisible() ? 1 : 0, Vfx->GetSlashArcVisibleInstanceCount(),
+            IsValid(Vfx->SlashArcMaterial) ? 1 : 0, IsValid(Vfx->SlashArc3cMaterial) ? 1 : 0);
         for (int32 I = 0; I < Arcs.Num(); ++I)
         {
             const auto& A = Arcs[I];
             UE_LOG(LogTemp, Display,
-                TEXT("ZMWHIP_ARC tag=%s idx=%d origin=(%.2f,%.2f,%.2f) dir=(%.4f,%.4f) r=%.2f halfDeg=%.2f sweep=%.1f age=%.4f life=%.4f ageNorm=%.4f col=(%.3f,%.3f,%.3f)"),
+                TEXT("ZMWHIP_ARC tag=%s idx=%d origin=(%.2f,%.2f,%.2f) dir=(%.4f,%.4f) r=%.2f halfDeg=%.2f sweep=%.1f age=%.4f life=%.4f ageNorm=%.4f col=(%.3f,%.3f,%.3f) serial=%llu"),
                 *Tag, I, A.Origin.X, A.Origin.Y, A.Origin.Z, A.Direction.X, A.Direction.Y,
                 A.RadiusCm, FMath::RadiansToDegrees(A.HalfAngleRad), A.SweepSign,
                 A.Age, A.Lifetime, A.Lifetime > 0.f ? A.Age / A.Lifetime : 0.f,
-                A.Color.R, A.Color.G, A.Color.B);
+                A.Color.R, A.Color.G, A.Color.B, A.Serial);
         }
     }
 
@@ -290,32 +301,90 @@ namespace
         {
             const float TargetVol = FCString::Atof(*Args[1]);
             const int32 TargetFrenzy = FCString::Atoi(*Args[2]);
+            if (!FMath::IsFinite(TargetVol) || TargetVol <= 0.f || TargetFrenzy < 0 || TargetFrenzy > 5)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("ZMWHIP_SCALE ok=0 reason=invalid_fixture_input"));
+                return;
+            }
+
+            // Reset before creating the fixture. ClearAllFieldFluid clears the actual frenzy state.
+            ClearBenchEntities(World, GM, Combat);
+            if (TargetFrenzy > 0) Combat->SetAttackForm(ESlimeAttackForm::MawDevour);
+            AdvanceCombatTime(Combat, 1.0f); // clean combo/cooldown BEFORE real devours
+            SnapPlayerToCenter(Player, GM);
+            GM->Lab.bActive = true;
+            GM->Lab.bFrozen = true;
             if (Vol)
             {
                 Vol->SetSlimeVolume(TargetVol);
                 for (int32 K = 0; K < 120; ++K) static_cast<UActorComponent*>(Vol)->TickComponent(0.04f, LEVELTICK_All, nullptr);
             }
-            // Reach frenzy stacks via real devour on disposable frozen pool crawlers at a safe spot if requested.
-            if (TargetFrenzy > 0)
+
+            // Reach requested stacks through real devours; do not claim a requested number was reached.
+            for (int32 K = 0; K < TargetFrenzy; ++K)
             {
                 const FVector Foot = GetFootPos(Player, GM);
-                for (int32 K = 0; K < TargetFrenzy; ++K)
-                {
-                    GM->Crowd.Spawn(*GM, Foot + FVector(90.0, 0.0, 0.0), 1.0f, 10.f, false, 0.f);
-                    float VG = 0.f, HG = 0.f;
-                    Combat->ExecuteHydroLungeImpact(0.5f, VG, HG);
-                }
-                ClearBenchEntities(World, GM, Combat);
-                if (Vol)
-                {
-                    Vol->SetSlimeVolume(TargetVol);
-                    for (int32 K = 0; K < 120; ++K) static_cast<UActorComponent*>(Vol)->TickComponent(0.04f, LEVELTICK_All, nullptr);
-                }
-                AdvanceCombatTime(Combat, 1.0f);
-                SnapPlayerToCenter(Player, GM);
+                const int32 Before = Combat->GetDevourFrenzyStacks();
+                const FZMCombatTarget Target = GM->Crowd.Spawn(*GM, Foot + FVector(90.0, 0.0, 0.0), 1.0f, 10.f, false, 0.f);
+                if (!Target.IsValid()) break;
+                float VG = 0.f, HG = 0.f;
+                const bool bDevoured = Combat->ExecuteHydroLungeImpact(0.5f, VG, HG);
+                const int32 After = Combat->GetDevourFrenzyStacks();
+                UE_LOG(LogTemp, Display, TEXT("ZMWHIP_FRENZY_DEVOUR idx=%d devoured=%d frenzy=%d->%d volGain=%.4f healGain=%.2f"),
+                    K, bDevoured ? 1 : 0, Before, After, VG, HG);
+                if (!bDevoured || After <= Before) break;
             }
-            UE_LOG(LogTemp, Display, TEXT("ZMWHIP_SCALE vol=%.4f frenzy=%d frenzyRange=%.4f"),
-                Vol ? Vol->GetCurrentVolume() : -1.f, Combat->GetDevourFrenzyStacks(), Combat->GetFrenzyRangeMultiplier());
+            // Only remove benchmark targets/hazards now: no combat reset, no artificial frenzy writes.
+            ClearBenchSpawnedEntities(World, GM);
+            Combat->ClearTurfGrid();
+            if (Vol)
+            {
+                Vol->SetSlimeVolume(TargetVol);
+                for (int32 K = 0; K < 120; ++K) static_cast<UActorComponent*>(Vol)->TickComponent(0.04f, LEVELTICK_All, nullptr);
+            }
+            SnapPlayerToCenter(Player, GM);
+            const int32 ActualFrenzy = Combat->GetDevourFrenzyStacks();
+            const float ActualVol = Vol ? Vol->GetCurrentVolume() : -1.f;
+            const bool bVolumeOk = Vol && FMath::Abs(ActualVol - TargetVol) <= FMath::Max(0.02f, TargetVol * 0.02f);
+            const bool bFixtureOk = bVolumeOk && ActualFrenzy == TargetFrenzy &&
+                (TargetFrenzy == 0 || Combat->GetDevourFrenzyRemaining() > 0.f);
+            UE_LOG(LogTemp, Display, TEXT("ZMWHIP_SCALE vol=%.4f frenzy=%d frenzyRange=%.4f requestedVol=%.4f requestedFrenzy=%d frenzyRemaining=%.4f volumeOk=%d ok=%d nextStep=%d cd=%.4f"),
+                ActualVol, ActualFrenzy, Combat->GetFrenzyRangeMultiplier(), TargetVol, TargetFrenzy,
+                Combat->GetDevourFrenzyRemaining(), bVolumeOk ? 1 : 0, bFixtureOk ? 1 : 0,
+                Combat->GetNextComboStep(), Combat->GetCastCooldownRemaining());
+            if (!bFixtureOk) UE_LOG(LogTemp, Warning, TEXT("ZMWHIP_FIXTURE_INVALID requested scale/frenzy not reached; do not use as regression evidence"));
+            return;
+        }
+
+        if (Cmd == TEXT("prepare_heal"))
+        {
+            // C09 requires an actual health deficit, not a nominal heal at full HP.
+            const float Requested = Args.Num() >= 2 ? FCString::Atof(*Args[1]) : 20.f;
+            if (!FMath::IsFinite(Requested) || Requested <= 0.f)
+            {
+                UE_LOG(LogTemp, Warning, TEXT("ZMWHIP_HEAL_FIXTURE ok=0 reason=invalid_input"));
+                return;
+            }
+            const float MaxHp = Player->GetMaxHealth();
+            const float Before = Player->GetCurrentHealth();
+            const float TargetMissing = FMath::Clamp(Requested, 5.f, MaxHp * 0.5f);
+            const float Needed = FMath::Max(0.f, TargetMissing - (MaxHp - Before));
+            float Applied = 0.f;
+            if (Needed > 0.f && Before > 12.f && !Player->IsDead())
+            {
+                // Isolated benchmark only. Clear shield deliberately, then use normal damage,
+                // respecting invulnerability and the actual damage multiplier; leave >= 10 HP.
+                Player->ClearShield();
+                const float TakenMult = FMath::Clamp(Combat->BuildStats.DamageTakenMultiplier, 0.5f, 2.5f);
+                const float SafeRaw = FMath::Min(Needed / TakenMult, (Before - 12.f) / 2.5f);
+                Applied = Player->ApplySlimePlayerDamage(SafeRaw, FVector::ZeroVector);
+            }
+            const float After = Player->GetCurrentHealth();
+            const float Missing = MaxHp - After;
+            const bool bReady = !Player->IsDead() && After > 0.f && Missing >= TargetMissing - 1.f;
+            UE_LOG(LogTemp, Display, TEXT("ZMWHIP_HEAL_FIXTURE hp=%.2f->%.2f maxHp=%.2f missing=%.2f requestedMissing=%.2f applied=%.2f ok=%d"),
+                Before, After, MaxHp, Missing, TargetMissing, Applied, bReady ? 1 : 0);
+            if (!bReady) UE_LOG(LogTemp, Warning, TEXT("ZMWHIP_FIXTURE_INVALID real heal deficit not ready (check invulnerability/health); do not claim healing coverage"));
             return;
         }
 
@@ -385,6 +454,12 @@ namespace
             const FVector Dir = FRotator(0.f, AimDeg, 0.f).Vector();
             const FVector Foot = GetFootPos(Player, GM);
             const int32 AttackId = ++GBench.AttackCounter;
+            const ESlimeAttackForm FormBefore = Combat->GetAttackForm();
+            const bool bReserveBefore = Combat->IsInkReserveMode();
+            const float VolBefore = Vol ? Vol->GetCurrentVolume() : 1.f;
+            const int32 FrenzyBefore = Combat->GetDevourFrenzyStacks();
+            const float FrenzyRangeBefore = Combat->GetFrenzyRangeMultiplier();
+            const uint64 ArcSerialBefore = Vfx ? Vfx->GetLastSlashArcSerial() : 0;
             const float InkBefore = Combat->GetInkSpentMass();
             const float HpBefore = Player->GetCurrentHealth();
             const float NutrBefore = Combat->GetNutrition();
@@ -398,30 +473,50 @@ namespace
             bool bHeavy = false;
             const bool bFired = Combat->TryFireViscousCast(Dir, StepFired, bHeavy);
 
-            const float VolVal = Vol ? Vol->GetCurrentVolume() : 1.f;
-            const float VolScale = FMath::Pow(FMath::Max(0.25f, VolVal), 1.f / 3.f);
-            float NomR = 240.f;
-            float NomHalf = 55.f;
-            if (Combat->GetAttackForm() == ESlimeAttackForm::MawDevour)
+            const float VolAfter = Vol ? Vol->GetCurrentVolume() : 1.f;
+            const float VolScale = FMath::Pow(FMath::Max(0.25f, VolBefore), 1.f / 3.f);
+            TArray<USlimeCombatVfxComponent::FSlashArcAuditInfo> Arcs;
+            if (Vfx) Vfx->GetSlashArcAuditList(Arcs);
+            uint64 ArcSerial = 0;
+            float ArcRadius = -1.f;
+            float ArcHalfDeg = -1.f;
+            for (const auto& A : Arcs)
+            {
+                if (A.Serial <= ArcSerialBefore || A.Serial <= ArcSerial) continue;
+                ArcSerial = A.Serial;
+                ArcRadius = A.RadiusCm;
+                ArcHalfDeg = FMath::RadiansToDegrees(A.HalfAngleRad);
+            }
+            // Nominal attack radius uses the pre-attack volume/frenzy, not post-devour growth.
+            // A non-whip or rejected cast has no measured nominal whip radius.
+            float NomR = -1.f;
+            float NomHalf = -1.f;
+            if (bFired && FormBefore == ESlimeAttackForm::MawDevour)
             {
                 const float BaseR = bHeavy ? 275.f : (StepFired == 1 ? 245.f : 230.f);
-                NomR = BaseR * (0.85f + 0.24f * VolScale) * Combat->GetFrenzyRangeMultiplier();
+                NomR = BaseR * (0.85f + 0.24f * VolScale) * FrenzyRangeBefore;
                 NomHalf = bHeavy ? 180.f : (StepFired == 1 ? 72.5f : 67.5f);
+            }
+            else if (bFired && FormBefore == ESlimeAttackForm::InkSplatter && ArcSerial != 0)
+            {
+                NomR = 240.f;
+                NomHalf = 55.f;
             }
 
             const FVector VelAfter = Player->GetCharacterMovement() ? Player->GetCharacterMovement()->Velocity : FVector::ZeroVector;
             UE_LOG(LogTemp, Display,
-                TEXT("ZMWHIP_FIRE atk=%d frame=%llu time=%.4f fired=%d form=%d reserve=%d step=%d heavy=%d aimDeg=%.1f foot=(%.2f,%.2f,%.2f) nomR=%.2f nomHalf=%.2f vol=%.4f frenzy=%d ink=%.4f->%.4f cd=%.4f hp=%.1f->%.1f nutr=%.2f->%.2f procs=%d->%d rings=%d->%d drops=%d->%d vel=(%.1f,%.1f)"),
+                TEXT("ZMWHIP_FIRE atk=%d frame=%llu time=%.4f fired=%d form=%d reserve=%d step=%d heavy=%d aimDeg=%.1f foot=(%.2f,%.2f,%.2f) nomR=%.2f nomHalf=%.2f vol=%.4f frenzy=%d ink=%.4f->%.4f cd=%.4f hp=%.1f->%.1f nutr=%.2f->%.2f procs=%d->%d rings=%d->%d drops=%d->%d vel=(%.1f,%.1f) volPost=%.4f frenzyPost=%d reservePost=%d arcSerial=%llu arcRadius=%.2f arcHalfDeg=%.2f nomValid=%d hpDelta=%.2f hpMax=%.2f"),
                 AttackId, GFrameCounter, World->GetTimeSeconds(), bFired ? 1 : 0,
-                int32(Combat->GetAttackForm()), Combat->IsInkReserveMode() ? 1 : 0,
+                int32(FormBefore), bReserveBefore ? 1 : 0,
                 StepFired, bHeavy ? 1 : 0, AimDeg,
-                Foot.X, Foot.Y, Foot.Z, NomR, NomHalf, VolVal, Combat->GetDevourFrenzyStacks(),
+                Foot.X, Foot.Y, Foot.Z, NomR, NomHalf, VolBefore, FrenzyBefore,
                 InkBefore, Combat->GetInkSpentMass(), Combat->GetCastCooldownRemaining(),
                 HpBefore, Player->GetCurrentHealth(), NutrBefore, Combat->GetNutrition(),
                 ProcsBefore, Combat->GetTotalProcTriggerCount(),
                 RingsBefore, Vfx ? Vfx->GetShockRingActiveCount() : 0,
                 DropsBefore, Vfx ? Vfx->GetDropletActiveCount() : 0,
-                VelAfter.X, VelAfter.Y);
+                VelAfter.X, VelAfter.Y, VolAfter, Combat->GetDevourFrenzyStacks(), Combat->IsInkReserveMode() ? 1 : 0,
+                ArcSerial, ArcRadius, ArcHalfDeg, NomR > 0.f ? 1 : 0, Player->GetCurrentHealth() - HpBefore, Player->GetMaxHealth());
 
             LogTargetSnapshots(World, GM, Foot, TEXT("post"), AttackId);
             LogVfxState(World, Vfx, Player, FString::Printf(TEXT("fire_%d"), AttackId));
@@ -440,10 +535,10 @@ namespace
             float VolGain = 0.f, HealGain = 0.f;
             const bool bOk = Combat->ExecuteHydroLungeImpact(Charge, VolGain, HealGain);
             UE_LOG(LogTemp, Display,
-                TEXT("ZMWHIP_Q atk=%d frame=%llu ok=%d charge=%.2f volGain=%.3f healGain=%.2f hp=%.1f->%.1f nutr=%.2f->%.2f drops=%d->%d"),
+                TEXT("ZMWHIP_Q atk=%d frame=%llu ok=%d charge=%.2f volGain=%.3f healGain=%.2f hp=%.1f->%.1f nutr=%.2f->%.2f drops=%d->%d hpDelta=%.2f hpMax=%.2f"),
                 AttackId, GFrameCounter, bOk ? 1 : 0, Charge, VolGain, HealGain,
                 HpBefore, Player->GetCurrentHealth(), NutrBefore, Combat->GetNutrition(),
-                DropsBefore, Vfx ? Vfx->GetDropletActiveCount() : 0);
+                DropsBefore, Vfx ? Vfx->GetDropletActiveCount() : 0, Player->GetCurrentHealth() - HpBefore, Player->GetMaxHealth());
             LogTargetSnapshots(World, GM, Foot, TEXT("post_q"), AttackId);
             return;
         }
@@ -504,6 +599,33 @@ namespace
         if (Cmd == TEXT("flush_debug"))
         {
             FlushPersistentDebugLines(World);
+            return;
+        }
+
+        if (Cmd == TEXT("missing_material") && Args.Num() >= 2 && Vfx)
+        {
+            // C12 actual null-reference fixture, limited to this opt-in benchmark component.
+            // No asset deletion, CDO change, or packaged-game path.
+            const FString& Which = Args[1];
+            if (Which != TEXT("legacy") && Which != TEXT("3c") && Which != TEXT("both") && Which != TEXT("restore"))
+                return;
+            if (GBench.MaterialFixtureOwner.Get() != Vfx)
+            {
+                if (Which == TEXT("restore")) return;
+                GBench.MaterialFixtureOwner = Vfx;
+                GBench.SavedLegacy = Vfx->SlashArcMaterial.Get();
+                GBench.Saved3c = Vfx->SlashArc3cMaterial.Get();
+            }
+            Vfx->SlashArcMaterial = Which == TEXT("legacy") || Which == TEXT("both") ? nullptr : GBench.SavedLegacy.Get();
+            Vfx->SlashArc3cMaterial = Which == TEXT("3c") || Which == TEXT("both") ? nullptr : GBench.Saved3c.Get();
+            Vfx->RefreshSlashArcAuditSelection();
+            LogVfxState(World, Vfx, Player, FString::Printf(TEXT("missing_material_%s"), *Which));
+            if (Which == TEXT("restore"))
+            {
+                GBench.MaterialFixtureOwner.Reset();
+                GBench.SavedLegacy.Reset();
+                GBench.Saved3c.Reset();
+            }
             return;
         }
 

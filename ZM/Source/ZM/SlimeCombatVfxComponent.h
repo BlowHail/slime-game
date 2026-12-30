@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "SlimeWhipVisualMode.h"
 #include "SlimeCombatVfxComponent.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -214,6 +215,7 @@ public:
 #if WITH_EDITOR
     struct FSlashArcAuditInfo
     {
+        uint64 Serial = 0;
         FVector Origin = FVector::ZeroVector;
         FVector Direction = FVector::ForwardVector;
         float RadiusCm = 0.f;
@@ -230,6 +232,12 @@ public:
     FLinearColor GetLastSyncedGelColor() const { return LastGelColor; }
     FLinearColor GetLastSyncedCoreColor() const { return LastCoreGlowColor; }
     FString GetSlashArcActiveMaterialName() const;
+    int32 GetSlashArcRequestedMode() const;
+    int32 GetSlashArcEffectiveMode() const { return static_cast<int32>(EffectiveSlashArcMode); }
+    bool IsSlashArcVisible() const;
+    int32 GetSlashArcVisibleInstanceCount() const;
+    uint64 GetLastSlashArcSerial() const { return SlashArcSerialCounter; }
+    void RefreshSlashArcAuditSelection() { SelectSlashArcMaterial(); }
 #endif
 
     /** Spawns a piercing 3D crystal fluid spear (puddle-break thrust or urchin spine burst). */
@@ -301,6 +309,9 @@ private:
 
     struct FSlashArcVfx
     {
+#if WITH_EDITOR
+        uint64 AuditSerial = 0;
+#endif
         FVector Origin = FVector::ZeroVector;
         FVector Direction = FVector::ForwardVector;
         float RadiusCm = 240.f;
@@ -364,7 +375,13 @@ private:
 
     // V0.20.2 HLSL Crescent Slash Arcs & Expanding Shockwave Rings
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> SlashArcISM;
+    SlimeWhipVisualMode::EMode ResolveSlashArcMode() const;
+    SlimeWhipVisualMode::EMode EffectiveSlashArcMode = SlimeWhipVisualMode::EMode::Hidden;
+    void ClearSlashArcInstances();
     void SelectSlashArcMaterial();
+#if WITH_EDITOR
+    uint64 SlashArcSerialCounter = 0;
+#endif
     TArray<FTransform> SlashArcTransforms;
     TArray<float> SlashArcData;
     TArray<FSlashArcVfx> SlashArcs;
