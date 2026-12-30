@@ -2962,8 +2962,10 @@ bool USlimeCombatComponent::ExecuteInkSiphonWhip(const FVector& Dir)
     if (!World || !GetOwner()) return false;
 
     const FVector FootPos = GetOwnerFootLocation();
-    const float Radius = 240.f;
-    const float HalfAngleCos = FMath::Cos(FMath::DegreesToRadians(55.f));
+    constexpr float LowInkRadiusCm = 240.f;
+    constexpr float LowInkHalfAngleDeg = 55.f;
+    const float Radius = LowInkRadiusCm;
+    const float HalfAngleCos = FMath::Cos(FMath::DegreesToRadians(LowInkHalfAngleDeg));
     const float Dmg = BuildStats.GetEffectiveCastDamage(LightCastDamage * 0.95f, false, 0);
 
     // Zero-cost emergency paint + siphon so InkSplatter can NEVER soft-lock when enemies step off turf.
@@ -2976,23 +2978,35 @@ bool USlimeCombatComponent::ExecuteInkSiphonWhip(const FVector& Dir)
     ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
     TArray<FZMCombatHit> Overlaps;
     TSet<FZMCombatTarget> Seen;
+    TArray<FVector, TInlineAllocator<8>> HitPositions;
     if (OverlapCombat(World, Overlaps, FootPos + FVector(0.0, 0.0, 26.0), ObjParams, Radius, Params))
     {
         for (const FZMCombatHit& Ov : Overlaps)
         {
             if (!IsValidCombatTarget(Ov.Target) || Seen.Contains(Ov.Target)) continue;
-            const FVector ToTarget = (Ov.Target.Position() - FootPos).GetSafeNormal2D();
-            if (FVector::DotProduct(ToTarget, Dir) < HalfAngleCos && FVector::DistSquared2D(Ov.Target.Position(), FootPos) > FMath::Square(75.0)) continue;
+            const FVector TargetPos = Ov.Target.Position();
+            const FVector ToTarget = (TargetPos - FootPos).GetSafeNormal2D();
+            if (FVector::DotProduct(ToTarget, Dir) < HalfAngleCos && FVector::DistSquared2D(TargetPos, FootPos) > FMath::Square(75.0)) continue;
             Seen.Add(Ov.Target);
-            ApplyCombatDamage(Ov.Target, Dmg, ToTarget, 220.f, Ov.Target.Position(), false, false, false, 0.f, 0.f);
+            if (HitPositions.Num() < 8) HitPositions.Add(TargetPos);
+            ApplyCombatDamage(Ov.Target, Dmg, ToTarget, 220.f, TargetPos, false, false, false, 0.f, 0.f);
             InkSpentMass = FMath::Max(0.f, InkSpentMass - 0.08f);
         }
     }
 
     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
     {
-        Vfx->SpawnWhipCleaveVisual(FootPos, Dir, Radius * 0.85f, 52.f,
-            FLinearColor(0.06f, 0.92f, 0.72f, 1.f), FLinearColor(0.52f, 1.00f, 0.78f, 1.f));
+        if (Vfx->UseWhip3c())
+        {
+            Vfx->SpawnWhipCleaveVisual(FootPos, Dir, LowInkRadiusCm, LowInkHalfAngleDeg,
+                FLinearColor(0.15f, 0.84f, 0.72f, 1.f), FLinearColor(0.82f, 1.00f, 0.94f, 1.f), 1.f, !HitPositions.IsEmpty());
+            if (!HitPositions.IsEmpty()) Vfx->SpawnWhipHitSplashes(HitPositions, FootPos);
+        }
+        else
+        {
+            Vfx->SpawnWhipCleaveVisual(FootPos, Dir, Radius * 0.85f, 52.f,
+                FLinearColor(0.06f, 0.92f, 0.72f, 1.f), FLinearColor(0.52f, 1.00f, 0.78f, 1.f), 1.f, true);
+        }
     }
 
     CastCooldownRemaining = (LightCastCooldownSeconds * 1.15f) / BuildStats.GetEffectiveFireRateMultiplier();
@@ -3035,6 +3049,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
     ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
     TArray<FZMCombatHit> Overlaps;
     TSet<FZMCombatTarget> Seen;
+    TArray<FVector, TInlineAllocator<8>> HitPositions;
     bool bDevouredAnyInChomp = false;
     bool bHitAny = false;
     if (OverlapCombat(World, Overlaps, FootPos + FVector(0.0, 0.0, 28.0), ObjParams, CleaveRadius, Params))
@@ -3043,8 +3058,9 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
         {
             const FZMCombatTarget Target = Ov.Target;
             if (!IsValidCombatTarget(Target) || Seen.Contains(Target)) continue;
-            const FVector ToTarget = (Target.Position() - FootPos).GetSafeNormal2D();
-            if (!bChompFinisher && FVector::DotProduct(ToTarget, Dir) < HalfAngleCos && FVector::DistSquared2D(Target.Position(), FootPos) > FMath::Square(80.0)) continue;
+            const FVector TargetPos = Target.Position();
+            const FVector ToTarget = (TargetPos - FootPos).GetSafeNormal2D();
+            if (!bChompFinisher && FVector::DotProduct(ToTarget, Dir) < HalfAngleCos && FVector::DistSquared2D(TargetPos, FootPos) > FMath::Square(80.0)) continue;
             Seen.Add(Target);
             bHitAny = true;
 
@@ -3052,7 +3068,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
             // Step 2 Giant Maw Chomp: immediately devours below-threshold non-Boss enemies on impact!
             if (bChompFinisher && !bIsBoss && CanDevourRef(Target, 0.35f))
             {
-                const FVector Loc = Target.Position();
+                const FVector Loc = TargetPos;
                 const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
                     : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), Player);
                 GainNutrition(RawVol, false);
@@ -3067,7 +3083,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
             const bool bGather = (Step == 1) || CanDevourRef(Target, 0.25f);
             const FVector ImpulseDir = bGather ? -ToTarget : ToTarget;
             const float ImpulseSpeed = bGather ? 320.f : (bChompFinisher ? 440.f : 190.f);
-            ApplyCombatDamage(Target, Dmg, ImpulseDir, ImpulseSpeed, Target.Position(), bChompFinisher, false, false, bChompFinisher ? 0.18f : 0.f, 0.f, false, bChompFinisher ? 1.0f : 0.85f, 0);
+            ApplyCombatDamage(Target, Dmg, ImpulseDir, ImpulseSpeed, TargetPos, bChompFinisher, false, false, bChompFinisher ? 0.18f : 0.f, 0.f, false, bChompFinisher ? 1.0f : 0.85f, 0);
 
             // If Step 2 Chomp damage just dropped a non-Boss enemy below devour threshold, snap-devour them!
             if (bChompFinisher && !bIsBoss && IsValidCombatTarget(Target) && CanDevourRef(Target, 0.35f))
@@ -3081,6 +3097,10 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
                 if (BuildStats.DevourShockwaveRadiusCm > 1.f) TriggerDevourShockwave(Loc, 0.85f);
                 bDevouredAnyInChomp = true;
             }
+            else if (HitPositions.Num() < 8)
+            {
+                HitPositions.Add(TargetPos);
+            }
         }
     }
 
@@ -3091,10 +3111,16 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
 
     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
     {
-        const FLinearColor Gel(0.96f, 0.24f, 0.14f, 1.f);
-        const FLinearColor Core(1.00f, 0.64f, 0.20f, 1.f);
+        const bool bUse3c = Vfx->UseWhip3c();
+        const FLinearColor Gel = bUse3c ? FLinearColor(0.18f, 0.85f, 0.68f, 1.f) : FLinearColor(0.96f, 0.24f, 0.14f, 1.f);
+        const FLinearColor Core = bUse3c ? FLinearColor(0.98f, 0.78f, 0.30f, 1.f) : FLinearColor(1.00f, 0.64f, 0.20f, 1.f);
         const float SweepSign = bChompFinisher ? 0.f : (Step == 1 ? -1.f : 1.f);
-        Vfx->SpawnWhipCleaveVisual(FootPos, Dir, CleaveRadius, bChompFinisher ? 180.f : HalfAngleDeg, Gel, Core, SweepSign);
+        Vfx->SpawnWhipCleaveVisual(FootPos, Dir, CleaveRadius, bChompFinisher ? 180.f : HalfAngleDeg, Gel, Core, SweepSign,
+            bUse3c ? (bHitAny || bDevouredAnyInChomp) : true);
+        if (bUse3c && !HitPositions.IsEmpty())
+        {
+            Vfx->SpawnWhipHitSplashes(HitPositions, FootPos);
+        }
     }
     if (bChompFinisher && (bHitAny || bDevouredAnyInChomp))
     {
@@ -3409,6 +3435,10 @@ void USlimeCombatComponent::HandleProcOnDevour(const FVector& DevourLoc)
 {
     TriggerDevourFrenzy();
     HandleProcOnKill(FZMCombatTarget(), DevourLoc, 0, 0);
+    if (USlimeCombatVfxComponent* Vfx = GetVfxComponent(); Vfx && Vfx->UseWhip3c())
+    {
+        Vfx->SpawnDevourAbsorption(DevourLoc);
+    }
 
     // #8 TurfGlutton: Devouring paints a big fresh Ink Turf patch & restores Ink mass.
     if (BuildStats.TurfGluttonStacks > 0)

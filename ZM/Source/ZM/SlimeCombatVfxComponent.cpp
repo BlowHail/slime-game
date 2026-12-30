@@ -33,6 +33,8 @@ namespace
         TEXT("0: original gel, 1: V0.21.3b, 2: layered liquid, 3: active gel. Requires GelQuality > 0."));
     TAutoConsoleVariable<int32> CVarWetTurf(TEXT("zm.Combat.WetTurf"), 1,
         TEXT("0: original ink, 1: wet film drawn behind the slime"));
+    TAutoConsoleVariable<int32> CVarWhipVfx(TEXT("zm.Combat.WhipVfx"), 1,
+        TEXT("0: legacy whip arc, 1: V0.21.3c aligned translucent whip arc, -1: missing-3c fallback to legacy, -2: simulate missing slash material"));
     const FName TurfHitNames[] = { TEXT("InkHit0"), TEXT("InkHit1"), TEXT("InkHit2") };
     const FName TurfFlowNames[] = { TEXT("InkFlow0"), TEXT("InkFlow1"), TEXT("InkFlow2") };
 }
@@ -98,6 +100,8 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> TurfMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInk.M_SlimeTurfInk"));
     static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> WetMat(TEXT("/Game/ZM/Combat/M_SlimeTurfInkWet.M_SlimeTurfInkWet"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> SlashMat(TEXT("/Game/ZM/Combat/M_SlimeSlashArc.M_SlimeSlashArc"));
+    static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Slash3cMat(
+        TEXT("/Game/ZM/Combat/M_SlimeSlashArc3c.M_SlimeSlashArc3c"), LOAD_NoWarn);
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> RingMat(TEXT("/Game/ZM/Combat/M_SlimeShockRing.M_SlimeShockRing"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> BoltMat(TEXT("/Game/ZM/Combat/M_SlimeArcBolt.M_SlimeArcBolt"));
     GelMesh = DropMesh.Object;
@@ -107,6 +111,7 @@ USlimeCombatVfxComponent::USlimeCombatVfxComponent()
     TurfInkMaterial = TurfMat.Object;
     WetTurfMaterial = WetMat.Get();
     SlashArcMaterial = SlashMat.Object;
+    SlashArc3cMaterial = Slash3cMat.Get();
     ShockRingMaterial = RingMat.Object;
     ArcBoltMaterial = BoltMat.Object;
     PlaneMesh = PlaneObj.Object;
@@ -307,11 +312,10 @@ void USlimeCombatVfxComponent::EnsureComponents()
         MeshComp->RegisterComponent();
     }
 
-    if (!SlashArcISM && PlaneMesh && SlashArcMaterial)
+    if (!SlashArcISM && PlaneMesh && (SlashArc3cMaterial || SlashArcMaterial))
     {
         UInstancedStaticMeshComponent* ISM = NewObject<UInstancedStaticMeshComponent>(Owner);
         ISM->SetStaticMesh(PlaneMesh);
-        ISM->SetMaterial(0, SlashArcMaterial);
         ISM->SetNumCustomDataFloats(6);
         ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         ISM->SetGenerateOverlapEvents(false);
@@ -324,6 +328,7 @@ void USlimeCombatVfxComponent::EnsureComponents()
         ISM->SetupAttachment(Owner->GetRootComponent());
         ISM->RegisterComponent();
         SlashArcISM = ISM;
+        SelectSlashArcMaterial();
     }
 
     if (!ShockRingISM && PlaneMesh && ShockRingMaterial)
@@ -556,34 +561,132 @@ void USlimeCombatVfxComponent::UpdateTurfVisuals(const TArray<FSlimeVisualTurfPa
     SubmitInstances(TurfPatchISM, TurfTransforms);
 }
 
+bool USlimeCombatVfxComponent::UseWhip3c() const
+{
+    return CVarWhipVfx.GetValueOnGameThread() >= 1 && SlashArc3cMaterial != nullptr;
+}
+
+void USlimeCombatVfxComponent::SelectSlashArcMaterial()
+{
+    if (!IsValid(SlashArcISM)) return;
+    const int32 Mode = CVarWhipVfx.GetValueOnGameThread();
+    if (Mode <= -2)
+    {
+        SlashArcISM->SetVisibility(false);
+        return;
+    }
+    SlashArcISM->SetVisibility(true);
+    UMaterialInterface* Desired = (Mode >= 1 && SlashArc3cMaterial) ? SlashArc3cMaterial.Get() : SlashArcMaterial.Get();
+    if (Desired && SlashArcISM->GetMaterial(0) != Desired)
+    {
+        SlashArcISM->SetMaterial(0, Desired);
+    }
+}
+
 void USlimeCombatVfxComponent::SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
-    const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign)
+    const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign, bool bDidHit)
 {
     EnsureComponents();
-    SyncFluidColors(GelColor, CoreGlowColor);
+    const bool bUse3c = UseWhip3c();
+    if (!bUse3c)
+    {
+        SyncFluidColors(GelColor, CoreGlowColor);
+    }
     const FVector Dir = Direction.GetSafeNormal2D();
     if (Dir.IsNearlyZero()) return;
 
-    // V0.20.2 True sweeping HLSL liquid crescent arc (or 360-degree serrated Chomp ring when SweepSign == 0)!
+    SelectSlashArcMaterial();
+
+    // V0.20.2 / V0.21.3c Sweeping HLSL liquid crescent arc (or dual-jaw 360 Chomp when SweepSign == 0).
     if (IsValid(SlashArcISM))
     {
         if (SlashArcs.Num() >= 18) SlashArcs.RemoveAt(0);
         FSlashArcVfx S;
-        S.Origin = Origin + FVector(0.0, 0.0, 32.0);
+        S.Origin = Origin + FVector(0.0, 0.0, bUse3c ? 6.0 : 32.0);
         S.Direction = Dir;
         S.RadiusCm = RadiusCm;
         S.HalfAngleRad = FMath::DegreesToRadians(FMath::Clamp(HalfAngleDeg, 25.f, 180.f));
         S.SweepSign = SweepSign;
-        S.Color = FLinearColor::LerpUsingHSV(GelColor, CoreGlowColor, 0.42f);
+        S.Color = bUse3c ? GelColor : FLinearColor::LerpUsingHSV(GelColor, CoreGlowColor, 0.42f);
         S.Age = 0.f;
         S.Lifetime = FMath::Abs(SweepSign) < 0.25f ? 0.26f : 0.18f;
         SlashArcs.Add(S);
     }
-    if (FMath::Abs(SweepSign) < 0.25f)
+    if (!bUse3c)
     {
-        SpawnShockRing(Origin, RadiusCm * 1.05f, CoreGlowColor, 0.28f);
+        if (FMath::Abs(SweepSign) < 0.25f)
+        {
+            SpawnShockRing(Origin, RadiusCm * 1.05f, CoreGlowColor, 0.28f);
+        }
+        SpawnImpactSplash(Origin + Dir * (RadiusCm * 0.42), Dir, RadiusCm * 0.78f, 8, FMath::Abs(SweepSign) < 0.25f, GelColor, CoreGlowColor);
     }
-    SpawnImpactSplash(Origin + Dir * (RadiusCm * 0.42), Dir, RadiusCm * 0.78f, 8, FMath::Abs(SweepSign) < 0.25f, GelColor, CoreGlowColor);
+    // Under V0.21.3c: whiff leaves ONLY the sweeping liquid arc trajectory (zero splash, zero shock ring).
+    // Localized hit splashes are spawned explicitly at confirmed target hit positions via SpawnWhipHitSplashes().
+}
+
+void USlimeCombatVfxComponent::SpawnWhipHitSplashes(TConstArrayView<FVector> HitPositions, const FVector& Origin)
+{
+    EnsureComponents();
+    if (!DropletISM || HitPositions.IsEmpty()) return;
+
+    // Cap per-swing target splash bursts to keep 200/500-mob swings crisp and within droplet pool budget.
+    const int32 MaxTargets = FMath::Min(HitPositions.Num(), 5);
+    const int32 PerTarget = MaxTargets <= 2 ? 4 : 3;
+    for (int32 TIdx = 0; TIdx < MaxTargets; ++TIdx)
+    {
+        const FVector HitPos = HitPositions[TIdx];
+        const FVector OutAxis = (HitPos - Origin).GetSafeNormal2D();
+        const FVector Dir = OutAxis.IsNearlyZero() ? FVector::ForwardVector : OutAxis;
+        const float BaseYaw = static_cast<float>(Dir.Rotation().Yaw);
+
+        for (int32 I = 0; I < PerTarget; ++I)
+        {
+            if (Droplets.Num() >= 84) Droplets.RemoveAt(0);
+            const float Frac = PerTarget > 1 ? static_cast<float>(I) / static_cast<float>(PerTarget - 1) : 0.5f;
+            const float YawDeg = BaseYaw + FMath::Lerp(-48.f, 48.f, Frac) + Rng.FRandRange(-8.f, 8.f);
+            const FVector SprayDir = FRotator(0.f, YawDeg, 0.f).Vector();
+
+            FDroplet D;
+            D.FloorZ = static_cast<float>(Origin.Z);
+            D.Pos = HitPos + SprayDir * Rng.FRandRange(6.f, 16.f) + FVector(0.0, 0.0, 18.0);
+            D.Vel = SprayDir * Rng.FRandRange(240.f, 480.f) + FVector(0.0, 0.0, Rng.FRandRange(110.f, 220.f));
+            D.Age = 0.f;
+            D.Lifetime = Rng.FRandRange(0.14f, 0.22f);
+            D.BaseScale = Rng.FRandRange(0.065f, 0.115f);
+            D.bSplat = false;
+            D.bInwardRecall = false;
+            Droplets.Add(D);
+        }
+    }
+}
+
+void USlimeCombatVfxComponent::SpawnDevourAbsorption(const FVector& DevourLoc)
+{
+    EnsureComponents();
+    if (!DropletISM) return;
+    // Snapshot world position only (never holds recycled pool slot refs); plump gel droplets arc inward to slime in 150-240ms.
+    const FVector OwnerCenter = GetOwner() ? GetOwner()->GetActorLocation() : DevourLoc;
+    const FVector ToOwner = (OwnerCenter - DevourLoc).GetSafeNormal2D();
+    const FVector Side(-ToOwner.Y, ToOwner.X, 0.0);
+    constexpr int32 Count = 6;
+    for (int32 I = 0; I < Count; ++I)
+    {
+        if (Droplets.Num() >= 84) Droplets.RemoveAt(0);
+        const float Frac = (static_cast<float>(I) - 2.5f) / 2.5f; // -1..+1
+        const float SideSpread = Frac * 32.f;
+        const float BackOffset = -FMath::Abs(Frac) * 18.f;
+        FDroplet D;
+        D.FloorZ = static_cast<float>(DevourLoc.Z);
+        D.Pos = DevourLoc + Side * SideSpread + ToOwner * BackOffset + FVector(0.0, 0.0, 18.0 + FMath::Abs(Frac) * 8.0);
+        D.TargetPos = OwnerCenter + FVector(0.0, 0.0, 20.0);
+        D.Vel = ToOwner * (540.0 + (1.0 - FMath::Abs(Frac)) * 180.0) + Side * (SideSpread * 5.5) + FVector(0.0, 0.0, 110.0);
+        D.Age = 0.f;
+        D.Lifetime = 0.15f + 0.018f * static_cast<float>(I);
+        D.BaseScale = 0.095f + 0.035f * (1.0f - FMath::Abs(Frac));
+        D.bSplat = false;
+        D.bInwardRecall = true;
+        Droplets.Add(D);
+    }
 }
 
 void USlimeCombatVfxComponent::SpawnShockRing(const FVector& Center, float RadiusCm, const FLinearColor& Color, float DurationSeconds)
@@ -622,6 +725,33 @@ int32 USlimeCombatVfxComponent::GetArcBoltInstanceCount() const
 {
     return IsValid(ArcBoltISM) ? ArcBoltISM->GetInstanceCount() : 0;
 }
+
+#if WITH_EDITOR
+void USlimeCombatVfxComponent::GetSlashArcAuditList(TArray<FSlashArcAuditInfo>& OutList) const
+{
+    OutList.Reset(SlashArcs.Num());
+    for (const FSlashArcVfx& S : SlashArcs)
+    {
+        FSlashArcAuditInfo Info;
+        Info.Origin = S.Origin;
+        Info.Direction = S.Direction;
+        Info.RadiusCm = S.RadiusCm;
+        Info.HalfAngleRad = S.HalfAngleRad;
+        Info.SweepSign = S.SweepSign;
+        Info.Age = S.Age;
+        Info.Lifetime = S.Lifetime;
+        Info.Color = S.Color;
+        OutList.Add(Info);
+    }
+}
+
+FString USlimeCombatVfxComponent::GetSlashArcActiveMaterialName() const
+{
+    if (!IsValid(SlashArcISM)) return TEXT("None");
+    UMaterialInterface* Mat = SlashArcISM->GetMaterial(0);
+    return Mat ? Mat->GetPathName() : TEXT("NullMaterial");
+}
+#endif
 
 void USlimeCombatVfxComponent::UpdateAcidTrailVisuals(const TArray<FSlimeVisualAcidSegment>& InSegments)
 {
@@ -1166,12 +1296,15 @@ void USlimeCombatVfxComponent::TickComponent(float Dt, ELevelTick TickType, FAct
 void USlimeCombatVfxComponent::UpdateSlashArcs(float Dt)
 {
     if (!IsValid(SlashArcISM)) return;
+    SelectSlashArcMaterial();
     if (SlashArcs.IsEmpty())
     {
         if (SlashArcISM->GetInstanceCount() > 0) SlashArcISM->ClearInstances();
         return;
     }
 
+    const bool bUse3c = UseWhip3c();
+    const float PlaneScaleFactor = bUse3c ? 2.04f : 2.15f;
     SlashArcTransforms.Reset(SlashArcs.Num());
     SlashArcData.Reset(SlashArcs.Num() * 6);
     for (int32 I = SlashArcs.Num() - 1; I >= 0; --I)
@@ -1184,7 +1317,7 @@ void USlimeCombatVfxComponent::UpdateSlashArcs(float Dt)
             continue;
         }
         const float AgeNorm = FMath::Clamp(S.Age / S.Lifetime, 0.f, 1.f);
-        const float DiamScale = (S.RadiusCm * 2.15f) / 100.f;
+        const float DiamScale = (S.RadiusCm * PlaneScaleFactor) / 100.f;
         const FQuat Rot(FVector::UpVector, FMath::DegreesToRadians(S.Direction.Rotation().Yaw));
         SlashArcTransforms.Emplace(Rot, S.Origin, FVector(DiamScale, DiamScale, 1.f));
         SlashArcData.Add(AgeNorm);
