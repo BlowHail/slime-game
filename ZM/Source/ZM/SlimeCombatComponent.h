@@ -405,6 +405,10 @@ private:
         bool bLiftFromTarget = false;
         FVector ImpactNormal = FVector::UpVector;
         bool bHasPickaxe = false;
+        // Visual-only bookkeeping: do not suppress a glob unless it exists in the submitted mask.
+        bool bTurfGroundConfirmed = false;
+        bool bVisualTurfStamped = false;
+        FVector VisualTurfStampPosition = FVector::ZeroVector;
         TSet<FZMCombatTarget> RecallHitActors;
     };
 
@@ -418,6 +422,8 @@ private:
     TArray<uint8> TurfRenderBytes;
     bool bTurfTextureDirty = false;
     bool bTurfStampedThisFrame = false;
+    bool bHasVisualBlobTurf = false;
+    int32 VisualTurfStampCount = 0;
     float TurfUploadAccum = 0.f;
     FVector TurfGridOrigin = FVector::ZeroVector;
     float TurfFloorZ = 0.f;
@@ -505,13 +511,15 @@ private:
     void TriggerDevourFrenzy();
     void EnsureTurfGridInitialized();
     void UpdateTurfGrid(float Dt);
+    bool CanStampVisualTurfBlob(const FSlimeFieldBlob& Blob) const;
+    void UpdateTurfRenderMask(float Dt, bool bLostCoverage, bool bAnyCellExpired);
     void ProcessPendingExplosions();
     void UpdateArchetypePassives(float Dt);
     void UpdateAcidTrail(float Dt);
     void FireCrystalSpineBurst();
     void NotifyNearbyGroundMist(const FVector& WorldPos, float StrengthScale);
     void SyncMassAndVisuals();
-    bool TraceGroundZ(const FVector& QueryPos, float& OutGroundZ) const;
+    bool TraceGroundZ(const FVector& QueryPos, float& OutGroundZ, FVector* OutGroundNormal = nullptr) const;
 
     void UpdateProjectiles(float Dt);
     void UpdateFieldBlobs(float Dt);

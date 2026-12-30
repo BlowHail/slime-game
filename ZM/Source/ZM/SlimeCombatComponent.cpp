@@ -9,6 +9,7 @@
 #include "GroundMist.h"
 #include "Kismet/GameplayStatics.h"
 #include "SlimeCombatVfxComponent.h"
+#include "SlimeTurfOverlayCoverage.h"
 #include "SlimeVolumeComponent.h"
 #include "ZMDamageable.h"
 #include "ZMCombatAudioSubsystem.h"
@@ -201,6 +202,8 @@ int32 USlimeCombatComponent::PullAndConsumeUnrecalledBlobs(const FVector& Target
 
         DecrementTargetCoat(B.AttachedTarget);
         B.AttachedTarget.Reset();
+        // Pulling can move a glob off its previously traced floor; keep the 3D fallback.
+        B.bTurfGroundConfirmed = false;
 
         FVector ToTarget = TargetPos - B.Pos;
         ToTarget.Z = 0.0;
@@ -375,7 +378,7 @@ float USlimeCombatComponent::ApplyCombatDamage(FZMCombatTarget Ref, float BaseDa
     return Applied;
 }
 
-bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGroundZ) const
+bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGroundZ, FVector* OutGroundNormal) const
 {
     UWorld* World = GetWorld();
     if (!World) return false;
@@ -383,6 +386,7 @@ bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGrou
     if (const auto* Arena = World->GetAuthGameMode<AZMRogueGameMode>())
     {
         OutGroundZ = Arena->GetArenaFloorZ();
+        if (OutGroundNormal) *OutGroundNormal = FVector::UpVector;
         return true;
     }
     FCollisionQueryParams Params(SCENE_QUERY_STAT(SlimeBlobFloor), false, GetOwner());
@@ -391,6 +395,7 @@ bool USlimeCombatComponent::TraceGroundZ(const FVector& QueryPos, float& OutGrou
     if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_WorldStatic, Params))
     {
         OutGroundZ = static_cast<float>(Hit.ImpactPoint.Z);
+        if (OutGroundNormal) *OutGroundNormal = Hit.ImpactNormal;
         return true;
     }
     OutGroundZ = static_cast<float>(GetOwnerFootLocation().Z);
@@ -479,9 +484,31 @@ void USlimeCombatComponent::SpawnFieldBlob(const FVector& WorldPos, float Radius
     else
     {
         float FloorZ = static_cast<float>(GetOwnerFootLocation().Z);
-        TraceGroundZ(WorldPos, FloorZ);
+        FVector GroundNormal = FVector::ZeroVector;
+        B.bTurfGroundConfirmed = TraceGroundZ(WorldPos, FloorZ, &GroundNormal) && GroundNormal.Z >= 0.98;
         B.Pos = FVector(WorldPos.X, WorldPos.Y, static_cast<double>(FloorZ) + 4.0);
         B.Lifetime = GroundBlobLifetimeSeconds;
+
+        EnsureTurfGridInitialized();
+        if (ActiveTurfCellCount == 0 && !(GetWorld() && GetWorld()->GetAuthGameMode<AZMRogueGameMode>()))
+        {
+            const float WorldW = static_cast<float>(TurfGridCols) * TurfCellSizeCm;
+            const float WorldH = static_cast<float>(TurfGridRows) * TurfCellSizeCm;
+            const FVector GridCenter(TurfGridOrigin.X + WorldW * 0.5, TurfGridOrigin.Y + WorldH * 0.5, static_cast<double>(TurfFloorZ));
+            if (FMath::Abs(FloorZ - TurfFloorZ) > 10.f || FVector::Dist2D(B.Pos, GridCenter) > 720.0)
+            {
+                if (USlimeCombatVfxComponent* Vfx = GetVfxComponent()) Vfx->ResetTurfPulses();
+                TurfFloorZ = FloorZ;
+                TurfGridOrigin = FVector(B.Pos.X - WorldW * 0.5, B.Pos.Y - WorldH * 0.5, static_cast<double>(FloorZ));
+            }
+        }
+        bTurfStampedThisFrame = true;
+        if (USlimeCombatVfxComponent* Vfx = GetVfxComponent(); Vfx && CanStampVisualTurfBlob(B))
+        {
+            FVector FlowDir = (B.Pos - GetOwnerBodyCenter()).GetSafeNormal2D();
+            if (FlowDir.IsNearlyZero()) FlowDir = FVector::ForwardVector;
+            Vfx->ShowTurfImpact(B.Pos - TurfGridOrigin, FlowDir, B.RadiusCm * 2.55f);
+        }
     }
 
     FieldBlobs.Add(MoveTemp(B));
@@ -1587,6 +1614,11 @@ int32 USlimeCombatComponent::TriggerViolentRecall()
         B.RecallTensionRemaining = FMath::Max(0.f, RecallTensionSeconds);
     }
 
+    if (RecalledCount > 0)
+    {
+        bTurfStampedThisFrame = true;
+        UpdateTurfGrid(0.f);
+    }
     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
     {
         Vfx->SpawnRecallDroplets(GetOwnerFootLocation(), RecalledCount > 0 ? 280.f : 180.f, RecalledCount > 0 ? 18 : 10, Gel, Core);
@@ -1977,7 +2009,8 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
                     DecrementTargetCoat(Target);
                     B.AttachedTarget = nullptr;
                     float FloorZ = static_cast<float>(GetOwnerFootLocation().Z);
-                    TraceGroundZ(B.Pos, FloorZ);
+                    FVector GroundNormal = FVector::ZeroVector;
+                    B.bTurfGroundConfirmed = TraceGroundZ(B.Pos, FloorZ, &GroundNormal) && GroundNormal.Z >= 0.98;
                     B.Pos.Z = static_cast<double>(FloorZ) + 4.0;
                 }
                 else
@@ -1991,7 +2024,8 @@ void USlimeCombatComponent::UpdateFieldBlobs(float Dt)
                 TargetCoatCounts.Remove(B.AttachedTarget);
                 B.AttachedTarget.Reset();
                 float FloorZ = static_cast<float>(GetOwnerFootLocation().Z);
-                TraceGroundZ(B.Pos, FloorZ);
+                FVector GroundNormal = FVector::ZeroVector;
+                B.bTurfGroundConfirmed = TraceGroundZ(B.Pos, FloorZ, &GroundNormal) && GroundNormal.Z >= 0.98;
                 B.Pos.Z = FloorZ + 4.0;
             }
             if (B.Age >= B.Lifetime)
@@ -2034,6 +2068,20 @@ void USlimeCombatComponent::SyncMassAndVisuals()
 
     USlimeCombatVfxComponent* Vfx = GetVfxComponent();
     if (!Vfx) return;
+
+    // Sync the latest mask before deciding which grounded globs can omit the 3D fallback.
+    // This is visual-only, including callers outside the normal Tick/UpdateTurfGrid sequence.
+    UpdateTurfRenderMask(0.f, false, false);
+    if (bTurfGridInitialized && (bTurfTextureDirty ||
+        ((ActiveTurfCellCount > 0 || bHasVisualBlobTurf) && !Vfx->HasTurfOverlay())))
+    {
+        bTurfTextureDirty = !Vfx->UpdateTurfInkTexture(
+            TurfGridOrigin,
+            static_cast<float>(TurfGridCols) * TurfCellSizeCm,
+            static_cast<float>(TurfGridRows) * TurfCellSizeCm,
+            TurfFloorZ, TurfTexWidth, TurfTexHeight, TurfRenderBytes,
+            ActiveTurfCellCount > 0 || bHasVisualBlobTurf);
+    }
 
     const FVector OwnerCenter = GetOwnerBodyCenter();
     TArray<FSlimeVisualBlob> VisualBlobs;
@@ -2126,6 +2174,7 @@ void USlimeCombatComponent::SyncMassAndVisuals()
     }
 
     // Grounded puddles, attached enemy globs, and returning droplets
+    const bool bUseTurfOverlayPuddles = Vfx->HasTurfOverlay();
     for (const FSlimeFieldBlob& B : FieldBlobs)
     {
         FSlimeVisualBlob VB;
@@ -2143,6 +2192,12 @@ void USlimeCombatComponent::SyncMassAndVisuals()
                 continue;
             }
             VB.Scale3D = FVector(Base * 1.65f, Base * 0.65f, Base * 0.65f);
+        }
+        else if (SlimeTurfOverlayCoverage::UsesOverlay(B.bVisualTurfStamped, CanStampVisualTurfBlob(B),
+            bUseTurfOverlayPuddles, bTurfTextureDirty))
+        {
+            // Rendered as glossy wet splatter puddles via M_SlimeTurfInkWet (no squashed 3D sphere).
+            continue;
         }
         else if (bGel && B.bCastImpact)
         {
@@ -2164,17 +2219,6 @@ void USlimeCombatComponent::SyncMassAndVisuals()
 
     FLinearColor Gel, Core;
     GetFluidColors(Gel, Core);
-    // V0.20.0 Distinct visual identity per Attack Form for clearer projectile readability.
-    if (BuildStats.AttackForm == ESlimeAttackForm::InkSplatter)
-    {
-        Gel = FLinearColor(0.06f, 0.92f, 0.72f, 1.f);
-        Core = FLinearColor(0.52f, 1.00f, 0.78f, 1.f);
-    }
-    else if (BuildStats.AttackForm == ESlimeAttackForm::MawDevour)
-    {
-        Gel = FLinearColor(0.96f, 0.24f, 0.14f, 1.f);
-        Core = FLinearColor(1.00f, 0.64f, 0.20f, 1.f);
-    }
     Vfx->UpdateFieldVisuals(VisualBlobs, VisualThreads, Gel, Core);
 
     TArray<FSlimeVisualAcidSegment> VisualAcid;
@@ -2189,19 +2233,6 @@ void USlimeCombatComponent::SyncMassAndVisuals()
         VisualAcid.Add(VA);
     }
     Vfx->UpdateAcidTrailVisuals(VisualAcid);
-
-    if (bTurfGridInitialized && bTurfTextureDirty)
-    {
-        bTurfTextureDirty = !Vfx->UpdateTurfInkTexture(
-            TurfGridOrigin,
-            static_cast<float>(TurfGridCols) * TurfCellSizeCm,
-            static_cast<float>(TurfGridRows) * TurfCellSizeCm,
-            TurfFloorZ,
-            TurfTexWidth,
-            TurfTexHeight,
-            TurfRenderBytes,
-            ActiveTurfCellCount > 0);
-    }
 }
 
 void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
@@ -2331,6 +2362,9 @@ void USlimeCombatComponent::EnsureTurfGridInitialized()
     bTurfTextureDirty = true;
     bTurfStampedThisFrame = true;
     TurfUploadAccum = 0.f;
+    bHasVisualBlobTurf = false;
+    VisualTurfStampCount = 0;
+    for (FSlimeFieldBlob& B : FieldBlobs) B.bVisualTurfStamped = false;
     bTurfGridInitialized = true;
 }
 
@@ -2350,6 +2384,9 @@ void USlimeCombatComponent::ClearTurfGrid()
         TurfUploadAccum = 0.f;
     }
     ActiveTurfCellCount = 0;
+    bHasVisualBlobTurf = false;
+    VisualTurfStampCount = 0;
+    for (FSlimeFieldBlob& B : FieldBlobs) B.bVisualTurfStamped = false;
 }
 
 void USlimeCombatComponent::PaintTurfCircle(const FVector& WorldPos, float RadiusCm, float DurationSec)
@@ -2469,48 +2506,249 @@ bool USlimeCombatComponent::IsPlayerOnTurf() const
     return QueryTurfAlphaAt(GetOwnerFootLocation()) > 0.05f;
 }
 
+bool USlimeCombatComponent::CanStampVisualTurfBlob(const FSlimeFieldBlob& B) const
+{
+    if (!bTurfGridInitialized || B.bRecalling || B.AttachedTarget.IsValid() || B.AttachedTarget.IsStale() ||
+        !B.bTurfGroundConfirmed ||
+        FMath::Clamp(FMath::Max(0.f, B.Lifetime - B.Age) / 1.2f, 0.f, 1.f) <= 0.01f)
+    {
+        return false;
+    }
+    return SlimeTurfOverlayCoverage::ContainsBlob(B.Pos.X, B.Pos.Y, B.Pos.Z - 4.0, B.RadiusCm,
+        TurfGridOrigin.X, TurfGridOrigin.Y, static_cast<double>(TurfGridCols) * TurfCellSizeCm,
+        static_cast<double>(TurfGridRows) * TurfCellSizeCm, TurfFloorZ, TurfTexWidth, TurfTexHeight);
+}
+
+void USlimeCombatComponent::UpdateTurfRenderMask(float Dt, bool bLostCoverage, bool bAnyCellExpired)
+{
+    // Refresh immediately on changes in mask membership or position; otherwise retain 30 Hz animation.
+    if (!bTurfGridInitialized) return;
+    int32 EligibleCount = 0;
+    bool bBlobVisualStateChanged = false;
+    for (const FSlimeFieldBlob& B : FieldBlobs)
+    {
+        const bool bEligible = CanStampVisualTurfBlob(B);
+        if (bEligible) ++EligibleCount;
+        bBlobVisualStateChanged |= bEligible != B.bVisualTurfStamped ||
+            (bEligible && B.VisualTurfStampPosition != B.Pos);
+    }
+    bBlobVisualStateChanged |= EligibleCount != VisualTurfStampCount;
+    const bool bHasGroundedBlobs = EligibleCount > 0;
+    TurfUploadAccum += Dt;
+    const bool bShouldSyncTex = bTurfStampedThisFrame || bBlobVisualStateChanged || bLostCoverage || bAnyCellExpired ||
+        ((ActiveTurfCellCount > 0 || bHasGroundedBlobs) && TurfUploadAccum >= (1.f / 30.f));
+    if (bShouldSyncTex)
+    {
+        TurfUploadAccum = 0.f;
+        bTurfStampedThisFrame = false;
+        bHasVisualBlobTurf = false;
+        VisualTurfStampCount = 0;
+        for (FSlimeFieldBlob& B : FieldBlobs) B.bVisualTurfStamped = false;
+        if (ActiveTurfCellCount == 0 && !bHasGroundedBlobs)
+        {
+            FMemory::Memzero(TurfShapeField.GetData(), TurfShapeField.Num() * sizeof(float));
+            FMemory::Memzero(TurfRenderBytes.GetData(), TurfRenderBytes.Num() * sizeof(uint8));
+            bTurfTextureDirty = true;
+        }
+        else
+        {
+            bool bAnyByteChanged = bAnyCellExpired || bBlobVisualStateChanged;
+            if (ActiveTurfCellCount == 0)
+            {
+                FMemory::Memzero(TurfRenderBytes.GetData(), TurfRenderBytes.Num() * sizeof(uint8));
+                bAnyByteChanged = true;
+            }
+            else
+            {
+                for (int32 Row = 0; Row < TurfGridRows; ++Row)
+                {
+                    for (int32 Col = 0; Col < TurfGridCols; ++Col)
+                    {
+                        const FTurfCell& Cell = TurfCells[Row * TurfGridCols + Col];
+                        const float RawAlpha = (Cell.Remaining > 0.f)
+                            ? FMath::Clamp(Cell.Remaining / FMath::Max(0.1f, Cell.MaxDuration), 0.f, 1.f)
+                            : 0.f;
+                        // Do not leave a refill-looking patch after the HUD buff has ended.
+                        const float VisAlpha = (RawAlpha > 0.05f)
+                            ? FMath::Lerp(0.35f, 1.0f, (RawAlpha - 0.05f) / 0.95f)
+                            : 0.f;
+                        const int32 BaseX = Col * 4;
+                        const int32 BaseY = Row * 4;
+                        if (VisAlpha <= 0.f)
+                        {
+                            for (int32 Dy = 0; Dy < 4; ++Dy)
+                            {
+                                uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
+                                for (int32 Dx = 0; Dx < 4; ++Dx)
+                                {
+                                    if (ByteRow[Dx] != 0)
+                                    {
+                                        ByteRow[Dx] = 0;
+                                        bAnyByteChanged = true;
+                                    }
+                                }
+                            }
+                        }
+                        else
+                        {
+                            for (int32 Dy = 0; Dy < 4; ++Dy)
+                            {
+                                const float* ShapeRow = TurfShapeField.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
+                                uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
+                                for (int32 Dx = 0; Dx < 4; ++Dx)
+                                {
+                                    const uint8 NB = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(ShapeRow[Dx] * VisAlpha * 255.f), 0, 255));
+                                    if (NB != ByteRow[Dx])
+                                    {
+                                        ByteRow[Dx] = NB;
+                                        bAnyByteChanged = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Visual-only overlay for grounded combat blobs (never modifies logical TurfCells buffs).
+            if (bHasGroundedBlobs)
+            {
+                const float WorldW = static_cast<float>(TurfGridCols) * TurfCellSizeCm;
+                const float WorldH = static_cast<float>(TurfGridRows) * TurfCellSizeCm;
+                const float TexScaleX = static_cast<float>(TurfTexWidth) / WorldW;
+                const float TexScaleY = static_cast<float>(TurfTexHeight) / WorldH;
+
+                auto StampVisualByte = [&](const FVector& Pos, float RadCm, float PeakAlpha)
+                {
+                    const float Cx = static_cast<float>(Pos.X - TurfGridOrigin.X) * TexScaleX;
+                    const float Cy = static_cast<float>(Pos.Y - TurfGridOrigin.Y) * TexScaleY;
+                    const float Rx = RadCm * TexScaleX;
+                    const float Ry = RadCm * TexScaleY;
+                    const int32 X0 = FMath::Clamp(FMath::FloorToInt(Cx - Rx - 1.f), 0, TurfTexWidth - 1);
+                    const int32 X1 = FMath::Clamp(FMath::CeilToInt(Cx + Rx + 1.f), 0, TurfTexWidth - 1);
+                    const int32 Y0 = FMath::Clamp(FMath::FloorToInt(Cy - Ry - 1.f), 0, TurfTexHeight - 1);
+                    const int32 Y1 = FMath::Clamp(FMath::CeilToInt(Cy + Ry + 1.f), 0, TurfTexHeight - 1);
+                    const float InvRx = 1.f / FMath::Max(0.5f, Rx);
+                    const float InvRy = 1.f / FMath::Max(0.5f, Ry);
+                    for (int32 Y = Y0; Y <= Y1; ++Y)
+                    {
+                        const float Dy = (static_cast<float>(Y) + 0.5f - Cy) * InvRy;
+                        const float Dy2 = Dy * Dy;
+                        uint8* ByteRow = TurfRenderBytes.GetData() + Y * TurfTexWidth;
+                        for (int32 X = X0; X <= X1; ++X)
+                        {
+                            const float Dx = (static_cast<float>(X) + 0.5f - Cx) * InvRx;
+                            const float D2 = Dx * Dx + Dy2;
+                            if (D2 >= 1.f) continue;
+                            const float Falloff = FMath::Pow(1.f - D2, 1.28f) * PeakAlpha;
+                            const uint8 NB = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Falloff * 255.f), 0, 255));
+                            if (NB > ByteRow[X])
+                            {
+                                ByteRow[X] = NB;
+                            }
+                        }
+                    }
+                };
+
+                for (FSlimeFieldBlob& B : FieldBlobs)
+                {
+                    if (!CanStampVisualTurfBlob(B)) continue;
+                    const float Spread = FMath::Lerp(0.65f, 1.0f, FMath::SmoothStep(0.f, 0.09f, B.Age));
+                    const float Remaining = FMath::Max(0.f, B.Lifetime - B.Age);
+                    const float Fade = FMath::Clamp(Remaining / 1.2f, 0.f, 1.f);
+                    if (Fade <= 0.01f) continue;
+                    const float VisAlpha = FMath::Lerp(0.35f, 1.0f, Fade);
+                    const float EffRadius = B.RadiusCm * 2.55f * Spread;
+
+                    StampVisualByte(B.Pos, EffRadius * 0.96f, VisAlpha);
+                    B.bVisualTurfStamped = true;
+                    B.VisualTurfStampPosition = B.Pos;
+                    ++VisualTurfStampCount;
+                    const uint32 Hash = HashCombine(GetTypeHash(FMath::RoundToInt(B.Pos.X * 0.25)), GetTypeHash(FMath::RoundToInt(B.Pos.Y * 0.25)));
+                    for (int32 K = 0; K < 4; ++K)
+                    {
+                        const float Ang = (static_cast<float>((Hash + K * 97u) % 360u)) * (PI / 180.f);
+                        const float Dist = EffRadius * (0.58f + 0.14f * static_cast<float>((Hash + K * 43u) % 10u) / 10.f);
+                        const float DropR = EffRadius * (0.24f + 0.08f * static_cast<float>((Hash + K * 29u) % 10u) / 10.f);
+                        StampVisualByte(B.Pos + FVector(FMath::Cos(Ang) * Dist, FMath::Sin(Ang) * Dist, 0.0), DropR, VisAlpha * 0.88f);
+                    }
+                }
+                bHasVisualBlobTurf = VisualTurfStampCount > 0;
+                bAnyByteChanged = true;
+            }
+
+            if (bAnyByteChanged)
+            {
+                bTurfTextureDirty = true;
+            }
+        }
+    }
+}
+
 void USlimeCombatComponent::UpdateTurfGrid(float Dt)
 {
-    if (!bTurfGridInitialized || ActiveTurfCellCount <= 0)
+    bool bHasGroundedBlobs = false;
+    for (const FSlimeFieldBlob& B : FieldBlobs)
+    {
+        if (!B.bRecalling && !B.AttachedTarget.IsValid())
+        {
+            bHasGroundedBlobs = true;
+            break;
+        }
+    }
+
+    if (!bTurfGridInitialized && !bHasGroundedBlobs)
     {
         TurfDotAccum = 0.f;
         TurfHealAccum = 0.f;
         return;
     }
 
+    if (ActiveTurfCellCount <= 0 && !bHasGroundedBlobs && !bHasVisualBlobTurf)
+    {
+        TurfDotAccum = 0.f;
+        TurfHealAccum = 0.f;
+        return;
+    }
+
+    EnsureTurfGridInitialized();
+
     int32 AliveCells = 0;
     bool bAnyCellExpired = false;
     bool bLostCoverage = false;
-    for (int32 Row = 0; Row < TurfGridRows; ++Row)
+    if (ActiveTurfCellCount > 0)
     {
-        for (int32 Col = 0; Col < TurfGridCols; ++Col)
+        for (int32 Row = 0; Row < TurfGridRows; ++Row)
         {
-            FTurfCell& Cell = TurfCells[Row * TurfGridCols + Col];
-            if (Cell.Remaining > 0.f)
+            for (int32 Col = 0; Col < TurfGridCols; ++Col)
             {
-                const float Cutoff = Cell.MaxDuration * 0.05f;
-                const bool bWasEffective = Cell.Remaining > Cutoff;
-                Cell.Remaining = FMath::Max(0.f, Cell.Remaining - Dt);
-                bLostCoverage |= bWasEffective && Cell.Remaining <= Cutoff;
+                FTurfCell& Cell = TurfCells[Row * TurfGridCols + Col];
                 if (Cell.Remaining > 0.f)
                 {
-                    ++AliveCells;
-                }
-                else
-                {
-                    Cell.MaxDuration = 0.f;
-                    bAnyCellExpired = true;
-                    // Clear expired cell's 4x4 static shape block immediately so dead zones never leave ghost shapes.
-                    const int32 BaseX = Col * 4;
-                    const int32 BaseY = Row * 4;
-                    for (int32 Dy = 0; Dy < 4; ++Dy)
+                    const float Cutoff = Cell.MaxDuration * 0.05f;
+                    const bool bWasEffective = Cell.Remaining > Cutoff;
+                    Cell.Remaining = FMath::Max(0.f, Cell.Remaining - Dt);
+                    bLostCoverage |= bWasEffective && Cell.Remaining <= Cutoff;
+                    if (Cell.Remaining > 0.f)
                     {
-                        float* ShapeRow = TurfShapeField.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
-                        uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
-                        for (int32 Dx = 0; Dx < 4; ++Dx)
+                        ++AliveCells;
+                    }
+                    else
+                    {
+                        Cell.MaxDuration = 0.f;
+                        bAnyCellExpired = true;
+                        // Clear expired cell's 4x4 static shape block immediately so dead zones never leave ghost shapes.
+                        const int32 BaseX = Col * 4;
+                        const int32 BaseY = Row * 4;
+                        for (int32 Dy = 0; Dy < 4; ++Dy)
                         {
-                            ShapeRow[Dx] = 0.f;
-                            ByteRow[Dx] = 0;
+                            float* ShapeRow = TurfShapeField.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
+                            uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
+                            for (int32 Dx = 0; Dx < 4; ++Dx)
+                            {
+                                ShapeRow[Dx] = 0.f;
+                                ByteRow[Dx] = 0;
+                            }
                         }
                     }
                 }
@@ -2519,75 +2757,13 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
     }
     ActiveTurfCellCount = AliveCells;
 
-    // V0.20.6 Unified single-source-of-truth texture synthesis throttled to 30 Hz (immediate on fresh stamp or full clear).
-    TurfUploadAccum += Dt;
-    const bool bShouldSyncTex = bTurfStampedThisFrame || bLostCoverage || bAnyCellExpired || ActiveTurfCellCount == 0 || TurfUploadAccum >= (1.f / 30.f);
-    if (bShouldSyncTex)
+    UpdateTurfRenderMask(Dt, bLostCoverage, bAnyCellExpired);
+
+    if (ActiveTurfCellCount <= 0)
     {
-        TurfUploadAccum = 0.f;
-        bTurfStampedThisFrame = false;
-        if (ActiveTurfCellCount == 0)
-        {
-            FMemory::Memzero(TurfShapeField.GetData(), TurfShapeField.Num() * sizeof(float));
-            FMemory::Memzero(TurfRenderBytes.GetData(), TurfRenderBytes.Num() * sizeof(uint8));
-            bTurfTextureDirty = true;
-        }
-        else
-        {
-            bool bAnyByteChanged = bAnyCellExpired;
-            for (int32 Row = 0; Row < TurfGridRows; ++Row)
-            {
-                for (int32 Col = 0; Col < TurfGridCols; ++Col)
-                {
-                    const FTurfCell& Cell = TurfCells[Row * TurfGridCols + Col];
-                    const float RawAlpha = (Cell.Remaining > 0.f)
-                        ? FMath::Clamp(Cell.Remaining / FMath::Max(0.1f, Cell.MaxDuration), 0.f, 1.f)
-                        : 0.f;
-                    // Do not leave a refill-looking patch after the HUD buff has ended.
-                    const float VisAlpha = (RawAlpha > 0.05f)
-                        ? FMath::Lerp(0.35f, 1.0f, (RawAlpha - 0.05f) / 0.95f)
-                        : 0.f;
-                    const int32 BaseX = Col * 4;
-                    const int32 BaseY = Row * 4;
-                    if (VisAlpha <= 0.f)
-                    {
-                        for (int32 Dy = 0; Dy < 4; ++Dy)
-                        {
-                            uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
-                            for (int32 Dx = 0; Dx < 4; ++Dx)
-                            {
-                                if (ByteRow[Dx] != 0)
-                                {
-                                    ByteRow[Dx] = 0;
-                                    bAnyByteChanged = true;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        for (int32 Dy = 0; Dy < 4; ++Dy)
-                        {
-                            const float* ShapeRow = TurfShapeField.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
-                            uint8* ByteRow = TurfRenderBytes.GetData() + (BaseY + Dy) * TurfTexWidth + BaseX;
-                            for (int32 Dx = 0; Dx < 4; ++Dx)
-                            {
-                                const uint8 NB = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(ShapeRow[Dx] * VisAlpha * 255.f), 0, 255));
-                                if (NB != ByteRow[Dx])
-                                {
-                                    ByteRow[Dx] = NB;
-                                    bAnyByteChanged = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (bAnyByteChanged)
-            {
-                bTurfTextureDirty = true;
-            }
-        }
+        TurfDotAccum = 0.f;
+        TurfHealAccum = 0.f;
+        return;
     }
 
     AZMPlayerCharacter* Player = Cast<AZMPlayerCharacter>(GetOwner());

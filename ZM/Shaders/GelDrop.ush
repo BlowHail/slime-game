@@ -165,7 +165,7 @@ float3 ZMBarrageSkin(float3 gel, float3 core, float3 n, float3 viewDir, float3 p
     float clock, float2 uv, float pulse)
 {
     float kind = round(pulse);
-    if (kind >= 16) return ZMActiveSkin(n,viewDir,pos,uv,kind,(pulse-kind)*2.77);
+    if (kind >= 16) return ZMActiveSkin(gel,core,n,viewDir,pos,uv,kind,(pulse-kind)*2.77);
     if (kind >= 6) return ZMLiquidSkin(gel,n,viewDir,pos,uv,kind,pulse-kind);
     // Interpolated profile is constant across an instance. The return and
     // landed drop must still match the old surface at the point of handoff.
