@@ -285,6 +285,11 @@ void USlimeCombatVfxComponent::EnsureComponents()
     {
         TurfInkMID = UMaterialInstanceDynamic::Create(TurfInkMaterial, this);
         if (WetTurfMaterial) WetTurfMID = UMaterialInstanceDynamic::Create(WetTurfMaterial, this);
+        if (IsValid(TurfMaskTex))
+        {
+            if (TurfInkMID) TurfInkMID->SetTextureParameterValue(TEXT("InkMaskTex"), TurfMaskTex);
+            if (WetTurfMID) WetTurfMID->SetTextureParameterValue(TEXT("InkMaskTex"), TurfMaskTex);
+        }
         UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(Owner);
         MeshComp->SetStaticMesh(PlaneMesh);
         TurfOverlayMesh = MeshComp;
@@ -377,6 +382,35 @@ int32 USlimeCombatVfxComponent::GetTurfInstanceCount() const
     return IsValid(TurfPatchISM) ? TurfPatchISM->GetInstanceCount() : 0;
 }
 
+bool USlimeCombatVfxComponent::HasTurfOverlay() const
+{
+    if (!bTurfOverlayActive || !IsValid(TurfOverlayMesh) || !TurfOverlayMesh->IsRegistered() ||
+        !TurfOverlayMesh->IsVisible() || !TurfOverlayMesh->GetStaticMesh() ||
+        !IsValid(TurfMaskTex) || !TurfMaskTex->GetResource() ||
+        !TurfMaskTex->GetResource()->GetTexture2DResource() || !TurfMaskTex->GetResource()->IsInitialized() || !TurfInkMID)
+    {
+        return false;
+    }
+    const UMaterialInterface* ActiveMaterial = TurfOverlayMesh->GetMaterial(0);
+    return ActiveMaterial && (ActiveMaterial == TurfInkMID.Get() || ActiveMaterial == WetTurfMID.Get());
+}
+
+void USlimeCombatVfxComponent::HideTurfOverlay()
+{
+    bTurfOverlayActive = false;
+    if (IsValid(TurfOverlayMesh) && TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(false);
+}
+
+void USlimeCombatVfxComponent::ResetTurfPulses()
+{
+    for (int32 I = 0; I < UE_ARRAY_COUNT(TurfPulses); ++I)
+    {
+        if (WetTurfMID && TurfPulses[I].Start >= 0.f)
+            WetTurfMID->SetVectorParameterValue(TurfHitNames[I], FLinearColor::Black);
+        TurfPulses[I] = {};
+    }
+}
+
 void USlimeCombatVfxComponent::SelectTurfMaterial()
 {
     const bool bWet = WetTurfMID && CVarWetTurf.GetValueOnGameThread() != 0;
@@ -413,28 +447,31 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
     float FloorZ, int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive)
 {
     EnsureComponents();
-    if (!IsValid(TurfOverlayMesh) || !TurfInkMID || TexW <= 0 || TexH <= 0 || MaskBytes.Num() != TexW * TexH)
+    const auto Fail = [this]()
     {
+        // A stale mask may contain moved/recalled globs. Never draw it alongside the fallback.
+        HideTurfOverlay();
         return false;
+    };
+    if (!IsValid(TurfOverlayMesh) || !TurfOverlayMesh->IsRegistered() || !TurfOverlayMesh->GetStaticMesh() ||
+        !TurfInkMID || TexW <= 0 || TexH <= 0 || MaskBytes.Num() != TexW * TexH ||
+        !FMath::IsFinite(WorldWidthCm) || !FMath::IsFinite(WorldHeightCm) ||
+        WorldWidthCm <= 0.f || WorldHeightCm <= 0.f || !FMath::IsFinite(FloorZ))
+    {
+        return Fail();
     }
 
     if (!bAnyActive)
     {
-        for (int32 I = 0; I < UE_ARRAY_COUNT(TurfPulses); ++I)
-        {
-            if (WetTurfMID && TurfPulses[I].Start >= 0.f)
-                WetTurfMID->SetVectorParameterValue(TurfHitNames[I], FLinearColor::Black);
-            TurfPulses[I] = {};
-        }
-        bTurfOverlayActive = false;
-        if (TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(false);
+        ResetTurfPulses();
+        HideTurfOverlay();
         return true;
     }
 
-    if (!TurfMaskTex || TurfTexW != TexW || TurfTexH != TexH)
+    if (!IsValid(TurfMaskTex) || TurfTexW != TexW || TurfTexH != TexH)
     {
         TurfMaskTex = UTexture2D::CreateTransient(TexW, TexH, PF_G8);
-        if (!TurfMaskTex) return false;
+        if (!TurfMaskTex) return Fail();
         TurfMaskTex->NeverStream = true;
         TurfMaskTex->SRGB = false;
         TurfMaskTex->Filter = TF_Bilinear;
@@ -453,12 +490,17 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
         TurfUploadSlot = 0;
     }
 
-    if (!TurfMaskTex->GetResource() || !TurfMaskTex->GetResource()->GetTexture2DResource()) return false;
+    if (!TurfMaskTex->GetResource() || !TurfMaskTex->GetResource()->GetTexture2DResource() ||
+        !TurfMaskTex->GetResource()->IsInitialized()) return Fail();
+    SelectTurfMaterial();
+    const UMaterialInterface* ActiveMaterial = TurfOverlayMesh->GetMaterial(0);
+    if (!ActiveMaterial || (ActiveMaterial != TurfInkMID.Get() && ActiveMaterial != WetTurfMID.Get())) return Fail();
     // Only the game thread acquires a slot. Cleanup can run after resize or EndPlay.
     int32 Tried = 0;
-    while (TurfUploads[TurfUploadSlot]->bInFlight.load(std::memory_order_acquire))
+    while (!TurfUploads[TurfUploadSlot].IsValid() ||
+        TurfUploads[TurfUploadSlot]->bInFlight.load(std::memory_order_acquire))
     {
-        if (++Tried == TurfUploadRingSize) return false;
+        if (++Tried == TurfUploadRingSize) return Fail();
         TurfUploadSlot = (TurfUploadSlot + 1) % TurfUploadRingSize;
     }
     const auto Upload = TurfUploads[TurfUploadSlot];
@@ -470,8 +512,8 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
         {
             Upload->bInFlight.store(false, std::memory_order_release);
         });
-    bTurfOverlayActive = true;
-
+    // UpdateTextureRegions enqueues the upload before visibility/instance updates on the render queue.
+    // The caller may omit the fallback only after this successful submission.
     const FVector Center(
         GridOrigin.X + static_cast<double>(WorldWidthCm) * 0.5,
         GridOrigin.Y + static_cast<double>(WorldHeightCm) * 0.5,
@@ -480,6 +522,7 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
     TurfOverlayMesh->SetWorldLocationAndRotation(Center, FRotator::ZeroRotator);
     TurfOverlayMesh->SetWorldScale3D(FVector(WorldWidthCm / 100.f, WorldHeightCm / 100.f, 1.f));
     if (!TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(true);
+    bTurfOverlayActive = true;
     if (IsValid(TurfPatchISM) && TurfPatchISM->GetInstanceCount() > 0) TurfPatchISM->ClearInstances();
     return true;
 }
