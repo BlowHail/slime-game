@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "SlimeWhipVisualMode.h"
 #include "SlimeCombatVfxComponent.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -116,6 +117,9 @@ public:
     TObjectPtr<UMaterialInterface> SlashArcMaterial;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
+    TObjectPtr<UMaterialInterface> SlashArc3cMaterial;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
     TObjectPtr<UMaterialInterface> ShockRingMaterial;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Slime|VFX|Materials")
@@ -187,9 +191,17 @@ public:
     bool HasTurfOverlay() const;
     void ResetTurfPulses();
 
-    /** V0.20.2 Spawns a sweeping HLSL crescent slash arc (SweepSign: +1 L->R, -1 R->L, 0 = 360 Chomp). */
+    bool UseWhip3c() const;
+
+    /** V0.20.2 / V0.21.3c Spawns a sweeping HLSL crescent slash arc (SweepSign: +1 L->R, -1 R->L, 0 = 360 Chomp). */
     void SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
-        const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign = 1.f);
+        const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign = 1.f, bool bDidHit = true);
+
+    /** V0.21.3c Spawns localized directional liquid splashes at actual hit world positions (zero splash on whiff). */
+    void SpawnWhipHitSplashes(TConstArrayView<FVector> HitPositions, const FVector& Origin);
+
+    /** V0.21.3c Spawns short inward-converging absorption droplets from a confirmed devour world snapshot. */
+    void SpawnDevourAbsorption(const FVector& DevourLoc);
 
     /** V0.20.2 Spawns an expanding additive HLSL liquid shockwave ring on the arena floor. */
     void SpawnShockRing(const FVector& Center, float RadiusCm, const FLinearColor& Color, float DurationSeconds = 0.28f);
@@ -199,6 +211,34 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Slime|VFX")
     int32 GetArcBoltInstanceCount() const;
+
+#if WITH_EDITOR
+    struct FSlashArcAuditInfo
+    {
+        uint64 Serial = 0;
+        FVector Origin = FVector::ZeroVector;
+        FVector Direction = FVector::ForwardVector;
+        float RadiusCm = 0.f;
+        float HalfAngleRad = 0.f;
+        float SweepSign = 0.f;
+        float Age = 0.f;
+        float Lifetime = 0.f;
+        FLinearColor Color = FLinearColor::Black;
+    };
+    int32 GetSlashArcActiveCount() const { return SlashArcs.Num(); }
+    int32 GetShockRingActiveCount() const { return ShockRings.Num(); }
+    int32 GetDropletActiveCount() const { return Droplets.Num(); }
+    void GetSlashArcAuditList(TArray<FSlashArcAuditInfo>& OutList) const;
+    FLinearColor GetLastSyncedGelColor() const { return LastGelColor; }
+    FLinearColor GetLastSyncedCoreColor() const { return LastCoreGlowColor; }
+    FString GetSlashArcActiveMaterialName() const;
+    int32 GetSlashArcRequestedMode() const;
+    int32 GetSlashArcEffectiveMode() const { return static_cast<int32>(EffectiveSlashArcMode); }
+    bool IsSlashArcVisible() const;
+    int32 GetSlashArcVisibleInstanceCount() const;
+    uint64 GetLastSlashArcSerial() const { return SlashArcSerialCounter; }
+    void RefreshSlashArcAuditSelection() { SelectSlashArcMaterial(); }
+#endif
 
     /** Spawns a piercing 3D crystal fluid spear (puddle-break thrust or urchin spine burst). */
     void SpawnCrystalSpike(const FVector& Origin, const FVector& Direction, float LengthCm, float WidthCm,
@@ -269,6 +309,9 @@ private:
 
     struct FSlashArcVfx
     {
+#if WITH_EDITOR
+        uint64 AuditSerial = 0;
+#endif
         FVector Origin = FVector::ZeroVector;
         FVector Direction = FVector::ForwardVector;
         float RadiusCm = 240.f;
@@ -332,6 +375,13 @@ private:
 
     // V0.20.2 HLSL Crescent Slash Arcs & Expanding Shockwave Rings
     UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> SlashArcISM;
+    SlimeWhipVisualMode::EMode ResolveSlashArcMode() const;
+    SlimeWhipVisualMode::EMode EffectiveSlashArcMode = SlimeWhipVisualMode::EMode::Hidden;
+    void ClearSlashArcInstances();
+    void SelectSlashArcMaterial();
+#if WITH_EDITOR
+    uint64 SlashArcSerialCounter = 0;
+#endif
     TArray<FTransform> SlashArcTransforms;
     TArray<float> SlashArcData;
     TArray<FSlashArcVfx> SlashArcs;

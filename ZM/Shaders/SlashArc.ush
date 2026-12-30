@@ -1,0 +1,157 @@
+#pragma once
+
+// V0.21.3c.3 Volumetric liquid whip crescent & opposing dual-jaw slam.
+// Preserves exact outer nominal boundary calibration:
+// Plane DiamScale = (RadiusCm * 2.04) / 100 at Z = FootZ + 6 cm, outerR = 0.980 -> 1.000 * RadiusCm.
+float4 ZMSlashArc3c(float2 UV, float Age, float HalfAng, float SweepSign, float3 BaseCol)
+{
+    float2 p = (UV - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 0.995 || r < 0.22) return float4(0, 0, 0, 0);
+
+    float ang = atan2(p.y, p.x); // 0 = +X forward, +-PI = -X rear
+    float age = saturate(Age);
+
+    // Smooth stretched flow noise along angular sweep (zero polka-dot artifacts)
+    float flowA = sin(ang * 5.0 + r * 14.0 - age * 14.0) * 0.5 + 0.5;
+    float flowB = sin(ang * 9.0 - r * 22.0 + age * 10.0 + flowA * 1.4) * 0.5 + 0.5;
+    float streak = sin(ang * 3.0 + (r - 0.85) * 38.0 + flowA * 2.2 - age * 12.0) * 0.5 + 0.5;
+    float liquidTex = flowA * 0.45 + flowB * 0.35 + streak * 0.20;
+
+    // Rich volumetric jade-emerald liquid palette (volume & wet meniscus, NOT flat additive light)
+    float3 darkRim  = BaseCol * float3(0.14, 0.26, 0.25);
+    float3 deepGel  = BaseCol * float3(0.32, 0.52, 0.48);
+    float3 midGel   = BaseCol * float3(0.76, 0.94, 0.86);
+    float3 specHi   = float3(0.88, 1.00, 0.96);
+    float3 warmGold = float3(0.98, 0.78, 0.30);
+
+    // Directional studio-style highlight across curved liquid surface
+    float2 radialDir = p / max(r, 1e-4);
+    float2 lightDir = normalize(float2(0.50, -0.82));
+    float dirLit = 0.5 + 0.5 * dot(radialDir, lightDir);
+
+    // =========================================================================
+    // Step 2: Giant Maw Chomp Finisher (SweepSign == 0)
+    // Two thick opposing liquid crescent jaws (Left & Right) that erupt from
+    // the rear flanks (+-170 deg), whip forward toward 0 deg at full outerR=0.980,
+    // and snap shut with an unmistakable inward contraction & warm-gold clash.
+    // =========================================================================
+    if (abs(SweepSign) < 0.25)
+    {
+        // s in [0, 1] runs from rear (+-PI -> s=0) around each flank to front (0 -> s=1)
+        float absAng = abs(ang);
+        float s = 1.0 - absAng / 3.14159265;
+
+        // Clean narrow bite gap at exact front (0 deg) and rear hinge (180 deg)
+        float frontGap = smoothstep(0.055, 0.145, absAng); // ~10 deg front bite gap
+        float rearGap  = smoothstep(0.045, 0.135, 3.14159265 - absAng); // ~9 deg rear hinge gap
+
+        // Phase 1 (0..0.38): rapid opposing forward sweep (s: 0.22 -> 1.04) at full outerR=0.980
+        // Phase 2 (0.38..1.0): explosive slam & strong inward contraction (outerR: 0.980 -> 0.58)
+        float sweepT = saturate(age / 0.38);
+        float clampT = smoothstep(0.34, 1.0, age);
+        float headS  = lerp(0.22, 1.06, pow(sweepT, 0.50));
+        float behind = headS - s; // 0 = razor leading fang tip, >0 = sweeping jaw body & tail
+
+        float leadCut = smoothstep(-0.04, 0.03, behind);
+        float tailLen = lerp(1.10, 0.58, clampT);
+        float tailMask = smoothstep(tailLen, 0.0, max(0.0, behind));
+        float tipFocus = exp(-pow(max(0.0, behind) * 5.2, 2.0)) * leadCut;
+
+        // Outer boundary locked to 0.980 during burst/sweep, then contracts sharply inward during clamp
+        float outerR = lerp(0.980, 0.580, clampT * clampT);
+        // True crescent-fang profile: pointed at leading tip -> thick plump belly -> tapered viscous tail
+        float tipTaper = smoothstep(0.0, 0.20, behind);
+        float belly = tipTaper * pow(tailMask, 0.65);
+        float thick = lerp(0.04, 0.30, belly) * (1.0 - 0.38 * clampT);
+        float innerWave = (flowB - 0.5) * 0.035 * (1.0 - tipTaper * 0.4);
+        float innerR = max(0.26, outerR - thick + innerWave);
+
+        float u = saturate((r - innerR) / max(0.015, outerR - innerR));
+        float outerMask = smoothstep(outerR + 0.010, outerR - 0.014, r);
+        float innerMask = smoothstep(innerR - 0.016, innerR + 0.024, r);
+
+        // Smooth viscous ribbon dissolve in the trailing wake & late clamp
+        float dissolveAmt = saturate(smoothstep(0.45, 1.05, behind) * 0.65 + clampT * 0.70);
+        float ribbonBreak = smoothstep(dissolveAmt * 0.72, dissolveAmt * 0.72 + 0.24,
+                                       streak * 0.55 + flowA * 0.35 + u * 0.35);
+        float fadeOut = 1.0 - smoothstep(0.55, 1.0, age);
+        float alpha = saturate(outerMask * innerMask * leadCut * frontGap * rearGap
+                             * lerp(1.0, ribbonBreak, dissolveAmt * 0.85) * fadeOut * 0.92);
+
+        // Volumetric liquid shading: dark wet inner lip -> deep gel core -> curved specular crest -> sharp leading blade
+        float innerDark = smoothstep(0.30, 0.0, u);
+        float meniscus = pow(saturate(sin(u * 3.14159 + 0.55)), 3.6) * (0.45 + 0.55 * dirLit);
+        float razorEdge = smoothstep(0.85, 0.99, u) * outerMask * (0.45 + 0.55 * tailMask);
+        // Warm-gold clash burst near front tips as the two jaws slam shut
+        float clashGlow = smoothstep(0.70, 0.96, s) * smoothstep(0.24, 0.50, age) * (1.0 - smoothstep(0.58, 0.96, age));
+
+        float3 col = lerp(deepGel, midGel, smoothstep(0.10, 0.78, u) * (0.78 + 0.22 * liquidTex));
+        col = lerp(col, darkRim, innerDark * 0.65);
+        col = lerp(col, specHi, saturate(meniscus * 0.45 + razorEdge * 0.74 + tipFocus * 0.45));
+        col = lerp(col, warmGold, saturate(clashGlow * 0.80 + tipFocus * razorEdge * 0.30));
+
+        return float4(col * (0.98 + 0.34 * razorEdge + 0.28 * clashGlow), alpha);
+    }
+
+    // =========================================================================
+    // Low-Ink Siphon Whip & Melee Step 0 (+1) / Step 1 (-1)
+    // Fast-sweeping volumetric liquid crescent:
+    // - Razor-pointed bright leading tip whipping across [-1, +1] * SweepSign
+    // - Thick glossy curved translucent gel belly behind the tip
+    // - Smooth stretched viscous slime ribbons dissolving in the wake
+    // - ZERO static whole-sector glow ahead of the sweeping blade!
+    // =========================================================================
+    float ha = max(0.35, HalfAng);
+    float normAng = ang / ha; // -1..+1 inside nominal half-angle
+    float inArc = smoothstep(1.015, 0.955, abs(normAng));
+
+    // Rapid kinetic whip sweep across the full sector
+    float headPos = lerp(-0.92, 1.18, pow(age, 0.45)) * SweepSign;
+    float behind = (headPos - normAng) * SweepSign; // 0 = leading tip, >0 = crescent body & dissolving wake
+
+    float leadCut = smoothstep(-0.04, 0.03, behind);
+    float trailLen = lerp(1.38, 0.78, age);
+    float trailFrac = saturate(max(0.0, behind) / max(0.25, trailLen));
+    float trailFalloff = smoothstep(1.0, 0.0, trailFrac);
+    float tipFocus = exp(-pow(max(0.0, behind) * 4.5, 2.0)) * leadCut;
+
+    // Outer nominal boundary locked to r = 0.980 along the swept crescent
+    float outerR = 0.980 - 0.020 * smoothstep(0.85, 1.45, behind);
+    // True tapered crescent moon cross-section: razor point at tip -> plump belly -> sleek thinning tail
+    float tipPoint = smoothstep(0.0, 0.20, behind);
+    float crescentBelly = tipPoint * pow(trailFalloff, 0.68);
+    float thick = lerp(0.035, 0.30, crescentBelly);
+    float innerWave = (flowB - 0.5) * lerp(0.015, 0.065, trailFrac);
+    float innerR = max(0.26, outerR - thick + innerWave);
+
+    float u = saturate((r - innerR) / max(0.015, outerR - innerR));
+    float outerMask = smoothstep(outerR + 0.010, outerR - 0.014, r);
+    float innerMask = smoothstep(innerR - 0.018, innerR + 0.026, r);
+
+    // Smooth elongated slime wake breakup in the dissolving tail (no spotted polka dots)
+    float wakeAmt = smoothstep(0.32, 0.95, trailFrac);
+    float wakeRibbon = smoothstep(0.30 + 0.42 * wakeAmt + 0.18 * age, 0.60 + 0.32 * wakeAmt + 0.14 * age,
+                                  streak * 0.52 + flowA * 0.30 + u * 0.38);
+    float bodyShape = outerMask * innerMask * lerp(1.0, wakeRibbon, wakeAmt);
+
+    // Slim glossy tendon drawn out from the player's flank (keeps center r<0.24 crystal clear)
+    float flankRoot = smoothstep(0.50, 0.92, -normAng * SweepSign)
+                    * smoothstep(0.24, 0.35, r) * smoothstep(innerR + 0.05, innerR - 0.02, r)
+                    * smoothstep(0.04, 0.24, behind) * (1.0 - smoothstep(0.34, 0.78, age)) * 0.38;
+
+    float fadeOut = 1.0 - smoothstep(0.50, 1.0, age);
+    float alpha = saturate((bodyShape * leadCut * (0.22 + 0.78 * trailFalloff) + flankRoot) * inArc * fadeOut * 0.92);
+
+    // Volumetric liquid shading: grounded dark wet inner contour -> deep translucent gel -> glossy ridge -> razor leading blade
+    float innerDark = smoothstep(0.30, 0.0, u);
+    float meniscus = pow(saturate(sin(u * 3.14159 + 0.52)), 3.4) * (0.45 + 0.55 * dirLit);
+    float razorEdge = smoothstep(0.84, 0.99, u) * outerMask * (0.35 + 0.65 * trailFalloff);
+
+    float3 col = lerp(deepGel, midGel, smoothstep(0.08, 0.76, u) * (0.76 + 0.24 * liquidTex));
+    col = lerp(col, darkRim, innerDark * 0.65);
+    col = lerp(col, specHi, saturate(meniscus * 0.45 + razorEdge * 0.78 + tipFocus * 0.52));
+    col = lerp(col, warmGold, saturate(tipFocus * razorEdge * 0.20));
+
+    return float4(col * (0.98 + 0.38 * razorEdge + 0.25 * tipFocus), alpha);
+}
