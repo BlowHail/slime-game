@@ -31,7 +31,7 @@ float4 ZMWetInk(float2 uv, float mask, float clock, float3 core, float3 edge, fl
     float2 p = uv * float2(2304.0, 1728.0);
     float depth = smoothstep(0.09, 0.74, mask);
     float film = smoothstep(0.08, 0.32, mask);
-    float3 base = lerp(edge, core, 0.20 + depth * 0.80) * float3(1.0, 1.65, 1.25);
+    float3 base = lerp(edge, core, 0.20 + depth * 0.80);
     // A dark contact line, then a broken strip of reflected light on the lit side only.
     float rim = 1.0 - smoothstep(0.45, 1.25, abs(px / max(style.y, 0.25) - 1.0));
     float facing = saturate(dot(g / slope, float2(0.54, 0.84)));

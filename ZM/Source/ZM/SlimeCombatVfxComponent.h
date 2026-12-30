@@ -184,6 +184,8 @@ public:
     UFUNCTION(BlueprintPure, Category="Slime|VFX")
     int32 GetTurfInstanceCount() const;
 
+    bool HasTurfOverlay() const { return TurfInkMaterial != nullptr; }
+
     /** V0.20.2 Spawns a sweeping HLSL crescent slash arc (SweepSign: +1 L->R, -1 R->L, 0 = 360 Chomp). */
     void SpawnWhipCleaveVisual(const FVector& Origin, const FVector& Direction, float RadiusCm, float HalfAngleDeg,
         const FLinearColor& GelColor, const FLinearColor& CoreGlowColor, float SweepSign = 1.f);

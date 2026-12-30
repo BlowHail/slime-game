@@ -61,27 +61,27 @@ void USlimeCombatVfxComponent::AppendActiveGel(TArray<FSlimeVisualBlob>& Out, FS
 
     const bool bClose = ShowGelDetail(Head.Location);
     const float Density = bClose ? 1.f : SatelliteDetail;
-    const int32 Count = bClose ? (bHeavy || bInk ? 3 : 2) : 1;
+    const int32 Count = (bClose && (bHeavy || bInk)) ? 2 : 1;
     const float Flip = FMath::Cos(Phase) < 0.f ? -1.f : 1.f;
     const EZMGelProfile Tail = bInk ? EZMGelProfile::Streak : bHeavy ? EZMGelProfile::Caramel : EZMGelProfile::Ribbon;
     const EZMGelProfile Tip = bInk ? EZMGelProfile::Dye : bHeavy ? EZMGelProfile::Honey : EZMGelProfile::Pearl;
     for (int32 I = 0; I < Count; ++I)
     {
-        const float Order = I == 0 ? 0.f : I == 1 ? 1.f : -1.f;
+        const float Order = I == 0 ? 0.f : 1.f;
         const float Cycle = Wave + I * 2.15f;
         const float Drift = FMath::Sin(Cycle * 1.35f);
-        const float Reach = (I == 0 ? 3.48f : I == 1 ? 2.03f : 1.74f) + 0.36f * Drift;
-        const float Trail = Length * (bInk ? 1.16f : bHeavy ? 1.33f : 1.f) * (bSplit ? 0.92f : 1.f);
-        const float Fan = (I == 0 ? -0.06f : Order * (bInk ? 1.39f : 0.98f)) * Flip;
-        const float Sway = 0.28f * FMath::Cos(Cycle);
-        const float Gap = bClose ? (I == 0 ? 0.32f : 0.56f) * FMath::SmoothStep(-0.5f, 0.92f, Drift) : 0.f;
-        const FVector Root = Head.Location + (Side * (Fan * 0.47f) - Forward * 0.46 - FVector::UpVector * 0.23) * R;
+        const float Reach = (I == 0 ? (bHeavy ? 3.25f : 2.65f) : 1.85f) + 0.28f * Drift;
+        const float Trail = Length * (bInk ? 1.12f : bHeavy ? 1.28f : 1.f) * (bSplit ? 0.90f : 1.f);
+        const float Fan = (I == 0 ? 0.f : Order * (bInk ? 0.85f : 0.62f)) * Flip;
+        const float Sway = 0.18f * FMath::Cos(Cycle);
+        const float Gap = bClose ? (I == 0 ? 0.24f : 0.48f) * FMath::SmoothStep(-0.45f, 0.92f, Drift) : 0.f;
+        const FVector Root = Head.Location + (Side * (Fan * 0.32f) - Forward * 0.55 - FVector::UpVector * 0.10) * R;
         const FVector End = Root - Forward * (Reach * R * Trail)
-            + (Side * (Fan * 0.66f + Sway) + FVector::UpVector * (bInk ? -0.66f : 0.19f * Drift)) * (Length * R)
-            + Bend * (I == 0 ? 0.9 : 0.46);
-        const float Width = R * (I == 0 ? 0.52f : 0.32f) * Launch * (1.f - Gap);
-        const FVector Arc = Side * ((0.30f * Flip + Sway) * R * Trail);
-        const float BallSize = R * (I == 0 ? 0.24f : I == 1 ? 0.34f : 0.27f) * (0.84f + 0.16f * Drift) * Launch;
+            + (Side * (Fan * 0.48f + Sway) + FVector::UpVector * (bInk ? -0.45f : 0.12f * Drift)) * (Length * R)
+            + Bend * (I == 0 ? 0.85 : 0.42);
+        const float Width = R * (I == 0 ? (bHeavy ? 0.40f : 0.32f) : 0.22f) * Launch * (1.f - Gap);
+        const FVector Arc = Side * ((0.20f * Flip + Sway) * R * Trail);
+        const float BallSize = R * (I == 0 ? (bHeavy ? 0.22f : 0.17f) : 0.20f) * (0.86f + 0.14f * Drift) * Launch;
         AppendJet(Out, Root, End, Arc, Head.FrameTravel, Width, Gap, BallSize * Density, Tail, Tip);
     }
 }

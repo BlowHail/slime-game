@@ -418,6 +418,7 @@ private:
     TArray<uint8> TurfRenderBytes;
     bool bTurfTextureDirty = false;
     bool bTurfStampedThisFrame = false;
+    bool bHasVisualBlobTurf = false;
     float TurfUploadAccum = 0.f;
     FVector TurfGridOrigin = FVector::ZeroVector;
     float TurfFloorZ = 0.f;

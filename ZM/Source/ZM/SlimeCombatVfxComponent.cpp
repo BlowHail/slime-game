@@ -625,6 +625,39 @@ void USlimeCombatVfxComponent::SyncFluidColors(const FLinearColor& GelColor, con
         LiquidMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
         LiquidMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
     }
+    // Preserve M_SlimeTurfInkWet's exact jewel-like luminance profile (deep translucent Core ~0.135,
+    // 2.2x brighter wet Edge/lip ~0.30, crisp Spec ~0.85) while adapting cleanly to any slime hue (red/green/aqua).
+    const float GelPeak = FMath::Max(0.05f, FMath::Max3(GelColor.R, GelColor.G, GelColor.B));
+    const FLinearColor NormGel(GelColor.R / GelPeak, GelColor.G / GelPeak, GelColor.B / GelPeak, 1.f);
+    const float CorePeak = FMath::Max(0.05f, FMath::Max3(CoreGlowColor.R, CoreGlowColor.G, CoreGlowColor.B));
+    const FLinearColor NormCore(CoreGlowColor.R / CorePeak, CoreGlowColor.G / CorePeak, CoreGlowColor.B / CorePeak, 1.f);
+    const FLinearColor InkCore(
+        NormGel.R * NormGel.R * 0.140f,
+        NormGel.G * NormGel.G * 0.140f,
+        NormGel.B * NormGel.B * 0.140f,
+        1.f);
+    const FLinearColor InkEdge(
+        NormGel.R * 0.300f,
+        NormGel.G * 0.300f,
+        NormGel.B * 0.300f,
+        1.f);
+    const FLinearColor InkSpec(
+        FMath::Lerp(1.f, NormCore.R, 0.55f) * 0.86f,
+        FMath::Lerp(1.f, NormCore.G, 0.55f) * 0.86f,
+        FMath::Lerp(1.f, NormCore.B, 0.55f) * 0.86f,
+        1.f);
+    if (WetTurfMID)
+    {
+        WetTurfMID->SetVectorParameterValue(TEXT("InkCoreColor"), InkCore);
+        WetTurfMID->SetVectorParameterValue(TEXT("InkEdgeColor"), InkEdge);
+        WetTurfMID->SetVectorParameterValue(TEXT("InkSpecColor"), InkSpec);
+    }
+    if (TurfInkMID)
+    {
+        TurfInkMID->SetVectorParameterValue(TEXT("InkCoreColor"), InkCore);
+        TurfInkMID->SetVectorParameterValue(TEXT("InkEdgeColor"), InkEdge);
+        TurfInkMID->SetVectorParameterValue(TEXT("InkSpecColor"), InkSpec);
+    }
     SharedFluidMID->SetVectorParameterValue(TEXT("GelColor"), GelColor);
     SharedFluidMID->SetVectorParameterValue(TEXT("CoreGlowColor"), CoreGlowColor);
 }
