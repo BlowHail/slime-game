@@ -3,7 +3,9 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "Widgets/SViewport.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -630,6 +632,9 @@ void AZMRogueGameMode::SetCombatPaused(bool bPaused)
             FInputModeGameAndUI Mode;
             Mode.SetHideCursorDuringCapture(false);
             Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+            if (PC->IsLocalPlayerController())
+                if (UGameViewportClient* Viewport = World->GetGameViewport())
+                    Mode.SetWidgetToFocus(Viewport->GetGameViewportWidget());
             PC->SetInputMode(Mode);
         }
     }
@@ -1888,8 +1893,11 @@ void AZMRogueGameMode::OpenVictoryModal()
 void AZMRogueGameMode::ContinueEndlessMode()
 {
     if (RunState != EZMRogueRunState::Victory) return;
-    bEndlessMode = true;
     OpenDraftModal(true);
+    // The physical-room draft guard may reject an uncleared room. Commit
+    // endless mode only after the normal draft transition actually succeeded.
+    if (RunState == EZMRogueRunState::Drafting)
+        bEndlessMode = true;
 }
 
 bool AZMRogueGameMode::RerollDraftChoices()

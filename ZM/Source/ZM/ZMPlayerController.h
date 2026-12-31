@@ -64,6 +64,9 @@ protected:
     float OverheadAngle = 57.f;
 
 public:
+    using APlayerController::InputKey;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+
     UFUNCTION(BlueprintPure, Category="Slime|Input")
     bool GetCursorGroundDirection(FVector& OutDirection) const;
 
@@ -87,6 +90,12 @@ private:
     TOptional<FVector> ExitWalkTarget;
     TOptional<EZMRogueRunState> RogueModalStateAtInputStart;
     TWeakObjectPtr<AZMRogueGameMode> RogueModalGMAtInputStart;
+    // Physical presses are accumulated before the engine's input tick. Only
+    // the same GM/state may consume them, once, regardless of focus flushes.
+    uint32 PendingRogueShortcutPresses = 0;
+    uint32 RogueShortcutPressesThisInput = 0;
+    TOptional<EZMRogueRunState> PendingRogueShortcutState;
+    TWeakObjectPtr<AZMRogueGameMode> PendingRogueShortcutGM;
     void BeginExitWalk(const class AZMRogueGameMode& GM);
 
     FVector ResolveAimDirection(const class AZMPlayerCharacter* Slime) const;

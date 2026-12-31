@@ -10,7 +10,12 @@
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateApplication.h"
+#include "UnrealClient.h"
+#include "Widgets/SViewport.h"
 #include "GameFramework/Character.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -31,26 +36,101 @@ void AZMPlayerController::BeginPlay()
     }
 }
 
+namespace
+{
+    ZMRogueModalHotkeys::EShortcutKey GetRogueShortcutKey(const FKey& Key)
+    {
+        using K = ZMRogueModalHotkeys::EShortcutKey;
+        if (Key == EKeys::One || Key == EKeys::NumPadOne) return K::Choice1;
+        if (Key == EKeys::Two || Key == EKeys::NumPadTwo) return K::Choice2;
+        if (Key == EKeys::Three || Key == EKeys::NumPadThree) return K::Choice3;
+        if (Key == EKeys::Four || Key == EKeys::NumPadFour) return K::Choice4;
+        if (Key == EKeys::R) return K::R;
+        if (Key == EKeys::Enter) return K::Enter;
+        if (Key == EKeys::SpaceBar) return K::Space;
+        if (Key == EKeys::Escape) return K::Escape;
+        if (Key == EKeys::Tab) return K::Tab;
+        return K::None;
+    }
+}
+
+bool AZMPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+    // Preserve normal PlayerInput/device processing exactly once, but report
+    // ownership of polled shortcuts to Slate. A false return for an unmapped
+    // Tab otherwise lets Slate navigate to an overlay button.
+    const bool bHandled = Super::InputKey(Params);
+    auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (!IsLocalPlayerController() || !PlayerInput || !GM || !Cast<AZMPlayerCharacter>(GetPawn()))
+        return bHandled;
+
+    using namespace ZMRogueModalHotkeys;
+    const EShortcutKey Key = GetRogueShortcutKey(Params.Key);
+    if (!OwnsKey(GM->IsInputBlockedByModal(), Key)) return bHandled;
+    const ULocalPlayer* Local = GetLocalPlayer();
+    const UGameViewportClient* Viewport = Local ? Local->ViewportClient.Get() : nullptr;
+    // Same viewport + platform-user routing as UGameViewportClient and the
+    // engine's controller input filter. Never claim another user's key or
+    // editor/console input that did not reach this game viewport.
+    if (!Viewport || !Params.Viewport || Params.Viewport->GetClient() != Viewport ||
+        !GEngine || GEngine->GetLocalPlayerFromInputDevice(Viewport, Params.InputDevice) != Local)
+        return bHandled;
+
+    if (Params.Event == IE_Pressed)
+    {
+        const EZMRogueRunState State = GM->GetRunState();
+        if (PendingRogueShortcutGM.Get() != GM || !PendingRogueShortcutState.IsSet() ||
+            PendingRogueShortcutState.GetValue() != State)
+        {
+            PendingRogueShortcutPresses = 0;
+            PendingRogueShortcutGM = GM;
+            PendingRogueShortcutState = State;
+        }
+        PendingRogueShortcutPresses = RecordPhysicalPress(PendingRogueShortcutPresses, Key, true);
+    }
+    if (UE_LOG_ACTIVE(LogZMRogueModalInput, Verbose))
+    {
+        const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
+            ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
+        UE_LOG(LogZMRogueModalInput, Verbose, TEXT("R02_KEY_ROUTE state=%d key=%s event=%d super=%d claimed=1 focus=%s"),
+            static_cast<int32>(GM->GetRunState()), *Params.Key.GetFName().ToString(),
+            static_cast<int32>(Params.Event), bHandled ? 1 : 0,
+            Focused.IsValid() ? *Focused->GetTypeAsString() : TEXT("None"));
+    }
+    return true;
+}
+
 void AZMPlayerController::PreProcessInput(float DeltaTime, bool bGamePaused)
 {
     Super::PreProcessInput(DeltaTime, bGamePaused);
     RogueModalStateAtInputStart.Reset();
     RogueModalGMAtInputStart.Reset();
-    if (!IsLocalPlayerController() || !Cast<AZMPlayerCharacter>(GetPawn())) return;
+    RogueShortcutPressesThisInput = 0;
     if (auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
-        GM && GM->IsInputBlockedByModal())
+        IsLocalPlayerController() && Cast<AZMPlayerCharacter>(GetPawn()) && GM)
     {
-        RogueModalStateAtInputStart = GM->GetRunState();
-        RogueModalGMAtInputStart = GM;
+        const EZMRogueRunState State = GM->GetRunState();
+        if (PendingRogueShortcutGM.Get() == GM && PendingRogueShortcutState.IsSet() &&
+            PendingRogueShortcutState.GetValue() == State)
+            RogueShortcutPressesThisInput = PendingRogueShortcutPresses;
+        if (GM->IsInputBlockedByModal())
+        {
+            RogueModalStateAtInputStart = State;
+            RogueModalGMAtInputStart = GM;
+        }
     }
+    PendingRogueShortcutPresses = 0;
+    PendingRogueShortcutState.Reset();
+    PendingRogueShortcutGM.Reset();
 }
 
 void AZMPlayerController::PostProcessInput(float DeltaTime, bool bGamePaused)
 {
     Super::PostProcessInput(DeltaTime, bGamePaused);
     // UE's pause tick calls TickPlayerInput, but not PlayerTick. Its
-    // PostProcessInput hook sees the actual per-frame IE_Pressed events
-    // before the input stack finishes, including Enhanced Input games.
+    // PostProcessInput runs after Enhanced Input delegates even while paused.
+    // Use the physical presses captured at the viewport, not synthetic pressed
+    // states that PlayerInput can reconcile after a focus flush.
     if (!RogueModalStateAtInputStart.IsSet()) return;
     auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
     auto* Slime = Cast<AZMPlayerCharacter>(GetPawn());
@@ -81,16 +161,7 @@ void AZMPlayerController::PostProcessInput(float DeltaTime, bool bGamePaused)
     case EZMRogueRunState::Dead: Mode = EMode::Dead; break;
     default: return;
     }
-    FPressed Keys;
-    Keys.Choice[0] = WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne);
-    Keys.Choice[1] = WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo);
-    Keys.Choice[2] = WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree);
-    Keys.Choice[3] = WasInputKeyJustPressed(EKeys::Four) || WasInputKeyJustPressed(EKeys::NumPadFour);
-    Keys.R = WasInputKeyJustPressed(EKeys::R);
-    Keys.Enter = WasInputKeyJustPressed(EKeys::Enter);
-    Keys.Space = WasInputKeyJustPressed(EKeys::SpaceBar);
-    Keys.Escape = WasInputKeyJustPressed(EKeys::Escape);
-    Keys.Tab = WasInputKeyJustPressed(EKeys::Tab);
+    const FPressed Keys = DecodePressed(RogueShortcutPressesThisInput);
     const FCommand Command = Resolve(Mode, Keys);
     if (Command.Action != EAction::None)
         UE_LOG(LogZMRogueModalInput, Verbose, TEXT("R02_MODAL_INPUT paused=%d mode=%d action=%d index=%d"),
@@ -149,7 +220,8 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
 #endif
         if (!RogueGM->IsInputBlockedByModal() && !RogueModalStateAtInputStart.IsSet())
         {
-            if (WasInputKeyJustPressed(EKeys::Tab)) RogueGM->OpenSummaryModal(true);
+            if (ZMRogueModalHotkeys::WasPressed(RogueShortcutPressesThisInput, ZMRogueModalHotkeys::EShortcutKey::Tab))
+                RogueGM->OpenSummaryModal(true);
             else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
             else if (WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
@@ -391,6 +463,9 @@ void AZMPlayerController::ApplyCameraMode()
         FInputModeGameAndUI Mode;
         Mode.SetHideCursorDuringCapture(false);
         Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        if (GetWorld() && GetWorld()->GetAuthGameMode<AZMRogueGameMode>())
+            if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
+                Mode.SetWidgetToFocus(Viewport->GetGameViewportWidget());
         SetInputMode(Mode);
     }
 }
