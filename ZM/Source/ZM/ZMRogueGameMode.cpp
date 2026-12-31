@@ -503,7 +503,14 @@ void AZMRogueGameMode::InitializeMon01VatDrive11()
 {
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     const TCHAR* Cmd=FCommandLine::Get();
-    if (!FParse::Param(Cmd,TEXT("ZMMon01VATDrive11"))) return;
+    const bool bRequestV2=FParse::Param(Cmd,TEXT("ZMMon01VATDrive11"));
+    const bool bRequestV3=FParse::Param(Cmd,TEXT("ZMMon01VATDrive11V3"));
+    if (!bRequestV2 && !bRequestV3) return;
+    if (bRequestV2 && bRequestV3)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: select exactly one version"));
+        return;
+    }
     FString UserDir;
     if (!GetWorld() || GetWorld()->WorldType!=EWorldType::Game
         || UGameplayStatics::GetCurrentLevelName(this,true)!=TEXT("LVL_RogueRoomFlowTest")
@@ -522,12 +529,15 @@ void AZMRogueGameMode::InitializeMon01VatDrive11()
     // Exact final home-tested packages. Dynamic loading is deliberate: no hard
     // references/cook requirement or load-time work in the default WPO path.
     auto* Mesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/ZM/Tests/VAT/MON01Drive/SM_V2.SM_V2"));
-    auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ZM/Tests/VAT/MON01Drive/M_VAT11_Bands.M_VAT11_Bands"));
-    auto* Position=LoadObject<UTexture2D>(nullptr,TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Position.T_V2_Position"));
-    auto* Normal=LoadObject<UTexture2D>(nullptr,TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Normal.T_V2_Normal"));
-    const auto ValidTexture=[](UTexture2D* T)
+    auto* Mat=LoadObject<UMaterialInterface>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/M_VAT11_V3_Bands.M_VAT11_V3_Bands") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/M_VAT11_Bands.M_VAT11_Bands"));
+    auto* Position=LoadObject<UTexture2D>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/T_V3_Position.T_V3_Position") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Position.T_V2_Position"));
+    auto* Normal=LoadObject<UTexture2D>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/T_V3_Normal.T_V3_Normal") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Normal.T_V2_Normal"));
+    const auto ValidTexture=[bRequestV3](UTexture2D* T)
     {
-        return IsValid(T) && T->GetSizeX()==1024 && T->GetSizeY()==128
+#if WITH_EDITOR
+        if (IsValid(T)) T->BlockOnAnyAsyncBuild();
+#endif
+        return IsValid(T) && T->GetSizeX()==1024 && T->GetSizeY()==(bRequestV3 ? 256 : 128)
             && T->GetNumMips()==1 && T->GetPixelFormat()==PF_FloatRGBA && !T->SRGB
             && T->Filter==TF_Nearest && T->AddressX==TA_Clamp && T->AddressY==TA_Clamp && T->NeverStream;
     };
@@ -551,7 +561,8 @@ void AZMRogueGameMode::InitializeMon01VatDrive11()
     Mon01VatTestPosition=Position;
     Mon01VatTestNormal=Normal;
     bMon01VatDrive11Active=true;
-    UE_LOG(LogTemp,Display,TEXT("MON01VAT11 selected stride=11 TEST_ONLY mesh=SM_V2 material=M_VAT11_Bands"));
+    bMon01VatDrive11V3Active=bRequestV3;
+    UE_LOG(LogTemp,Display,TEXT("MON01VAT11 selected stride=11 version=%d TEST_ONLY mesh=SM_V2 material=%s"), bRequestV3 ? 3 : 2, *Mat->GetName());
 #endif
 }
 
@@ -559,6 +570,15 @@ bool AZMRogueGameMode::IsMon01VatDriveTestActive() const
 {
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     return bMon01VatDrive11Active;
+#else
+    return false;
+#endif
+}
+
+bool AZMRogueGameMode::IsMon01VatDriveV3Active() const
+{
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    return bMon01VatDrive11Active && bMon01VatDrive11V3Active;
 #else
     return false;
 #endif
@@ -578,6 +598,7 @@ void AZMRogueGameMode::EnsureCrowdVisuals()
         || !IsValid(Mon01VatTestPosition.Get()) || !IsValid(Mon01VatTestNormal.Get())))
     {
         bMon01VatDrive11Active=false;
+        bMon01VatDrive11V3Active=false;
         Mon01VatTestMesh=nullptr; Mon01VatTestMaterial=nullptr;
         Mon01VatTestPosition=nullptr; Mon01VatTestNormal=nullptr;
         UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: assets no longer valid before host creation"));
@@ -616,7 +637,7 @@ void AZMRogueGameMode::EnsureCrowdVisuals()
     CrowdISM->SetEvaluateWorldPositionOffset(bSubmittedWpo);
     CrowdISM->RegisterComponent();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
-    if (FParse::Param(FCommandLine::Get(),TEXT("ZMMon01VATDrive11")))
+    if (FParse::Param(FCommandLine::Get(),TEXT("ZMMon01VATDrive11")) || FParse::Param(FCommandLine::Get(),TEXT("ZMMon01VATDrive11V3")))
         UE_LOG(LogTemp,Display,TEXT("MON01VAT11 host stride=%d mesh=%s material=%s"),
             bSubmittedVatLayout ? 11 : CrowdStride,*SelectedMesh->GetName(),*SelectedMaterial->GetName());
 #endif

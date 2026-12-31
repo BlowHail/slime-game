@@ -4,6 +4,7 @@
 #include "ZMCombatTarget.h"
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
 #include "Mon01VATDriveTest.h"
+#include "Mon01VATVersioned.h"
 #endif
 
 struct FSlimeDamageInfo;
@@ -31,7 +32,7 @@ struct FZMCrawler
     bool bSwarmer = false;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     // Isolated VAT visual test; never used in combat calculations.
-    MON01VATTest::Drive VatDrive;
+    MON01VATVersioned::Drive VatDrive;
 #endif
 };
 
@@ -43,7 +44,7 @@ struct FZMDeathGhost
     float Duration = 0.26f;
     bool bSwarmer = false;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
-    MON01VATTest::GhostDrive VatDrive;
+    MON01VATVersioned::GhostDrive VatDrive;
 #endif
 };
 

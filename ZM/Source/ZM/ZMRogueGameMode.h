@@ -78,6 +78,7 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Rogue|Crowd")
     bool bCrowdWpoEnabled = true;
     bool IsMon01VatDriveTestActive() const;
+    bool IsMon01VatDriveV3Active() const;
 
     static constexpr int32 MaxDraftRerolls = 5;
     static constexpr float PickupMergeRadiusCm = 140.f;
@@ -407,6 +408,7 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> Mon01VatTestNormal = nullptr;
     bool bMon01VatDrive11Active = false;
+    bool bMon01VatDrive11V3Active = false;
     bool bSubmittedVatLayout = false;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     MON01VATTest::HistoryCutLatch VatHistoryCut;

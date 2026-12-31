@@ -89,7 +89,7 @@ FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPSca
     Mob.AnimPhase = static_cast<float>(I % 37) * 0.43f;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (GM.IsMon01VatDriveTestActive())
-        Mob.VatDrive.spawn(Mob.Serial, Mob.AnimPhase, Mob.Heading.X, Mob.Heading.Y, GM.bCrowdWpoEnabled, VatSimClock);
+        Mob.VatDrive.spawn(Mob.Serial, Mob.AnimPhase, Mob.Heading.X, Mob.Heading.Y, GM.bCrowdWpoEnabled, VatSimClock, GM.IsMon01VatDriveV3Active());
 #endif
     Mob.Think = (I % 12) / 144.f;
     Mob.Avoid = (I % 4) / 96.f;
@@ -571,7 +571,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
             const FVector Forward = (M.Charge > 0.f || M.Windup > 0.f) ? M.ChargeDir : M.Heading;
             // Missing initialization is a diagnostic fallback, not normal in immutable test map.
             if (!M.VatDrive.initialized || M.VatDrive.serial != M.Serial)
-                M.VatDrive.spawn(M.Serial, M.AnimPhase, Forward.X, Forward.Y, GM.bCrowdWpoEnabled, VatSimClock);
+                M.VatDrive.spawn(M.Serial, M.AnimPhase, Forward.X, Forward.Y, GM.bCrowdWpoEnabled, VatSimClock, GM.IsMon01VatDriveV3Active());
             MON01VATTest::Input Vat;
             Vat.dt = Dt; Vat.dx = M.Pos.X - M.Previous.X; Vat.dy = M.Pos.Y - M.Previous.Y;
             Vat.forwardX = Forward.X; Vat.forwardY = Forward.Y; Vat.scale = M.bSwarmer ? .84 : 1.;
