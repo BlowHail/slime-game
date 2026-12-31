@@ -5,6 +5,7 @@
 #include "ZMRogueTypes.h"
 #include "ZMRogueLab.h"
 #include "ZMCrowd.h"
+#include "ZMBal02Telemetry.h"
 #include "ZMRogueGameMode.generated.h"
 
 class AZMPlayerCharacter;
@@ -287,6 +288,24 @@ public:
     float GetEnemyDamageScale() const;
     bool IsBal01ActiveForRoom(int32 Room) const;
     bool IsBal01Sandbox() const { return bBal01Sandbox; }
+    bool IsBal02Recording() const { return bBal02RoomOpen && bBal02Observe && bBal01Sandbox && CurrentRoom>=1 && CurrentRoom<=5; }
+    ZMBal02::Source GetBal02Source() const { return Bal02Source; }
+    void SetBal02Source(ZMBal02::Source S) { Bal02Source=S; }
+    void Bal02Cast(ZMBal02::Source S,int32 ProjectileCount);
+    void Bal02Emit(ZMBal02::Source S,int32 ProjectileCount);
+    void Bal02Land(ZMBal02::Source S);
+    void Bal02Hit(float RemovedHP,bool bKilled);
+    void Bal02Eat(float RemovedHP,float MaxHP);
+    void Bal02Spawn(bool bPool,bool bBoss,float MaxHP);
+    void Bal02PlayerTaken(float HP,float Shield);
+    void Bal02Heal(float HP);
+    void Bal02Shield(float HP);
+    void Bal02Tick(float Dt,float Devour,float Hunt);
+    void Bal02AuraBatch();
+    void Bal02BossEvent(const TCHAR* Event,const AZMRogueEnemy& Enemy,float Incoming=0.f);
+    void Bal02BossFirstHit(const AZMRogueEnemy& Enemy,float Incoming);
+    void ReportBal02(const TCHAR* Outcome) const;
+    void FinishBal02Room(const TCHAR* Outcome);
     void ReportBal01() const;
 
     UFUNCTION(BlueprintPure, Category="Rogue|State")
@@ -335,6 +354,13 @@ private:
     int32 Gold = 0;
     // Never serialized; set only by explicit standalone test-map launch.
     bool bBal01Sandbox = false;
+    bool bBal02Observe = false;
+    bool bBal02RoomOpen = false;
+    int32 Bal02StartKills = 0;
+    double Bal02StartTime = 0.;
+    ZMBal02::Source Bal02Source = ZMBal02::Source::Other;
+    ZMBal02::Room Bal02Room;
+    void BeginBal02Room();
     bool bBal01Refused = false;
     bool bBal01V01 = false;
     bool bBal01FullMeta = false;
@@ -455,4 +481,18 @@ private:
 
     UFUNCTION()
     void HandleSlimeEnemyDevoured(AActor* DevouredActor, float VolumeGained);
+};
+
+class FZMBal02SourceScope
+{
+public:
+    FZMBal02SourceScope(AZMRogueGameMode* InGM,ZMBal02::Source S)
+        : GM(InGM && InGM->IsBal02Recording() ? InGM : nullptr)
+    { if(GM) { Prior=GM->GetBal02Source(); GM->SetBal02Source(S); } }
+    ~FZMBal02SourceScope() { if(GM) GM->SetBal02Source(Prior); }
+    FZMBal02SourceScope(const FZMBal02SourceScope&)=delete;
+    FZMBal02SourceScope& operator=(const FZMBal02SourceScope&)=delete;
+private:
+    AZMRogueGameMode* GM=nullptr;
+    ZMBal02::Source Prior=ZMBal02::Source::Other;
 };

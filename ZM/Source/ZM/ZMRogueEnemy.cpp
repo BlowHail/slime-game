@@ -590,12 +590,15 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
 
     if (IsBoss() && PhaseInvulnRemaining > 0.f)
     {
+        if (GM) GM->Bal02Hit(0.f,false);
         if (GM)
         {
             GM->PushFloatingText(GetActorLocation() + FVector(0.0, 0.0, 100.0), TEXT("霸体免疫"), FLinearColor(0.99f, 0.73f, 0.45f), 0.95f);
         }
         return 0.f;
     }
+
+    if (GM && IsBoss()) GM->Bal02BossFirstHit(*this,DamageInfo.Damage);
 
     // V8.0 Point-blank split-shot decay (0.14s window)
     float SplitScale = 1.0f;
@@ -620,6 +623,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
         if (EnemyType == EZMRogueEnemyType::BossJuggernaut && BossShield > 0.f)
         {
             BossShield = 0.f;
+            if (GM) GM->Bal02BossEvent(TEXT("shield_break_shred"),*this,DamageInfo.Damage);
             ShredRemaining = FMath::Max(ShredRemaining, 4.8f);
             if (GM)
             {
@@ -646,6 +650,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
         BossShield = FMath::Max(0.f, BossShield - FMath::Max(1.2f, DamageInfo.Damage * 0.045f));
         if (BossShield <= 0.f)
         {
+            if (GM) GM->Bal02BossEvent(TEXT("shield_break_chip"),*this,DamageInfo.Damage);
             ShredRemaining = FMath::Max(ShredRemaining, 4.5f);
             if (GM)
             {
@@ -671,6 +676,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
     {
         CurrentHealth = FMath::RoundToFloat(MaxHealth * 0.5f);
         ApplyBossPhase2Transition(GM);
+        if (GM) GM->Bal02BossEvent(TEXT("phase2"),*this,DamageInfo.Damage);
     }
     else
     {
@@ -678,6 +684,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
     }
 
     FinalDamage = FMath::Max(0.f, HealthBefore - CurrentHealth);
+    if (GM) GM->Bal02Hit(FinalDamage,CurrentHealth<=0.f);
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (GM && GM->Lab.bActive) GM->Lab.RecordHit(GetWorld()->GetTimeSeconds(), FinalDamage);
 #endif
@@ -756,6 +763,7 @@ float AZMRogueEnemy::ConsumeByDevour_Implementation(AActor* Devourer)
     AZMRogueGameMode* GM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
     AZMPlayerCharacter* Player = Cast<AZMPlayerCharacter>(Devourer);
 
+    if (GM) GM->Bal02Eat(CurrentHealth,MaxHealth);
     CurrentHealth = 0.f;
     if (EnemyType == EZMRogueEnemyType::BossEgg)
     {
@@ -815,6 +823,7 @@ void AZMRogueEnemy::HandleDeath(bool bDevoured)
 
     if (AZMRogueGameMode* GM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
     {
+        if (IsBoss()) GM->Bal02BossEvent(bDevoured ? TEXT("death_eaten") : TEXT("death_damage"),*this);
         GM->NotifyEnemyDied(this, bDevoured);
     }
     Destroy();
@@ -1355,7 +1364,7 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
             FSlimeDamageInfo BurnHit;
             BurnHit.Damage = FMath::RoundToFloat(BurnDps * 0.5f * RecallMult);
             BurnHit.HitLocation = GetActorLocation();
-            const float Applied = ReceiveSlimeDamage_Implementation(BurnHit);
+            const float Applied = [&]() { FZMBal02SourceScope Observe(GM,ZMBal02::Source::Burn); return ReceiveSlimeDamage_Implementation(BurnHit); }();
             if (GM && Applied > 0.f)
             {
                 GM->PushFloatingText(GetActorLocation() + FVector(0.0, 0.0, 65.0), FString::Printf(TEXT("%.0f"), Applied), FLinearColor(0.98f, 0.57f, 0.24f), 0.92f);

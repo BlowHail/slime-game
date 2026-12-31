@@ -298,9 +298,23 @@ bool USlimeCombatComponent::IsValidCombatTarget(FZMCombatTarget Ref) const
     return false;
 }
 
+AZMRogueGameMode* USlimeCombatComponent::Bal02GM() const
+{
+    return bBal02Observation && GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+}
+void USlimeCombatComponent::Bal02Cast(ZMBal02::Source S,int32 ProjectileCount)
+{
+    if (auto* GM=Bal02GM()) GM->Bal02Cast(S,ProjectileCount);
+}
+float USlimeCombatComponent::ConsumeObserved(FZMCombatTarget Target,AActor* Devourer,ZMBal02::Source S)
+{
+    FZMBal02SourceScope Observe(Bal02GM(),S);
+    return Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
+        : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(),Devourer);
+}
 float USlimeCombatComponent::ApplyCombatDamage(FZMCombatTarget Ref, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
     const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps,
-    bool bIsSplit, float ProcCoeff, uint32 ProcMask, int32 ProcDepth)
+    bool bIsSplit, float ProcCoeff, uint32 ProcMask, int32 ProcDepth, ZMBal02::Source Source)
 {
     if (!Ref.IsValid() || BaseDamage <= 0.f) return 0.f;
     AActor* Target = Ref.Actor();
@@ -341,7 +355,13 @@ float USlimeCombatComponent::ApplyCombatDamage(FZMCombatTarget Ref, float BaseDa
         Info.bTriggeredArmorShred = bTriggeredShred;
         Info.bIsSplitProjectile = bIsSplit;
         Info.InstigatorActor = GetOwner();
-        Applied = Ref.IsPool() ? Ref.Arena()->Crowd.Damage(Ref, Info) : IZMDamageable::Execute_ReceiveSlimeDamage(Target, Info);
+        {
+            const auto ObservedSource = Source != ZMBal02::Source::Other ? Source
+                : (ProcDepth>0 || ProcMask!=0) ? ZMBal02::Source::Proc
+                : bIsRecall ? ZMBal02::Source::Recall : ZMBal02::Source::Other;
+            FZMBal02SourceScope Observe(Bal02GM(),ObservedSource);
+            Applied = Ref.IsPool() ? Ref.Arena()->Crowd.Damage(Ref, Info) : IZMDamageable::Execute_ReceiveSlimeDamage(Target, Info);
+        }
         if (Applied > 0.f)
         {
             if (bTriggeredShred) UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::ArmorShred, 1.0f, 1.0f);
@@ -640,6 +660,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
     if (auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->Lab.bActive)
         GM->Lab.RecordCast(GetWorld()->GetTimeSeconds(), Count);
 #endif
+    Bal02Cast(ZMBal02::Source::Barrage,Count);
     OnCastFired.Broadcast(Origin, Dir, Step);
     UZMCombatAudioSubsystem::Play(GetWorld(), bHeavy ? EZMCombatSfx::CastHeavy : EZMCombatSfx::CastLight,
         bHeavy ? 0.96f : (Step == 0 ? 0.96f : 1.05f), Count > 3 ? 1.05f : 0.92f);
@@ -687,7 +708,7 @@ bool USlimeCombatComponent::ExecutePuddleBreakSpike(const FVector& AimDir)
             bHitAny = true;
 
             const float ScaledSpikeDmg = BuildStats.GetEffectiveCastDamage(PuddleBreakSpikeDamage, true, 0) * 1.15f;
-            ApplyCombatDamage(Target, ScaledSpikeDmg, Dir, 680.f, H.ImpactPoint, true, false, false, 0.2f, 0.f);
+            ApplyCombatDamage(Target, ScaledSpikeDmg, Dir, 680.f, H.ImpactPoint, true, false, false, 0.2f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::PuddleCrystalSpike);
             SpawnFieldBlob(H.ImpactPoint, 20.f, SkillBlobMass * BuildStats.MassCostMultiplier, Target, false);
             if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
@@ -816,8 +837,7 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
                 const bool bIsBoss = Cast<AZMRogueEnemy>(Target.Actor()) && Cast<AZMRogueEnemy>(Target.Actor())->IsBoss();
                 if (!bIsBoss)
                 {
-                    const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
-                        : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), GetOwner());
+                    const float RawVol = ConsumeObserved(Target,GetOwner(),ZMBal02::Source::DashEat);
                     GainNutrition(RawVol, false);
                     HandleProcOnDevour(TargetLoc);
                     if (AZMPlayerCharacter* PlayerChar = Cast<AZMPlayerCharacter>(GetOwner()))
@@ -830,7 +850,7 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
             }
 
             const float SlideDmg = (PuddleContactDamage + FMath::Max(0.f, BuildStats.CastFlatDamageBonus) * 0.7f) * FMath::Clamp(BuildStats.PuddleDamageMultiplier, 0.5f, 5.f);
-            ApplyCombatDamage(Target, SlideDmg, SafeDir, 160.f, TargetLoc, BuildStats.PuddleDamageMultiplier > 1.5f, false, false, 0.f, 0.f, false, 0.65f, 0);
+            ApplyCombatDamage(Target, SlideDmg, SafeDir, 160.f, TargetLoc, BuildStats.PuddleDamageMultiplier > 1.5f, false, false, 0.f, 0.f, false, 0.65f, 0, 0, ZMBal02::Source::DashHit);
 
             if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
             {
@@ -895,7 +915,7 @@ void USlimeCombatComponent::OnPuddleSlideEnded(const FVector& SlideDir)
                     if (!IsValidCombatTarget(Ov.Target) || HitSet.Contains(Ov.Target)) continue;
                     HitSet.Add(Ov.Target);
                     const FVector Dir = (Ov.Target.Position() - FootPos).GetSafeNormal2D();
-                    ApplyCombatDamage(Ov.Target, ExitDmg, Dir, 340.f, Ov.Target.Position(), true, false, false, 0.15f, 0.f, false, 0.65f, 0);
+                    ApplyCombatDamage(Ov.Target, ExitDmg, Dir, 340.f, Ov.Target.Position(), true, false, false, 0.15f, 0.f, false, 0.65f, 0, 0, ZMBal02::Source::PredatorDashExit);
                 }
             }
             if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
@@ -947,6 +967,7 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
     UWorld* World = GetWorld();
     if (!World || !GetOwner()) return false;
 
+    Bal02Cast(ZMBal02::Source::LungeHit,0);
     const float Power = FMath::Clamp(ChargePower, 0.f, 1.f);
     const float VolScale = FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
     const float SlamRadius = FMath::Lerp(BaseLungeSlamRadiusCm, MaxChargeLungeSlamRadiusCm, Power)
@@ -1001,8 +1022,7 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
             const bool bDevoured = CanDevourRef(Target, Power);
             if (bDevoured)
             {
-                const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
-                    : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), GetOwner());
+                const float RawVol = ConsumeObserved(Target,GetOwner(),ZMBal02::Source::LungeEat);
                 const float GainedVol = GainNutrition(RawVol, false);
                 OutVolumeGained += GainedVol;
                 OutHealGained += (bRogueGrowth ? 10.f : 8.f) + BuildStats.DevourHealBonus;
@@ -1016,7 +1036,7 @@ bool USlimeCombatComponent::ExecuteHydroLungeImpact(float ChargePower, float& Ou
             }
             else
             {
-                ApplyCombatDamage(Target, SlamDamage, KnockDir, FMath::Lerp(480.f, 760.f, Power), TargetLoc, Power > 0.45f, false, false, 0.15f, 0.f);
+                ApplyCombatDamage(Target, SlamDamage, KnockDir, FMath::Lerp(480.f, 760.f, Power), TargetLoc, Power > 0.45f, false, false, 0.15f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::LungeHit);
                 SpawnFieldBlob(TargetLoc, 21.f, (SkillBlobMass * 1.15f) * BuildStats.MassCostMultiplier, Target, false);
 
                 // Devour-archetype Boss duel support: slamming a Boss triggers a single 75% Quake Maw seismic shockwave & sustain heal.
@@ -1086,7 +1106,7 @@ void USlimeCombatComponent::TriggerDevourShockwave(const FVector& Center, float 
             if (!IsValidCombatTarget(Other) || HitSet.Contains(Other)) continue;
             HitSet.Add(Other);
             const FVector Dir = (Other.Position() - Center).GetSafeNormal2D();
-            ApplyCombatDamage(Other, Dmg, Dir, 340.f, Other.Position(), false, false, false, 0.25f, 0.f);
+            ApplyCombatDamage(Other, Dmg, Dir, 340.f, Other.Position(), false, false, false, 0.25f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::DevourPulse);
         }
     }
     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent())
@@ -1126,6 +1146,7 @@ TArrayView<USlimeCombatComponent::FSlimeProjectile> USlimeCombatComponent::Alloc
     auto& Dest = Mode == EDerivedSpawn::Deferred ? PendingShards : Projectiles;
     const int32 Start = Dest.AddDefaulted(Count);
     auto Batch = MakeArrayView(Dest.GetData() + Start, Count);
+    if (auto* GM=Bal02GM()) GM->Bal02Emit(ZMBal02::Source::DerivedProjectile,Count);
     for (auto& Shot : Batch)
     {
         Shot.bIsSecondaryShard = true;
@@ -1290,7 +1311,7 @@ void USlimeCombatComponent::ProcessPendingExplosions()
                 }
 
                 const FVector Dir = (OtherPos - Ex.Center).GetSafeNormal2D();
-                ApplyCombatDamage(Other, Ex.Damage, Dir, 240.f, OtherPos, false, false, false, 0.f, 0.f);
+                ApplyCombatDamage(Other, Ex.Damage, Dir, 240.f, OtherPos, false, false, false, 0.f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::KillExplosion);
             }
         }
         if (BuildStats.bEvoDirectedShards)
@@ -1350,7 +1371,7 @@ void USlimeCombatComponent::UpdateAcidTrail(float Dt)
                 DamagedThisTick.Add(H.Target);
                 const bool bIsBoss = Cast<AZMRogueEnemy>(H.Target.Actor()) && Cast<AZMRogueEnemy>(H.Target.Actor())->IsBoss();
                 const float FinalAcidDmg = bIsBoss ? (TickDmg * 1.45f) : TickDmg;
-                ApplyCombatDamage(H.Target, FinalAcidDmg, FVector::ZeroVector, 0.f, H.Target.Position(), false, false, false, 0.f, 0.f);
+                ApplyCombatDamage(H.Target, FinalAcidDmg, FVector::ZeroVector, 0.f, H.Target.Position(), false, false, false, 0.f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::SlideAcid);
             }
         }
     }
@@ -1397,8 +1418,7 @@ void USlimeCombatComponent::UpdateArchetypePassives(float Dt)
                 if (!CanDevourRef(Target, 0.f)) continue;
                 Seen.Add(Target);
                 const FVector Loc = Target.Position();
-                const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
-                    : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), Player);
+                const float RawVol = ConsumeObserved(Target,Player,ZMBal02::Source::AuraEat);
                 GainNutrition(RawVol, false);
                 HandleProcOnDevour(Loc);
                 Player->HealPlayer(2.f + BuildStats.DevourHealBonus * 0.25f);
@@ -1406,6 +1426,7 @@ void USlimeCombatComponent::UpdateArchetypePassives(float Dt)
                 UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::Devour, 1.08f, 0.85f);
                 ++Eaten;
             }
+            if (auto* GM=Bal02GM()) GM->Bal02AuraBatch();
         }
     }
 
@@ -1785,7 +1806,14 @@ void USlimeCombatComponent::UpdateProjectiles(float Dt)
 
             P.HitActors.Add(HitActor);
             const float ShotProcCoeff = P.bIsSecondaryShard ? P.ProcCoeff : (P.bIsSplit ? 0.45f : 1.0f);
-            ApplyCombatDamage(HitActor, P.Damage, HitDir, P.bIsHeavy ? 420.f : 200.f, ImpactLoc, P.bIsHeavy, false, false, 0.f, 0.f, P.bIsSplit, ShotProcCoeff, P.ProcMask, P.ProcDepth);
+            const auto ObservedShot = P.bIsSecondaryShard ? ZMBal02::Source::DerivedProjectile
+                : P.bIsInkShot ? ZMBal02::Source::InkShot : ZMBal02::Source::Barrage;
+            const float ObservedApplied = ApplyCombatDamage(HitActor, P.Damage, HitDir, P.bIsHeavy ? 420.f : 200.f, ImpactLoc, P.bIsHeavy, false, false, 0.f, 0.f, P.bIsSplit, ShotProcCoeff, P.ProcMask, P.ProcDepth, ObservedShot);
+            if (bBal02Observation && ObservedApplied>0.f && !P.bBal02Landed)
+            {
+                P.bBal02Landed=true;
+                if (auto* GM=Bal02GM()) GM->Bal02Land(ObservedShot);
+            }
             if (P.bIsInkShot)
             {
                 TriggerInkSplashImpact(ImpactLoc, HitDir, P.Damage * 0.30f, HitActor);
@@ -2267,6 +2295,9 @@ void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorC
     if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
         return; // Includes passive attacks and automatic recall.
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
+    if (auto* GM=Bal02GM())
+        GM->Bal02Tick(SafeDt,DevourFrenzyStacks>0 ? FMath::Min(SafeDt,FMath::Max(0.f,DevourFrenzyRemaining)) : 0.f,
+            HuntFrenzyStacks>0 ? FMath::Min(SafeDt,FMath::Max(0.f,HuntFrenzyRemaining)) : 0.f);
 
     if (CastCooldownRemaining > 0.f) CastCooldownRemaining = FMath::Max(0.f, CastCooldownRemaining - SafeDt);
     if (ComboResetRemaining > 0.f) ComboResetRemaining = FMath::Max(0.f, ComboResetRemaining - SafeDt);
@@ -2848,7 +2879,7 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
         if (!IsValidCombatTarget(Target)) continue;
         const bool bIsBoss = Cast<AZMRogueEnemy>(Target.Actor()) && Cast<AZMRogueEnemy>(Target.Actor())->IsBoss();
         const float Dmg = bIsBoss ? (BaseTurfTick * 1.25f) : BaseTurfTick;
-        ApplyCombatDamage(Target, Dmg, FVector::ZeroVector, 0.f, Target.Position(), false, false, false, 0.f, 0.f, false, 0.25f, 0);
+        ApplyCombatDamage(Target, Dmg, FVector::ZeroVector, 0.f, Target.Position(), false, false, false, 0.f, 0.f, false, 0.25f, 0, 0, ZMBal02::Source::Turf);
     }
 }
 
@@ -2910,7 +2941,7 @@ void USlimeCombatComponent::TriggerInkSplashImpact(const FVector& ImpactLoc, con
             if (Ov.Target == DirectTarget || !IsValidCombatTarget(Ov.Target) || Seen.Contains(Ov.Target)) continue;
             Seen.Add(Ov.Target);
             const FVector OutDir = (Ov.Target.Position() - ImpactLoc).GetSafeNormal2D();
-            ApplyCombatDamage(Ov.Target, SplashDamage, OutDir, 140.f, Ov.Target.Position(), false, false, false, 0.f, 0.f, false, 0.55f, 0);
+            ApplyCombatDamage(Ov.Target, SplashDamage, OutDir, 140.f, Ov.Target.Position(), false, false, false, 0.f, 0.f, false, 0.55f, 0, 0, ZMBal02::Source::InkSplash);
         }
     }
 }
@@ -2978,6 +3009,7 @@ bool USlimeCombatComponent::ExecuteInkSplatterShot(const FVector& Dir, int32 Ste
     if (auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->Lab.bActive)
         GM->Lab.RecordCast(GetWorld()->GetTimeSeconds(), Count);
 #endif
+    Bal02Cast(ZMBal02::Source::InkShot,Count);
     OnCastFired.Broadcast(Origin, Dir, Step);
     UZMCombatAudioSubsystem::Play(GetWorld(), bHeavy ? EZMCombatSfx::CastHeavy : EZMCombatSfx::CastLight, bHeavy ? 0.86f : 0.92f, 1.02f);
     SyncMassAndVisuals();
@@ -3017,7 +3049,7 @@ bool USlimeCombatComponent::ExecuteInkSiphonWhip(const FVector& Dir)
             if (FVector::DotProduct(ToTarget, Dir) < HalfAngleCos && FVector::DistSquared2D(TargetPos, FootPos) > FMath::Square(75.0)) continue;
             Seen.Add(Ov.Target);
             if (HitPositions.Num() < 8) HitPositions.Add(TargetPos);
-            ApplyCombatDamage(Ov.Target, Dmg, ToTarget, 220.f, TargetPos, false, false, false, 0.f, 0.f);
+            ApplyCombatDamage(Ov.Target, Dmg, ToTarget, 220.f, TargetPos, false, false, false, 0.f, 0.f, false, 1.f, 0, 0, ZMBal02::Source::InkWhip);
             InkSpentMass = FMath::Max(0.f, InkSpentMass - 0.08f);
         }
     }
@@ -3038,6 +3070,7 @@ bool USlimeCombatComponent::ExecuteInkSiphonWhip(const FVector& Dir)
     }
 
     CastCooldownRemaining = (LightCastCooldownSeconds * 1.15f) / BuildStats.GetEffectiveFireRateMultiplier();
+    Bal02Cast(ZMBal02::Source::InkWhip,0);
     OnCastFired.Broadcast(GetOwnerBodyCenter(), Dir, 0);
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::RecallStart, 1.15f, 0.92f);
     SyncMassAndVisuals();
@@ -3097,8 +3130,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
             if (bChompFinisher && !bIsBoss && CanDevourRef(Target, 0.35f))
             {
                 const FVector Loc = TargetPos;
-                const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
-                    : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), Player);
+                const float RawVol = ConsumeObserved(Target,Player,ZMBal02::Source::ChompPreEat);
                 GainNutrition(RawVol, false);
                 HandleProcOnDevour(Loc);
                 Player->HealPlayer(5.f + BuildStats.DevourHealBonus * 0.4f);
@@ -3111,14 +3143,13 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
             const bool bGather = (Step == 1) || CanDevourRef(Target, 0.25f);
             const FVector ImpulseDir = bGather ? -ToTarget : ToTarget;
             const float ImpulseSpeed = bGather ? 320.f : (bChompFinisher ? 440.f : 190.f);
-            ApplyCombatDamage(Target, Dmg, ImpulseDir, ImpulseSpeed, TargetPos, bChompFinisher, false, false, bChompFinisher ? 0.18f : 0.f, 0.f, false, bChompFinisher ? 1.0f : 0.85f, 0);
+            ApplyCombatDamage(Target, Dmg, ImpulseDir, ImpulseSpeed, TargetPos, bChompFinisher, false, false, bChompFinisher ? 0.18f : 0.f, 0.f, false, bChompFinisher ? 1.0f : 0.85f, 0, 0, bChompFinisher ? ZMBal02::Source::ChompStrike : ZMBal02::Source::MawStrike);
 
             // If Step 2 Chomp damage just dropped a non-Boss enemy below devour threshold, snap-devour them!
             if (bChompFinisher && !bIsBoss && IsValidCombatTarget(Target) && CanDevourRef(Target, 0.35f))
             {
                 const FVector Loc = Target.Position();
-                const float RawVol = Target.IsPool() ? Target.Arena()->Crowd.Consume(Target)
-                    : IZMDamageable::Execute_ConsumeByDevour(Target.Actor(), Player);
+                const float RawVol = ConsumeObserved(Target,Player,ZMBal02::Source::ChompPostEat);
                 GainNutrition(RawVol, false);
                 HandleProcOnDevour(Loc);
                 Player->HealPlayer(5.f + BuildStats.DevourHealBonus * 0.4f);
@@ -3167,6 +3198,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
     if (auto* GM = World->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->Lab.bActive)
         GM->Lab.RecordCast(World->GetTimeSeconds(), 1);
 #endif
+    Bal02Cast(bChompFinisher ? ZMBal02::Source::ChompStrike : ZMBal02::Source::MawStrike,0);
     OnCastFired.Broadcast(GetOwnerBodyCenter(), Dir, Step);
     if (bDevouredAnyInChomp)
     {

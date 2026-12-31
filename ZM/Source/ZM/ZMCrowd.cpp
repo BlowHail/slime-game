@@ -88,6 +88,7 @@ FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPSca
     Active.Add(I);
     ++Alive;
     Insert(I);
+    GM.Bal02Spawn(true,false,Mob.MaxHP);
     return Target(GM, I);
 }
 
@@ -223,6 +224,7 @@ float FZMCrowd::Consume(const FZMCombatTarget& Ref)
     auto* Mob = Ref.Resolve();
     if (!Mob) return 0;
     const float Reward = 0.20f * Mob->RewardScale;
+    if (auto* GM=Ref.Arena()) GM->Bal02Eat(Mob->HP,Mob->MaxHP);
     Retire(Ref, *Mob, true);
     return Reward;
 }
@@ -259,6 +261,7 @@ float FZMCrowd::Damage(const FZMCombatTarget& Ref, const FSlimeDamageInfo& Info)
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (auto* GM = Ref.Arena(); GM && GM->Lab.bActive) GM->Lab.RecordHit(GM->GetWorld()->GetTimeSeconds(), Hit);
 #endif
+    if (auto* GM=Ref.Arena()) GM->Bal02Hit(FMath::Min(Hit,Mob->HP),Hit>=Mob->HP);
     if (Hit >= Mob->HP) Retire(Ref, *Mob, false);
     else Mob->HP -= Hit;
     return Hit;
@@ -458,7 +461,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
                 FSlimeDamageInfo Info;
                 const float Mult = Combat ? FMath::Clamp(Combat->BuildStats.RecallDamageMultiplier, .5f, 6.5f) : 1.f;
                 Info.Damage = FMath::RoundToFloat(M.BurnDps * .5f * Mult);
-                const float Applied = Damage(Target(GM,I), Info);
+                const float Applied = [&]() { FZMBal02SourceScope Observe(&GM,ZMBal02::Source::Burn); return Damage(Target(GM,I), Info); }();
                 if (Applied > 0) GM.PushFloatingText(M.Pos + FVector(0,0,65), FString::Printf(TEXT("%.0f"), Applied), FLinearColor(1,.55f,.2f));
                 if (M.HP <= 0) continue;
             }

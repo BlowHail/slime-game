@@ -5,6 +5,7 @@
 #include "SlimeBuildStats.h"
 #include "ZMCombatTarget.h"
 #include "ZMBal01V01.h"
+#include "ZMBal02Telemetry.h"
 #include "SlimeCombatComponent.generated.h"
 
 class USlimeCombatVfxComponent;
@@ -44,6 +45,11 @@ public:
     /** Active Roguelite build modifiers (editable in Details for live tuning & driven by future run upgrades). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Build")
     FSlimeBuildStats BuildStats;
+
+    // Non-reflected, observation only, enabled only for isolated BAL A/B rooms.
+    bool IsBal02ObservationEnabled() const { return bBal02Observation; }
+    void SetBal02ObservationEnabled(bool bEnabled) { bBal02Observation=bEnabled; }
+    float GetBal02ObservationVolume() const { return GetActiveVolumeSafe(); }
 
     /** Currently suspended semi-mimicry core inside the translucent body. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Slime|Build")
@@ -359,6 +365,7 @@ private:
         bool bIsHeavy = false;
         bool bIsSplit = false;
         bool bIsSecondaryShard = false;
+        bool bBal02Landed = false; // Only read/written by opt-in counters.
         bool bIsInkShot = false;
         bool bHasPickaxe = false;
         bool bTetherAlive = true;
@@ -486,9 +493,13 @@ private:
     void SpawnFieldBlob(const FVector& WorldPos, float RadiusCm, float Mass, FZMCombatTarget AttachTarget, bool bHasPickaxe, const FVector& ImpactNormal = FVector::ZeroVector);
     void DecrementTargetCoat(FZMCombatTarget Target);
     bool IsValidCombatTarget(FZMCombatTarget Actor) const;
+    bool bBal02Observation=false;
+    AZMRogueGameMode* Bal02GM() const;
+    void Bal02Cast(ZMBal02::Source S,int32 ProjectileCount);
+    float ConsumeObserved(FZMCombatTarget Target,AActor* Devourer,ZMBal02::Source S);
     float ApplyCombatDamage(FZMCombatTarget Target, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
         const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps,
-        bool bIsSplit = false, float ProcCoeff = 1.0f, uint32 ProcMask = 0, int32 ProcDepth = 0);
+        bool bIsSplit = false, float ProcCoeff = 1.0f, uint32 ProcMask = 0, int32 ProcDepth = 0, ZMBal02::Source Source = ZMBal02::Source::Other);
     void HandleProcOnHit(FZMCombatTarget Target, const FVector& HitLoc, float AppliedDamage, bool bWasRolledCrit,
         float ProcCoeff, uint32 ProcMask, int32 ProcDepth);
     void HandleProcOnKill(FZMCombatTarget KilledTarget, const FVector& KillLoc, uint32 ProcMask, int32 ProcDepth);

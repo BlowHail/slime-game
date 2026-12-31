@@ -132,6 +132,7 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
             MetaSave = nullptr;
             MetaSaveState = EMetaSaveState::Unloaded;
             bBal01V01 = bRequested;
+            bBal02Observe = FParse::Param(Cmd,TEXT("ZMBal02Observe"));
             bBal01FullMeta = FParse::Param(Cmd, TEXT("ZMBal01FullMeta"));
             FParse::Value(Cmd, TEXT("ZMBal01Seed="), Bal01Seed);
             UE_LOG(LogTemp, Display, TEXT("BAL01 start variant=%d seed=%d fullmeta=%d transient_saves_only=1"), bBal01V01, Bal01Seed, bBal01FullMeta);
@@ -799,6 +800,7 @@ void AZMRogueGameMode::OpenOpeningDraft()
 
 void AZMRogueGameMode::ResetRunState()
 {
+    FinishBal02Room(TEXT("restart"));
     SetCombatPaused(false);
     ClearArenaEntities(false);
     FloatingTexts.Reset();
@@ -918,6 +920,10 @@ void AZMRogueGameMode::JumpToRoom(int32 RoomNumber)
 
 void AZMRogueGameMode::SpawnWaveBatch(const FZMPendingWaveBatch& Batch)
 {
+    const bool bObserve=IsBal02Recording();
+    const int32 PriorPool=bObserve?Bal02Room.PoolSpawned:0;
+    const int32 PriorActor=bObserve?Bal02Room.ActorSpawned:0;
+    const double PriorHP=bObserve?Bal02Room.SpawnHP:0.;
     for (int32 I = 0; I < Batch.Swarmers; ++I)
     {
         Crowd.Spawn(*this, FindSafeSpawnPosition(380.f), Batch.SwarmerHpScale, 22.f, true, 0.25f);
@@ -930,6 +936,10 @@ void AZMRogueGameMode::SpawnWaveBatch(const FZMPendingWaveBatch& Batch)
     {
         SpawnEnemy(EZMRogueEnemyType::Golem, FindSafeSpawnPosition(440.f), Batch.HpScale);
     }
+    if (bObserve)
+        UE_LOG(LogTemp,Display,TEXT("BAL02 wave variant=%d seed=%d room=%d serial=%u t=%.3f planned_pool=%d planned_spitter=%d planned_golem=%d actual_pool=%d actual_actors=%d actual_hp=%.3f"),
+            bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,GetWorld()->GetTimeSeconds()-Bal02StartTime,Batch.Swarmers,Batch.Spitters,Batch.Golems,
+            Bal02Room.PoolSpawned-PriorPool,Bal02Room.ActorSpawned-PriorActor,Bal02Room.SpawnHP-PriorHP);
 }
 
 void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
@@ -961,6 +971,7 @@ void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
         }
     }
 
+    BeginBal02Room();
     if (bBal01Sandbox)
     {
         Bal01GoldExpected = 0.0;
@@ -1168,6 +1179,8 @@ AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVecto
         if (!Floor.Equals(FVector(SpawnPos.X, SpawnPos.Y, FloorZ)))
             Enemy->SetActorLocation(FVector(Floor.X, Floor.Y, Enemy->GetActorLocation().Z));
         ActiveEnemies.Add(Enemy);
+        Bal02Spawn(false,Enemy->IsBoss(),Enemy->GetMaxHealth());
+        if (Enemy->IsBoss()) Bal02BossEvent(TEXT("spawn"),*Enemy);
     }
     return Enemy;
 }
@@ -1471,6 +1484,7 @@ void AZMRogueGameMode::OpenDraftModal(bool bIsRoomClear)
     if (bIsRoomClear)
     {
         CollectAllGroundCoins();
+        FinishBal02Room(TEXT("clear"));
         if (bBal01Sandbox)
         {
             UE_LOG(LogTemp, Display, TEXT("BAL01 clear room=%d elapsed_game_s=%.3f start_wallet=%d end_wallet=%d minted=%d expected=%.3f"),
@@ -2194,6 +2208,7 @@ void AZMRogueGameMode::HandlePlayerDamaged(float HealthLost, float ShieldAbsorbe
 
 void AZMRogueGameMode::HandlePlayerDied()
 {
+    FinishBal02Room(TEXT("death"));
     if (AZMPlayerCharacter* Player = GetSlimePlayer())
     {
         PushFloatingText(Player->GetActorLocation() + FVector(0.0, 0.0, 100.0), TEXT("凝胶溃散!"), FLinearColor(0.98f, 0.44f, 0.52f), 1.45f);
@@ -2249,6 +2264,7 @@ void AZMRogueGameMode::ShowDamage(FZMCombatTarget Target, FVector HitLocation, f
 void AZMRogueGameMode::HandleSlimeRecallStarted(int32 ReadyBlobCount)
 {
     if (ReadyBlobCount <= 0) return;
+    Bal02Cast(ZMBal02::Source::Recall,0);
     if (AZMRogueEnemy* Boss = GetActiveBoss())
     {
         Boss->TryInterruptBossVortex();
@@ -2459,6 +2475,79 @@ void AZMRogueGameMode::ReportBal01() const
 static FAutoConsoleCommandWithWorldAndArgs GBal01Report(TEXT("zm.Bal01.Report"), TEXT("Read-only BAL01 experiment snapshot"),
     FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
     {
-        if (auto* GM = World ? World->GetAuthGameMode<AZMRogueGameMode>() : nullptr) GM->ReportBal01();
+        if (auto* GM = World ? World->GetAuthGameMode<AZMRogueGameMode>() : nullptr) { GM->ReportBal01(); GM->ReportBal02(TEXT("snapshot")); }
     }));
 #endif
+
+void AZMRogueGameMode::BeginBal02Room()
+{
+    if (!bBal02Observe || !bBal01Sandbox || bBal01Refused || CurrentRoom<1 || CurrentRoom>5) return;
+    Bal02Room=ZMBal02::Room{};
+    Bal02Source=ZMBal02::Source::Other;
+    Bal02StartTime=GetWorld()->GetTimeSeconds();
+    Bal02StartKills=RunKills;
+    bBal02RoomOpen=true;
+    const auto* P=GetSlimePlayer();
+    auto* C=P?P->GetCombatSystem():nullptr;
+    if (C) C->SetBal02ObservationEnabled(true);
+    UE_LOG(LogTemp,Display,TEXT("BAL02 begin variant=%d seed=%d room=%d serial=%u kind=%d form=%d hp=%.3f shield=%.3f nutrition=%.3f volume=%.3f global=%.3f fire=%.3f crit_raw=%.3f critd_raw=%.3f upgrades=%d"),
+        bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,static_cast<int32>(CurrentRoomKind),C?static_cast<int32>(C->BuildStats.AttackForm):-1,
+        P?P->GetCurrentHealth():0.f,P?P->GetCurrentShield():0.f,C?C->GetNutrition():0.f,C?C->GetBal02ObservationVolume():0.f,C?C->GetGlobalDamageMult():0.f,
+        C?C->BuildStats.GetEffectiveFireRateMultiplier():0.f,C?C->BuildStats.CritChance:0.f,C?C->BuildStats.CritDamageMultiplier:0.f,OwnedUpgrades.Num());
+}
+void AZMRogueGameMode::FinishBal02Room(const TCHAR* Outcome)
+{
+    if (!IsBal02Recording()) return;
+    ReportBal02(Outcome);
+    bBal02RoomOpen=false;
+    if (auto* P=GetSlimePlayer()) if (auto* C=P->GetCombatSystem()) C->SetBal02ObservationEnabled(false);
+}
+void AZMRogueGameMode::Bal02Cast(ZMBal02::Source S,int32 N) { if(IsBal02Recording()) Bal02Room.Cast(S,N); }
+void AZMRogueGameMode::Bal02Emit(ZMBal02::Source S,int32 N) { if(IsBal02Recording()) Bal02Room.Emit(S,N); }
+void AZMRogueGameMode::Bal02Land(ZMBal02::Source S) { if(IsBal02Recording()) Bal02Room.Land(S); }
+void AZMRogueGameMode::Bal02Hit(float HP,bool Kill) { if(IsBal02Recording()) Bal02Room.Hit(Bal02Source,HP,Kill); }
+void AZMRogueGameMode::Bal02Eat(float HP,float MaxHP) { if(IsBal02Recording()) Bal02Room.Eat(Bal02Source,HP,MaxHP); }
+void AZMRogueGameMode::Bal02Spawn(bool Pool,bool Boss,float HP) { if(IsBal02Recording()) Bal02Room.Spawn(Pool,Boss,HP); }
+void AZMRogueGameMode::Bal02PlayerTaken(float HP,float Shield) { if(IsBal02Recording()) Bal02Room.Taken(HP,Shield); }
+void AZMRogueGameMode::Bal02Heal(float HP) { if(IsBal02Recording()) Bal02Room.Heal(HP); }
+void AZMRogueGameMode::Bal02Shield(float HP) { if(IsBal02Recording()) Bal02Room.Shield(HP); }
+void AZMRogueGameMode::Bal02Tick(float Dt,float Devour,float Hunt) { if(IsBal02Recording()) Bal02Room.Tick(Dt,Devour,Hunt); }
+void AZMRogueGameMode::Bal02AuraBatch() { if(IsBal02Recording()) Bal02Room.AuraBatch(GetWorld()->GetTimeSeconds()-Bal02StartTime); }
+void AZMRogueGameMode::Bal02BossEvent(const TCHAR* Event,const AZMRogueEnemy& Enemy,float Incoming)
+{
+    if (!IsBal02Recording()) return;
+    UE_LOG(LogTemp,Display,TEXT("BAL02 boss variant=%d seed=%d room=%d serial=%u event=%s t=%.3f source=%d phase=%d hp=%.3f maxhp=%.3f shield=%.3f incoming=%.3f"),
+        bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,Event,GetWorld()->GetTimeSeconds()-Bal02StartTime,
+        static_cast<int32>(Bal02Source),Enemy.GetBossPhase(),Enemy.GetCurrentHealth(),Enemy.GetMaxHealth(),Enemy.GetBossShield(),Incoming);
+}
+void AZMRogueGameMode::Bal02BossFirstHit(const AZMRogueEnemy& Enemy,float Incoming)
+{
+    if (!IsBal02Recording() || Bal02Room.BossFirstHit) return;
+    Bal02Room.BossFirstHit=true;
+    Bal02BossEvent(TEXT("first_accepted_hit"),Enemy,Incoming);
+}
+void AZMRogueGameMode::ReportBal02(const TCHAR* Outcome) const
+{
+    if (!IsBal02Recording()) return;
+    const auto& R=Bal02Room;
+    const auto* P=GetSlimePlayer();
+    int32 DamageKills=0,Eats=0,Hits=0,Attempts=0,PrimaryCasts=0,PrimaryProjectiles=0,PrimaryLanded=0;
+    double DamageHP=0,EatenHP=0;
+    for(int32 I=0;I<static_cast<int32>(ZMBal02::Source::Count);++I)
+    {
+        const auto& C=R.Ch[I];
+        DamageKills+=C.DamageKills; Eats+=C.Eats; Hits+=C.PositiveHits; Attempts+=C.TargetAttempts;
+        DamageHP+=C.DamageHP; EatenHP+=C.EatenHP;
+        if(I==static_cast<int32>(ZMBal02::Source::Barrage) || I==static_cast<int32>(ZMBal02::Source::InkShot))
+        { PrimaryCasts+=C.CastEvents; PrimaryProjectiles+=C.Projectiles; PrimaryLanded+=C.LandedProjectiles; }
+        if(C.CastEvents||C.Projectiles||C.TargetAttempts||C.Eats)
+        UE_LOG(LogTemp,Display,TEXT("BAL02 channel variant=%d seed=%d room=%d serial=%u outcome=%s source=%d casts=%d emitted_projectiles=%d landed_projectiles=%d target_attempts=%d positive_hits=%d damage_hp=%.3f damage_kills=%d eats=%d eaten_hp=%.3f max_eat_fraction=%.4f"),
+            bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,Outcome,I,C.CastEvents,C.Projectiles,C.LandedProjectiles,C.TargetAttempts,C.PositiveHits,C.DamageHP,C.DamageKills,C.Eats,C.EatenHP,C.MaxEatFraction);
+    }
+    UE_LOG(LogTemp,Display,TEXT("BAL02 summary variant=%d seed=%d room=%d serial=%u outcome=%s elapsed_game_s=%.3f pool=%d actors=%d bosses=%d spawn_hp=%.3f boss_hp=%.3f primary_casts=%d primary_projectiles=%d primary_landed=%d target_attempts=%d positive_hits=%d damage_hp=%.3f damage_kills=%d eats=%d eaten_hp=%.3f run_kill_delta=%d alive=%d pending=%d"),
+        bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,Outcome,GetWorld()->GetTimeSeconds()-Bal02StartTime,
+        R.PoolSpawned,R.ActorSpawned,R.BossSpawned,R.SpawnHP,R.BossHP,PrimaryCasts,PrimaryProjectiles,PrimaryLanded,Attempts,Hits,DamageHP,DamageKills,Eats,EatenHP,RunKills-Bal02StartKills,GetAliveEnemyCount(),PendingWaveBatches.Num());
+    UE_LOG(LogTemp,Display,TEXT("BAL02 sustain variant=%d seed=%d room=%d serial=%u outcome=%s player_hits=%d hp_lost=%.3f shield_lost=%.3f heal_hp=%.3f shield_gain=%.3f hp=%.3f shield=%.3f tick_s=%.3f frenzy_s=%.3f hunt_s=%.3f aura_batches=%d aura_max_batch=%d aura_min_gap_s=%.3f"),
+        bBal01V01,Bal01Seed,CurrentRoom,RoomSerial,Outcome,R.PlayerHits,R.PlayerHPLost,R.ShieldLost,R.HealHP,R.ShieldGained,
+        P?P->GetCurrentHealth():0.f,P?P->GetCurrentShield():0.f,R.TickSeconds,R.DevourFrenzySeconds,R.HuntFrenzySeconds,R.AuraBatches,R.AuraMaxBatch,R.MinAuraGap);
+}

@@ -208,6 +208,8 @@ void AZMPlayerCharacter::HealPlayer(float Amount)
     const float Missing = FMath::Max(0.f, MaxHp - CurrentHealth);
     const float AppliedHeal = FMath::Min(Amount, Missing);
     CurrentHealth = FMath::Clamp(CurrentHealth + AppliedHeal, 0.f, MaxHp);
+    if (CombatSystem && CombatSystem->IsBal02ObservationEnabled() && GetWorld())
+        if (auto* GM=GetWorld()->GetAuthGameMode<AZMRogueGameMode>()) GM->Bal02Heal(AppliedHeal);
 
     // V0.20.1 Overheal Gel Capacitor: converts overflow healing into Gel Shield.
     const float Overflow = Amount - AppliedHeal;
@@ -221,7 +223,10 @@ void AZMPlayerCharacter::HealPlayer(float Amount)
 void AZMPlayerCharacter::AddShield(float Amount)
 {
     if (bIsDead || Amount <= 0.f) return;
+    const float ShieldBefore = CurrentShield;
     CurrentShield = FMath::Clamp(CurrentShield + Amount, 0.f, GetMaxShield());
+    if (CombatSystem && CombatSystem->IsBal02ObservationEnabled() && GetWorld())
+        if (auto* GM=GetWorld()->GetAuthGameMode<AZMRogueGameMode>()) GM->Bal02Shield(FMath::Max(0.f,CurrentShield-ShieldBefore));
 }
 
 void AZMPlayerCharacter::SyncHealthBounds()
@@ -244,7 +249,10 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
         Remaining -= Absorbed;
     }
 
+    const float HealthBefore = CurrentHealth;
     CurrentHealth = FMath::Max(0.f, CurrentHealth - Remaining);
+    if (CombatSystem && CombatSystem->IsBal02ObservationEnabled() && GetWorld())
+        if (auto* GM=GetWorld()->GetAuthGameMode<AZMRogueGameMode>()) GM->Bal02PlayerTaken(HealthBefore-CurrentHealth,Absorbed);
     const float ExtraInvuln = CombatSystem ? FMath::Max(0.f, CombatSystem->BuildStats.InvulnBonusSeconds) : 0.f;
     PostHitInvulnRemaining = FMath::Max(0.f, PostHitInvulnSeconds + ExtraInvuln);
     if (!KnockbackImpulse.IsNearlyZero())
