@@ -1890,9 +1890,9 @@ void AZMRogueGameMode::BuildShopOffers()
             O.Title = FString::Printf(TEXT("共鸣升星：%s"), Def ? *Def->Name : TEXT("词条"));
             if (Def && bBal)
             {
-                int32 Layers=0;
-                for (const auto& Own: OwnedUpgrades) if (Own.Id==PickId) { Layers=Own.Stacks; break; }
-                O.Description=FString::Printf(TEXT("直接叠加 +1 层（%s）"),*FZMRogueUpgradeCatalog::DescribeForBal01(*Def,Layers).ShortDesc);
+                int32 OwnedLayers = 0;
+                for (const auto& Own : OwnedUpgrades) if (Own.Id == PickId) { OwnedLayers = Own.Stacks; break; }
+                O.Description = FString::Printf(TEXT("直接叠加 +1 层（%s）"), *FZMRogueUpgradeCatalog::DescribeForBal01(*Def, OwnedLayers).ShortDesc);
             }
             else O.Description = Def ? FString::Printf(TEXT("直接叠加 +1 层（%s）"), *Def->ShortDesc) : TEXT("提升已持有词条 +1 层");
             O.Tag = TEXT("词条升星");
