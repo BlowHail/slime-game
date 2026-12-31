@@ -12,6 +12,7 @@ class AZMRogueEnemy;
 class AZMRogueEnemyProjectile;
 class AZMRogueHazard;
 class AZMRoguePickup;
+class AZMRogueRoom;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UStaticMesh;
@@ -189,6 +190,12 @@ public:
     void NotifyEnemyDied(AZMRogueEnemy* Enemy, bool bDevoured);
     void AddGold(int32 Amount, const FVector& PopupPos, bool bShowPopup = true);
     void PushFloatingText(const FVector& WorldPos, const FString& Text, const FLinearColor& Color, float Scale = 1.0f);
+
+    bool IsWalkingToExit() const
+    {
+        return RunState == EZMRogueRunState::RoomExitReady || RunState == EZMRogueRunState::RoomTransition;
+    }
+    AZMRogueRoom* ActiveRoom() const;
 
     // --- Queries ---
     UFUNCTION(BlueprintPure, Category="Rogue|State")
@@ -388,6 +395,16 @@ private:
     TArray<FTransform> CrowdPoses, CrowdPrevious;
     TArray<float> CrowdData;
     bool bSubmittedWpo = false;
+
+    // The logical room number survives cycling through the physical cells.
+    UPROPERTY(Transient) TArray<TObjectPtr<AZMRogueRoom>> Rooms;
+    uint32 RoomSerial = 0;
+    int32 LockedOption = INDEX_NONE;
+    void BindRoom(AZMRogueRoom& Room);
+    void PrepareExits();
+    void CheckDoorEntry();
+    bool EnterPendingRoom(EZMRogueRoomKind Kind);
+    AZMRogueRoom* Destination() const;
 
     void EnsureCrowdVisuals();
     void ClearCrowdVisuals();

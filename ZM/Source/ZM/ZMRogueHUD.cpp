@@ -13,6 +13,7 @@
 #include "ZMPlayerController.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueRoom.h"
 #include "ZMRogueHazard.h"
 #include "SZMRogueOverlay.h"
 
@@ -358,6 +359,33 @@ void AZMRogueHUD::DrawHUD()
         DrawGroundLine(P1, P2, BorderCol, 2.f);
         DrawGroundLine(P2, P3, BorderCol, 2.f);
         DrawGroundLine(P3, P0, BorderCol, 2.f);
+    }
+    if (auto* Room = GM->ActiveRoom())
+    {
+        const auto& Options = GM->GetCurrentRouteOptions();
+        const bool bReady = GM->GetRunState() == EZMRogueRunState::RoomExitReady;
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            const bool bOpen = bReady && Options.IsValidIndex(Side);
+            const auto P = Project(Room->DoorLocation(Side) + FVector(0,0,45));
+            const FLinearColor Tint = !bOpen ? FLinearColor(1,.38f,.3f) :
+                (Side ? FLinearColor(1,.78f,.26f) : FLinearColor(.25f,1,.8f));
+            if (P.Z > 0 && P.Y > 112 && P.Y < Canvas->SizeY && P.X > 0 && P.X < Canvas->SizeX)
+            {
+                DrawGroundCircle(Room->DoorLocation(Side) - FVector(0,0,99), 91.f, Tint, 3.f);
+                DrawProjectedText(FVector2D(P.X,P.Y), bOpen ? TEXT("进入") : TEXT("锁定"), Tint, 14, true);
+            }
+            if (!bOpen) continue;
+            const float X = Canvas->SizeX * (Side ? .63f : .37f);
+            const float Width = Canvas->SizeX * .245f;
+            const float Font = FMath::Clamp(Canvas->SizeX / 80.f, 11.f, 18.f);
+            const float Height = Font * 4.6f;
+            DrawRect(FLinearColor(.012f,.024f,.048f,.9f), X-Width/2, 14, Width, Height);
+            DrawRect(Tint, X-Width/2, 14, Width, 3);
+            const FString Label = FString(Side ? TEXT("右门  ") : TEXT("左门  ")) + Options[Side].Title;
+            DrawProjectedText({X, 14+Height*.37f}, Label, Tint, Font, true);
+            DrawProjectedText({X, 14+Height*.74f}, Options[Side].RewardTag, FLinearColor::White, Font-1, true);
+        }
     }
     DrawHazards(GM);
     DrawWorldEnemyOverlays(GM, Player);

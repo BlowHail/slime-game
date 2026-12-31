@@ -456,7 +456,7 @@ void USlimeCombatVfxComponent::ShowTurfImpact(const FVector& RelativePosition, c
 }
 
 bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm,
-    float FloorZ, int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive)
+    float FloorZ, int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive, bool bRebindEmpty)
 {
     EnsureComponents();
     const auto Fail = [this]()
@@ -473,7 +473,7 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
         return Fail();
     }
 
-    if (!bAnyActive)
+    if (!bAnyActive && !bRebindEmpty)
     {
         ResetTurfPulses();
         HideTurfOverlay();
@@ -538,8 +538,8 @@ bool USlimeCombatVfxComponent::UpdateTurfInkTexture(const FVector& GridOrigin, f
     // Engine BasicShapes/Plane is 100x100 cm with UV.x along +X and UV.y along +Y.
     TurfOverlayMesh->SetWorldLocationAndRotation(Center, FRotator::ZeroRotator);
     TurfOverlayMesh->SetWorldScale3D(FVector(WorldWidthCm / 100.f, WorldHeightCm / 100.f, 1.f));
-    if (!TurfOverlayMesh->IsVisible()) TurfOverlayMesh->SetVisibility(true);
-    bTurfOverlayActive = true;
+    if (TurfOverlayMesh->IsVisible() != bAnyActive) TurfOverlayMesh->SetVisibility(bAnyActive);
+    bTurfOverlayActive = bAnyActive;
     if (IsValid(TurfPatchISM) && TurfPatchISM->GetInstanceCount() > 0) TurfPatchISM->ClearInstances();
     return true;
 }
@@ -1016,6 +1016,24 @@ void USlimeCombatVfxComponent::UpdateFieldVisuals(const TArray<FSlimeVisualBlob>
         Transforms.Emplace(Rot, (T.Start + T.End) * 0.5, FVector(Width, Width, Len / 100.0));
     }
     SubmitInstances(ThreadISM, Transforms);
+}
+
+void USlimeCombatVfxComponent::ClearRoomEffects()
+{
+    ResetGelContacts();
+    ResetTurfPulses();
+    HideTurfOverlay();
+    Droplets.Reset();
+    Spikes.Reset();
+    SlashArcs.Reset();
+    ShockRings.Reset();
+    ArcBolts.Reset();
+    GelPrevious.Reset();
+    for (auto* Pool : {DropletISM.Get(), SpikeISM.Get(), SlashArcISM.Get(), ShockRingISM.Get(),
+        ArcBoltISM.Get(), GelISM.Get(), ThreadISM.Get(), BlobISM.Get(), AcidTrailISM.Get(), TurfPatchISM.Get()})
+    {
+        if (IsValid(Pool)) Pool->ClearInstances();
+    }
 }
 
 void USlimeCombatVfxComponent::ResetGelContacts()

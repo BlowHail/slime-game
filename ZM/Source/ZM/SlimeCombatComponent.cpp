@@ -1628,6 +1628,23 @@ int32 USlimeCombatComponent::TriggerViolentRecall()
     return RecalledCount;
 }
 
+void USlimeCombatComponent::RebindRoomTurf()
+{
+    // ClearAllFieldFluid empties the old mask but keeps its world transform.
+    ClearTurfGrid();
+    TurfGridOrigin = FVector::ZeroVector;
+    TurfFloorZ = 0.f;
+    bTurfGridInitialized = false;
+    EnsureTurfGridInitialized();
+    if (auto* Vfx = GetVfxComponent())
+    {
+        Vfx->ClearRoomEffects();
+        // Submit a zero mask at the new transform, but keep it hidden until ink lands.
+        bTurfTextureDirty = !Vfx->UpdateTurfInkTexture(TurfGridOrigin, TurfGridCols * TurfCellSizeCm,
+            TurfGridRows * TurfCellSizeCm, TurfFloorZ, TurfTexWidth, TurfTexHeight, TurfRenderBytes, false, true);
+    }
+}
+
 void USlimeCombatComponent::ClearAllFieldFluid()
 {
     if (USlimeCombatVfxComponent* Vfx = GetVfxComponent()) Vfx->ResetGelContacts();
@@ -2238,6 +2255,8 @@ void USlimeCombatComponent::SyncMassAndVisuals()
 void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(Dt, TickType, TickFunction);
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
+        return; // Includes passive attacks and automatic recall.
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
 
     if (CastCooldownRemaining > 0.f) CastCooldownRemaining = FMath::Max(0.f, CastCooldownRemaining - SafeDt);

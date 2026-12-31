@@ -80,6 +80,8 @@ private:
 #endif
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
+    TOptional<FVector> ExitWalkTarget;
+    void BeginExitWalk(const class AZMRogueGameMode& GM);
 
     FVector ResolveAimDirection(const class AZMPlayerCharacter* Slime) const;
 

@@ -78,7 +78,9 @@ enum class EZMRogueRunState : uint8
     Victory UMETA(DisplayName="15F Victory"),
     SummaryPaused UMETA(DisplayName="Manual Summary"),
     DeathDelay UMETA(DisplayName="Death Dissolve"),
-    Dead UMETA(DisplayName="Game Over")
+    Dead UMETA(DisplayName="Game Over"),
+    RoomExitReady UMETA(DisplayName="Walk to Exit"),
+    RoomTransition UMETA(DisplayName="Entering Room")
 };
 
 UENUM(BlueprintType)

@@ -71,6 +71,14 @@ void AZMRoguePickup::InitPickup(EZMRoguePickupKind InKind, float InValue, const 
     }
 }
 
+void AZMRoguePickup::MoveUncollectedCore(const FVector& Location)
+{
+    if (bCollected || Kind == EZMRoguePickupKind::Coin) return;
+    BaseZ = Location.Z;
+    HorizontalVelocity = FVector::ZeroVector;
+    SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
+}
+
 void AZMRoguePickup::MergeValue(float ExtraValue)
 {
     if (bCollected || ExtraValue <= 0.f) return;

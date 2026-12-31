@@ -33,6 +33,13 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     Super::PlayerTick(DeltaTime);
     // Enhanced Input has settled for this frame, and character movement hasn't run yet.
     AZMPlayerCharacter* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    auto* RogueGM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (Slime && ExitWalkTarget.IsSet() && RogueGM && RogueGM->GetRunState() == EZMRogueRunState::RoomExitReady)
+    {
+        const FVector Delta = ExitWalkTarget.GetValue() - Slime->GetActorLocation();
+        if (Delta.SizeSquared2D() < FMath::Square(24.0)) ExitWalkTarget.Reset();
+        else Slime->AddMovementInput(Delta.GetSafeNormal2D());
+    }
     if (Slime && Slime->IsPuddleSliding())
     {
         Slime->PreparePuddleMovement(DeltaTime);
@@ -43,12 +50,17 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     }
     if (!IsLocalPlayerController() || !Slime) return;
 
-    AZMRogueGameMode* RogueGM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
-
     // Roguelike modal & utility hotkeys (only active when AZMRogueGameMode is running).
     if (RogueGM)
     {
         const EZMRogueRunState State = RogueGM->GetRunState();
+        if (RogueGM->IsWalkingToExit())
+        {
+            bAttackHeldFromAction = bLungeHeldFromKey = false;
+            Slime->SetAttackHeld(false);
+            return; // Keep movement, suppress modal shortcuts and combat polling.
+        }
+        ExitWalkTarget.Reset();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         const bool bLabKey = IsInputKeyDown(EKeys::K) || WasInputKeyJustPressed(EKeys::K);
         if (bLabKey && !bLabToggleHeld) RogueGM->LabCommand(TEXT("Toggle"));
@@ -349,6 +361,7 @@ void AZMPlayerController::Move(const FInputActionValue& Value)
         const FVector2D Axes = Value.Get<FVector2D>();
         const FRotationMatrix Facing(FRotator(0.f, bFreeLook ? GetControlRotation().Yaw : OverheadYaw, 0.f));
         const FVector MoveVector = Facing.GetUnitAxis(EAxis::X)*Axes.Y + Facing.GetUnitAxis(EAxis::Y)*Axes.X;
+        if (!MoveVector.IsNearlyZero()) ExitWalkTarget.Reset();
         LastMoveInput = MoveVector;
         if (auto* Slime = Cast<AZMPlayerCharacter>(Controlled))
         {
@@ -403,6 +416,7 @@ void AZMPlayerController::EndJump()
 
 void AZMPlayerController::StartPuddle()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->SetPuddleHeld(true);
@@ -444,8 +458,27 @@ void AZMPlayerController::StopPuddle()
     }
 }
 
+void AZMPlayerController::BeginExitWalk(const AZMRogueGameMode& GM)
+{
+    // Only project the cursor to this floor. Clicking a label cannot submit a route.
+    if (GM.GetRunState() != EZMRogueRunState::RoomExitReady || bFreeLook) return;
+    int32 Width, Height;
+    GetViewportSize(Width, Height);
+    float X, Y;
+    if (!GetMousePosition(X, Y) || Y < 14.f + 4.6f * FMath::Clamp(Width / 80.f, 11.f, 18.f)) return;
+    FVector Origin, Ray;
+    if (!DeprojectScreenPositionToWorld(X, Y, Origin, Ray) || Ray.Z >= -KINDA_SMALL_NUMBER) return;
+    const FVector Target = Origin + Ray * ((GM.GetArenaFloorZ() - Origin.Z) / Ray.Z);
+    ExitWalkTarget = GM.ClampToArena(Target, 62.f);
+}
+
 void AZMPlayerController::StartAttack()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
+    {
+        BeginExitWalk(*GM);
+        return;
+    }
     bAttackHeldFromAction = true;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
@@ -465,6 +498,7 @@ void AZMPlayerController::StopAttack()
 
 void AZMPlayerController::StartLunge()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->BeginLungeCharge();
@@ -473,6 +507,7 @@ void AZMPlayerController::StartLunge()
 
 void AZMPlayerController::StopLunge()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->ReleaseLungeCharge(ResolveAimDirection(Slime));
@@ -481,6 +516,7 @@ void AZMPlayerController::StopLunge()
 
 void AZMPlayerController::StartRecall()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->RequestRecall();

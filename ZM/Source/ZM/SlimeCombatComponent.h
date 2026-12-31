@@ -180,6 +180,7 @@ public:
     /** Clears all field projectiles and blobs (e.g. level reset). */
     UFUNCTION(BlueprintCallable, Category="Slime|Combat")
     void ClearAllFieldFluid();
+    void RebindRoomTurf();
 
     /** Opt in only for arena runs. Direct volume rewards in other modes stay unchanged. */
     void BeginRogueGrowth() { bRogueGrowth = true; }
