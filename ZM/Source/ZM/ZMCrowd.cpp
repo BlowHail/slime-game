@@ -52,10 +52,8 @@ void FZMCrowd::Clear()
     Ghosts.Reset();
     Alive = Occupied = PeakCell = Recycled = LastQueries = QueryChecks = NeighborChecks = 0;
     MaxTravel = 0;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     VatSimClock = 0.;
     ++VatSubmissionEpoch; // invalidate old host history epoch on pool reset
-#endif
 }
 
 FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPScale, float BaseHP, bool bSwarmer, float RewardScale)
@@ -87,10 +85,8 @@ FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPSca
     Mob.Timer = GM.EnemyRandom(bSwarmer ? 1.1f : 0.6f, bSwarmer ? 2.4f : 1.5f);
     Mob.Heading = (GM.ArenaCenter - Mob.Pos).GetSafeNormal2D();
     Mob.AnimPhase = static_cast<float>(I % 37) * 0.43f;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (GM.IsMon01VatDriveTestActive())
         Mob.VatDrive.spawn(Mob.Serial, Mob.AnimPhase, Mob.Heading.X, Mob.Heading.Y, GM.bCrowdWpoEnabled, VatSimClock, GM.IsMon01VatDriveV3Active());
-#endif
     Mob.Think = (I % 12) / 144.f;
     Mob.Avoid = (I % 4) / 96.f;
     Active.Add(I);
@@ -202,13 +198,11 @@ void FZMCrowd::Retire(const FZMCombatTarget& Ref, FZMCrawler& Mob, bool bDevoure
         G.Age = 0.f;
         G.Duration = 0.26f;
         G.bSwarmer = Mob.bSwarmer;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         if (Mob.VatDrive.initialized)
         {
             const auto* VatGM = Ref.Arena();
             G.VatDrive.start(Mob.VatDrive, VatGM ? VatGM->bCrowdWpoEnabled : Mob.VatDrive.enabledLast);
         }
-#endif
         Ghosts.Add(G);
     }
 
@@ -266,10 +260,8 @@ float FZMCrowd::Damage(const FZMCombatTarget& Ref, const FSlimeDamageInfo& Info)
     Mob->Stun = FMath::Max(Mob->Stun, Info.StunSeconds);
     if (Info.StunSeconds > 0)
     {
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         if (Mob->Windup > 0.f && Mob->VatDrive.initialized)
             Mob->VatDrive.onWindupCancel(VatSimClock);
-#endif
         Mob->Windup = 0; // identical gameplay branch
     }
     if (Info.BurnDamagePerSecond > 0 && Info.BurnDurationSeconds > 0)
@@ -428,10 +420,8 @@ FVector FZMCrowd::Separation(const FVector& Pos, float Radius, int32 Ignore)
 void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ZM_CrowdStep);
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     const bool bVatTest = GM.IsMon01VatDriveTestActive();
     if (bVatTest && FMath::IsFinite(Dt) && Dt > 0.f) { VatSimClock += double(Dt); ++VatSubmissionEpoch; }
-#endif
     ReleaseDead();
     ++SeparationFrameSalt;
     NeighborChecks = 0;
@@ -442,9 +432,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
     for (int32 I = Ghosts.Num() - 1; I >= 0; --I)
     {
         Ghosts[I].Age += Dt;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         if (bVatTest) Ghosts[I].VatDrive.step(Ghosts[I].Age, GM.bCrowdWpoEnabled);
-#endif
         if (Ghosts[I].Age >= Ghosts[I].Duration)
         {
             Ghosts.RemoveAtSwap(I, 1, EAllowShrinking::No);
@@ -495,9 +483,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
         if (bFrozen)
         {
             M.Velocity = FVector::ZeroVector;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
             if (bVatTest) M.VatDrive.freeze();
-#endif
             continue;
         }
         const double D2 = FVector::DistSquared2D(Goal, M.Pos);
@@ -536,9 +522,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
             if (M.Windup <= 0)
             {
                 M.Charge = .24f; M.Timer = 1.7f;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
                 if (bVatTest) M.VatDrive.onChargeStart(VatSimClock);
-#endif
             }
         }
         else
@@ -549,10 +533,8 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
                 ++ActiveCharges;
                 M.Windup = .38f;
                 M.ChargeDir = (Goal - M.Pos).GetSafeNormal2D();
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
                 // Record real gameplay event at the assignment, don't invent from Clock.
                 if (bVatTest) M.VatDrive.onWindupStart(VatSimClock);
-#endif
             }
             else M.Velocity = FMath::VInterpTo(M.Velocity, M.Heading * (M.Speed * Slow * M.ApproachScale), Dt, 4.5f);
         }
@@ -564,7 +546,6 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
         if (M.HP <= 0) continue;
         const FVector To = GM.ClampToArena(M.Pos + (M.Velocity + M.Avoidance) * Dt, M.Radius + 16);
         M.Pos = NearObstacle(M.Pos, To) ? MoveOnFloor(GM, M.Pos, To, I) : To;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         if (bVatTest)
         {
             // Reuse this existing physical step; no actor Tick, no MID, no extra simulation pass.
@@ -578,7 +559,6 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
             Vat.windupRemaining = M.Windup; Vat.chargeRemaining = M.Charge; Vat.wpoEnabled = GM.bCrowdWpoEnabled;
             M.VatDrive.step(Vat, VatSimClock);
         }
-#endif
         if (bContact && FVector::DistSquared2D(Goal,M.Pos) < 66.*66.)
             Player->ApplySlimePlayerDamage(FMath::RoundToFloat(7.f * GM.GetEnemyDamageScale()), (Goal - M.Pos).GetSafeNormal2D() * 420.);
     }
