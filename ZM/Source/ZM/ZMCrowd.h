@@ -2,6 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "ZMCombatTarget.h"
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+#include "Mon01VATDriveTest.h"
+#include "Mon01VATVersioned.h"
+#endif
 
 struct FSlimeDamageInfo;
 
@@ -26,6 +30,10 @@ struct FZMCrawler
     float RewardScale = 1.f;
     int32 Coats = 0, SplitHits = 0;
     bool bSwarmer = false;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // Isolated VAT visual test; never used in combat calculations.
+    MON01VATVersioned::Drive VatDrive;
+#endif
 };
 
 struct FZMDeathGhost
@@ -35,6 +43,9 @@ struct FZMDeathGhost
     float Age = 0.f;
     float Duration = 0.26f;
     bool bSwarmer = false;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    MON01VATVersioned::GhostDrive VatDrive;
+#endif
 };
 
 class FZMCrowd
@@ -48,6 +59,9 @@ public:
     FZMCombatTarget Spawn(AZMRogueGameMode& GM, FVector Floor, float HPScale, float BaseHP = 85.f, bool bSwarmer = false, float RewardScale = 1.f);
     void Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen);
     void SyncVisuals(AZMRogueGameMode& GM, float TimeSec, bool bUseWpo);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    uint64 GetVatSubmissionEpoch() const { return VatSubmissionEpoch; }
+#endif
     int32 Num() const { return Alive; }
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     bool VerifyReuse(AZMRogueGameMode& GM);
@@ -88,6 +102,12 @@ private:
     uint32 SeparationFrameSalt = 0;
     uint64 Serial = 0;
     double MaxTravel = 0;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // Relative simulation time only for exact event stamps/diagnostics;
+    // actual timer remnants drive attack/ghost rows.
+    double VatSimClock = 0.;
+    uint64 VatSubmissionEpoch = 0; // monotonic across pool Clear, not render index
+#endif
     void Insert(int32 Index);
     void Rebuild();
     void Retire(const FZMCombatTarget& Target, FZMCrawler& Mob, bool bDevoured);

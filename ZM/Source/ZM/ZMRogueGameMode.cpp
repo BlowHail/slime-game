@@ -5,6 +5,10 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "StaticMeshResources.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Widgets/SViewport.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -62,6 +66,7 @@ void AZMRogueGameMode::BeginPlay()
 {
     Super::BeginPlay();
     Rng.Initialize(FMath::Rand());
+    InitializeMon01VatDrive11();
     TryBindPlayerAndStart();
 }
 
@@ -491,10 +496,118 @@ int32 AZMRogueGameMode::GetPendingWaveEnemyCount() const
     return Count;
 }
 
+// Stable, startup-only visual selector. The default and every unsupported
+// request keep the existing stride-7 crowd mesh/material. No gameplay, save,
+// room or asset-creation entry is changed.
+void AZMRogueGameMode::InitializeMon01VatDrive11()
+{
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    const TCHAR* Cmd=FCommandLine::Get();
+    const bool bRequestV2=FParse::Param(Cmd,TEXT("ZMMon01VATDrive11"));
+    const bool bRequestV3=FParse::Param(Cmd,TEXT("ZMMon01VATDrive11V3"));
+    if (!bRequestV2 && !bRequestV3) return;
+    if (bRequestV2 && bRequestV3)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: select exactly one version"));
+        return;
+    }
+    FString UserDir;
+    if (!GetWorld() || GetWorld()->WorldType!=EWorldType::Game
+        || UGameplayStatics::GetCurrentLevelName(this,true)!=TEXT("LVL_RogueRoomFlowTest")
+        || !FParse::Value(Cmd,TEXT("UserDir="),UserDir) || UserDir.IsEmpty())
+    {
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: standalone LVL_RogueRoomFlowTest and separate -UserDir required"));
+        return;
+    }
+
+    if (IsValid(CrowdVisualHost) || IsValid(CrowdISM) || Crowd.Num()>0 || Crowd.DeathGhostCount()>0)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: crowd already active before startup selection"));
+        return;
+    }
+
+    // Exact final home-tested packages. Dynamic loading is deliberate: no hard
+    // references/cook requirement or load-time work in the default WPO path.
+    auto* Mesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/ZM/Tests/VAT/MON01Drive/SM_V2.SM_V2"));
+    auto* Mat=LoadObject<UMaterialInterface>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/M_VAT11_V3_Bands.M_VAT11_V3_Bands") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/M_VAT11_Bands.M_VAT11_Bands"));
+    auto* Position=LoadObject<UTexture2D>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/T_V3_Position.T_V3_Position") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Position.T_V2_Position"));
+    auto* Normal=LoadObject<UTexture2D>(nullptr,bRequestV3 ? TEXT("/Game/ZM/Tests/VAT/MON01DriveV3/T_V3_Normal.T_V3_Normal") : TEXT("/Game/ZM/Tests/VAT/MON01Drive/T_V2_Normal.T_V2_Normal"));
+    const auto ValidTexture=[bRequestV3](UTexture2D* T)
+    {
+#if WITH_EDITOR
+        if (IsValid(T)) T->BlockOnAnyAsyncBuild();
+#endif
+        return IsValid(T) && T->GetSizeX()==1024 && T->GetSizeY()==(bRequestV3 ? 256 : 128)
+            && T->GetNumMips()==1 && T->GetPixelFormat()==PF_FloatRGBA && !T->SRGB
+            && T->Filter==TF_Nearest && T->AddressX==TA_Clamp && T->AddressY==TA_Clamp && T->NeverStream;
+    };
+    const auto* Data=IsValid(Mesh) ? Mesh->GetRenderData() : nullptr;
+    const bool bMeshValid=Data && Data->LODResources.Num()==1
+        && Data->LODResources[0].GetNumTriangles()==450
+        && Data->LODResources[0].GetNumVertices()==730
+        && Data->LODResources[0].VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()==2
+        && Mesh->GetStaticMaterials().Num()==1;
+    const bool bPositionValid=ValidTexture(Position), bNormalValid=ValidTexture(Normal);
+    if (!bMeshValid || !IsValid(Mat) || !bPositionValid || !bNormalValid)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: mesh=%d material=%d position=%d normal=%d"),
+            bMeshValid,IsValid(Mat),bPositionValid,bNormalValid);
+        return;
+    }
+
+    // Transient strong references, no editable default or live layout switch.
+    Mon01VatTestMesh=Mesh;
+    Mon01VatTestMaterial=Mat;
+    Mon01VatTestPosition=Position;
+    Mon01VatTestNormal=Normal;
+    bMon01VatDrive11Active=true;
+    bMon01VatDrive11V3Active=bRequestV3;
+    UE_LOG(LogTemp,Display,TEXT("MON01VAT11 selected stride=11 version=%d TEST_ONLY mesh=SM_V2 material=%s"), bRequestV3 ? 3 : 2, *Mat->GetName());
+#endif
+}
+
+bool AZMRogueGameMode::IsMon01VatDriveTestActive() const
+{
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    return bMon01VatDrive11Active;
+#else
+    return false;
+#endif
+}
+
+bool AZMRogueGameMode::IsMon01VatDriveV3Active() const
+{
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    return bMon01VatDrive11Active && bMon01VatDrive11V3Active;
+#else
+    return false;
+#endif
+}
+
 void AZMRogueGameMode::EnsureCrowdVisuals()
 {
-    if (IsValid(CrowdVisualHost) && IsValid(CrowdISM)) return;
-    if (!GetWorld() || !CrowdMesh || !CrowdMaterial) return;
+    if (IsValid(CrowdVisualHost) && IsValid(CrowdISM))
+    {
+        ensureMsgf(bSubmittedVatLayout == IsMon01VatDriveTestActive(), TEXT("MON01 VAT layout is immutable per host"));
+        return;
+    }
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // Defensive second check before creating any host. A lost resource cannot
+    // cause a stride-11 host with a stride-7 driver; never hot-swap a live host.
+    if (bMon01VatDrive11Active && (!IsValid(Mon01VatTestMesh.Get()) || !IsValid(Mon01VatTestMaterial.Get())
+        || !IsValid(Mon01VatTestPosition.Get()) || !IsValid(Mon01VatTestNormal.Get())))
+    {
+        bMon01VatDrive11Active=false;
+        bMon01VatDrive11V3Active=false;
+        Mon01VatTestMesh=nullptr; Mon01VatTestMaterial=nullptr;
+        Mon01VatTestPosition=nullptr; Mon01VatTestNormal=nullptr;
+        UE_LOG(LogTemp,Warning,TEXT("MON01VAT11 fallback stride=7: assets no longer valid before host creation"));
+    }
+#endif
+    const bool bVatTest = IsMon01VatDriveTestActive();
+    UStaticMesh* SelectedMesh = bVatTest ? Mon01VatTestMesh.Get() : CrowdMesh.Get();
+    UMaterialInterface* SelectedMaterial = bVatTest ? Mon01VatTestMaterial.Get() : CrowdMaterial.Get();
+    if (!GetWorld() || !SelectedMesh || !SelectedMaterial) return;
     FActorSpawnParameters Params;
     Params.ObjectFlags |= RF_Transient;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -504,9 +617,13 @@ void AZMRogueGameMode::EnsureCrowdVisuals()
     CrowdISM = NewObject<UInstancedStaticMeshComponent>(CrowdVisualHost, TEXT("CrowdISM"));
     CrowdVisualHost->SetRootComponent(CrowdISM);
     CrowdISM->SetMobility(EComponentMobility::Movable);
-    CrowdISM->SetStaticMesh(CrowdMesh);
-    CrowdISM->SetMaterial(0, CrowdMaterial);
-    CrowdISM->SetNumCustomDataFloats(CrowdStride);
+    CrowdISM->SetStaticMesh(SelectedMesh);
+    CrowdISM->SetMaterial(0, SelectedMaterial);
+    bSubmittedVatLayout = bVatTest;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    VatHistoryCut.clear();
+#endif
+    CrowdISM->SetNumCustomDataFloats(bSubmittedVatLayout ? 11 : CrowdStride);
     CrowdISM->SetHasPerInstancePrevTransforms(true);
     CrowdISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     CrowdISM->SetGenerateOverlapEvents(false);
@@ -519,6 +636,11 @@ void AZMRogueGameMode::EnsureCrowdVisuals()
     bSubmittedWpo = bCrowdWpoEnabled;
     CrowdISM->SetEvaluateWorldPositionOffset(bSubmittedWpo);
     CrowdISM->RegisterComponent();
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    if (FParse::Param(FCommandLine::Get(),TEXT("ZMMon01VATDrive11")) || FParse::Param(FCommandLine::Get(),TEXT("ZMMon01VATDrive11V3")))
+        UE_LOG(LogTemp,Display,TEXT("MON01VAT11 host stride=%d mesh=%s material=%s"),
+            bSubmittedVatLayout ? 11 : CrowdStride,*SelectedMesh->GetName(),*SelectedMaterial->GetName());
+#endif
 }
 
 void AZMRogueGameMode::ClearCrowdVisuals()
@@ -550,7 +672,10 @@ void AZMRogueGameMode::SubmitCrowdVisuals(const TArray<FZMCrawler>& Slots, const
     }
     EnsureCrowdVisuals();
     if (!IsValid(CrowdISM)) return;
-    if (bSubmittedWpo != bUseWpo)
+    const bool bVatTest = bSubmittedVatLayout;
+    const int32 VisualStride = bVatTest ? 11 : CrowdStride;
+    const bool bWpoChanged = bSubmittedWpo != bUseWpo;
+    if (bWpoChanged)
     {
         bSubmittedWpo = bUseWpo;
         CrowdISM->SetEvaluateWorldPositionOffset(bUseWpo);
@@ -560,7 +685,13 @@ void AZMRogueGameMode::SubmitCrowdVisuals(const TArray<FZMCrawler>& Slots, const
     // Transform and custom data always use the same index, never the pool slot.
     CrowdPoses.Reset(Num);
     CrowdPrevious.Reset(Num);
-    CrowdData.Reset(Num * CrowdStride);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    // A second Sync in the same physics epoch must not overwrite suppression
+    // from the first WPO switch. Paused/no-Tick repeats retain the latch.
+    if (bVatTest && bWpoChanged) VatHistoryCut.mark(Crowd.GetVatSubmissionEpoch());
+    const bool bVatHistoryReset = bVatTest && VatHistoryCut.cut(Crowd.GetVatSubmissionEpoch());
+#endif
+    CrowdData.Reset(Num * VisualStride);
     auto Add = [&](FVector Pos, FVector Prev, const FVector& Forward, bool bSmall, float Phase, float Motion, float Flash, float DeadAt)
     {
         if (bSmall) { Pos.Z -= 7.; Prev.Z -= 7.; }
@@ -584,12 +715,60 @@ void AZMRogueGameMode::SubmitCrowdVisuals(const TArray<FZMCrawler>& Slots, const
         const auto& M = Slots[I];
         if (M.HP <= 0) continue;
         const float State = M.Charge > 0 ? 3.f : M.Windup > 0 ? 2.f : 1.f;
-        Add(M.Pos, M.Previous, State > 1 ? M.ChargeDir : M.Heading, M.bSwarmer, M.AnimPhase, State, M.Flash / .14f, 0.f);
+        FVector Forward = State > 1 ? M.ChargeDir : M.Heading;
+        FVector Previous = M.Previous;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (bVatTest && M.VatDrive.initialized)
+        {
+            // Same intended source facing, but zero heading preserves last valid orientation.
+            Forward = FVector(FMath::Cos(M.VatDrive.yaw), FMath::Sin(M.VatDrive.yaw), 0.);
+            if (M.VatDrive.suppressMotionVector || bVatHistoryReset) Previous = M.Pos;
+        }
+#endif
+        Add(M.Pos, Previous, Forward, M.bSwarmer, M.AnimPhase, State, M.Flash / .14f, 0.f);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (bVatTest)
+        {
+            // Indices [0..6] above unmodified, append only in a stride11 test host.
+            const auto P = M.VatDrive.packet(bUseWpo);
+            const bool bSuppressPrevious = bVatHistoryReset || M.VatDrive.suppressMotionVector;
+            CrowdData.Add(P.row);
+            CrowdData.Add(P.weight);
+            CrowdData.Add(bSuppressPrevious ? P.row : P.previousRow);
+            CrowdData.Add(bSuppressPrevious ? P.weight : P.previousWeight);
+            if (M.VatDrive.initialized)
+                CrowdPrevious.Last().SetRotation(FQuat(FVector::UpVector, bSuppressPrevious ? M.VatDrive.yaw : M.VatDrive.previousYaw));
+        }
+#endif
     }
     for (const auto& Ghost : Ghosts)
-        Add(Ghost.Pos, Ghost.Pos, Ghost.Heading, Ghost.bSwarmer, 0.f, 0.f, 0.f, FMath::Max(.0001f, TimeSec - Ghost.Age));
+    {
+        FVector Forward = Ghost.Heading;
+        FVector Previous = Ghost.Pos;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (bVatTest && Ghost.VatDrive.init)
+        {
+            Forward = FVector(FMath::Cos(Ghost.VatDrive.yaw), FMath::Sin(Ghost.VatDrive.yaw), 0.);
+            // New ghost Age0 / first positive-Age explicitly suppress velocity; Previous remains Ghost.Pos.
+        }
+#endif
+        Add(Ghost.Pos, Previous, Forward, Ghost.bSwarmer, 0.f, 0.f, 0.f, FMath::Max(.0001f, TimeSec - Ghost.Age));
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (bVatTest)
+        {
+            const auto P = Ghost.VatDrive.packet(bUseWpo);
+            const bool bSuppressPrevious = bVatHistoryReset || Ghost.VatDrive.suppressMotionVector;
+            CrowdData.Add(P.row);
+            CrowdData.Add(P.weight);
+            CrowdData.Add(bSuppressPrevious ? P.row : P.previousRow);
+            CrowdData.Add(bSuppressPrevious ? P.weight : P.previousWeight);
+            if (Ghost.VatDrive.init)
+                CrowdPrevious.Last().SetRotation(FQuat(FVector::UpVector, bSuppressPrevious ? Ghost.VatDrive.yaw : Ghost.VatDrive.previousYaw));
+        }
+#endif
+    }
 
-    check(CrowdPoses.Num() == Num && CrowdData.Num() == Num * CrowdStride);
+    check(CrowdPoses.Num() == Num && CrowdData.Num() == Num * VisualStride);
     const int32 Old = CrowdISM->GetInstanceCount();
     if (Old < Num)
     {
