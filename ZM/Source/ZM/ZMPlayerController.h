@@ -4,9 +4,11 @@
 #include "GameFramework/PlayerController.h"
 #include "ZMPlayerController.generated.h"
 
+class AZMRogueGameMode;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
+enum class EZMRogueRunState : uint8;
 
 /** Owns the local player's Enhanced Input context across pawn changes. */
 UCLASS()
@@ -19,6 +21,8 @@ protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void PlayerTick(float DeltaTime) override;
+    virtual void PreProcessInput(float DeltaTime, bool bGamePaused) override;
+    virtual void PostProcessInput(float DeltaTime, bool bGamePaused) override;
 
     UPROPERTY(EditDefaultsOnly, Category="Input")
     TObjectPtr<UInputMappingContext> PlayerMapping;
@@ -81,6 +85,8 @@ private:
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
     TOptional<FVector> ExitWalkTarget;
+    TOptional<EZMRogueRunState> RogueModalStateAtInputStart;
+    TWeakObjectPtr<AZMRogueGameMode> RogueModalGMAtInputStart;
     void BeginExitWalk(const class AZMRogueGameMode& GM);
 
     FVector ResolveAimDirection(const class AZMPlayerCharacter* Slime) const;

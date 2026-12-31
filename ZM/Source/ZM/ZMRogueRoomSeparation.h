@@ -17,6 +17,64 @@ namespace ZMRoomSeparation
         double SizeSquared() const { return Dot(*this); }
     };
 
+    // Distance between two upright capsule axis segments. Rounded caps can
+    // still intersect after the player's feet rise above the damage threshold.
+    // Return the XY clearance required at this pair of actual center heights;
+    // a true vertical separation requires no horizontal correction.
+    inline double HorizontalCapsuleClearance(double RadiusA, double HalfA,
+        double RadiusB, double HalfB, double CenterDeltaZ, double Pullback)
+    {
+        const double AxisGap = std::max(0.0, std::abs(CenterDeltaZ) -
+            std::max(0.0, HalfA - RadiusA) - std::max(0.0, HalfB - RadiusB));
+        const double Radius = RadiusA + RadiusB + Pullback;
+        return std::sqrt(std::max(0.0, Radius * Radius - AxisGap * AxisGap));
+    }
+
+    // Exact closest distance between two upright capsule axis segments while
+    // one capsule moves along a straight 3D segment. The vertical gap is
+    // piecewise linear, so each interval is a quadratic with a closed-form
+    // minimum. This catches crossing with both endpoints outside the pawn.
+    inline double MinimumCapsuleAxisDistanceSquared(FPoint From, FPoint To,
+        double FromZ, double ToZ, double AxisSum)
+    {
+        const FPoint Delta = To - From;
+        const double DZ = ToZ - FromZ;
+        std::array<double, 4> Cuts{0.0, 1.0, 1.0, 1.0};
+        int Count = 2;
+        if (std::abs(DZ) > 1.e-12)
+            for (double Height : {-AxisSum, AxisSum})
+            {
+                const double T = (Height - FromZ) / DZ;
+                if (T > 0.0 && T < 1.0) Cuts[Count++] = T;
+            }
+        for (int I = 1; I < Count; ++I)
+            for (int J = I; J > 0 && Cuts[J] < Cuts[J - 1]; --J)
+                std::swap(Cuts[J], Cuts[J - 1]);
+        const double StartGap = std::max(0.0, std::abs(FromZ) - AxisSum);
+        double Best = From.SizeSquared() + StartGap * StartGap;
+        for (int I = 0; I + 1 < Count; ++I)
+        {
+            const double Low = Cuts[I], High = Cuts[I + 1], MidZ = FromZ + DZ * (Low + High) * 0.5;
+            double A = 0.0, B = 0.0;
+            if (MidZ > AxisSum) { A = FromZ - AxisSum; B = DZ; }
+            else if (MidZ < -AxisSum) { A = -FromZ - AxisSum; B = -DZ; }
+            const double Q = Delta.SizeSquared() + B * B;
+            const double T = Q > 1.e-12 ? std::clamp(-(From.Dot(Delta) + A * B) / Q, Low, High) : Low;
+            const double V = A + B * T;
+            Best = std::min(Best, (From + Delta * T).SizeSquared() + V * V);
+        }
+        return Best;
+    }
+
+    // The physics body's entire collision AABB is below the floor; at most
+    // 0.1cm of numerical support contact is possible at the capsule bottom.
+    inline bool IsFloorContactBounds(double BodyTopZ, double LowestFootZ, double FloorZ)
+    {
+        constexpr double Tolerance = 0.05;
+        return std::isfinite(BodyTopZ) && std::isfinite(LowestFootZ) && std::isfinite(FloorZ) &&
+            LowestFootZ >= FloorZ - Tolerance && BodyTopZ <= FloorZ + Tolerance;
+    }
+
     // Existing pawn penetration may only improve monotonically. If the start
     // is separated, the whole straight path must remain outside the circle.
     inline bool IsPawnPathSafe(FPoint Start, FPoint End, FPoint Pawn, double Required)
@@ -30,6 +88,42 @@ namespace ZMRoomSeparation
         if (D2 <= Tolerance) return true;
         const double T = std::clamp(-From.Dot(Delta) / D2, 0.0, 1.0);
         return (From + Delta * T).SizeSquared() >= R2 - Tolerance;
+    }
+
+    // Stop a naturally advancing enemy at the first contact on its original
+    // straight segment. No extra displacement, unlike a radial projection of
+    // the desired position. A pre-existing penetration is handled separately.
+    inline bool ClipAdvancingPath(FPoint Start, FPoint Desired, FPoint Pawn, double Required, FPoint& Out)
+    {
+        constexpr double Tolerance = 1.e-6;
+        const FPoint From = Start - Pawn, Delta = Desired - Start;
+        const double R2 = Required * Required, A = Delta.SizeSquared();
+        const double C = From.SizeSquared() - R2, B = From.Dot(Delta);
+        if (C < -Tolerance || A <= Tolerance || B >= 0.0) return false;
+        const double ClosestT = std::clamp(-B / A, 0.0, 1.0);
+        if ((From + Delta * ClosestT).SizeSquared() >= R2 - Tolerance) return false;
+        const double Discriminant = B * B - A * std::max(0.0, C);
+        if (Discriminant < -Tolerance) return false;
+        const double Denom = -B + std::sqrt(std::max(0.0, Discriminant));
+        if (Denom <= Tolerance) return false;
+        // Stable near tangency (avoid subtracting nearly equal large roots).
+        const double T = std::clamp(std::max(0.0, C) / Denom, 0.0, 1.0);
+        Out = Start + Delta * T;
+        return (Out - Pawn).SizeSquared() >= R2 - Tolerance;
+    }
+
+    // A *new* correction must not tunnel through a neighbouring blocking
+    // capsule. Preserve already-existing soft overlaps only if they do not
+    // deepen. The supplied clearance includes the largest possible vertical
+    // overlap over the path; reject a worsening vertical adjustment too.
+    inline bool IsNovelNeighbourPathSafe(FPoint Start, FPoint End, FPoint Neighbour,
+        double StartClearance, double MaxClearance)
+    {
+        constexpr double Tolerance = 1.e-6;
+        const double D2 = (Start - Neighbour).SizeSquared();
+        if (MaxClearance > StartClearance + Tolerance && D2 < MaxClearance * MaxClearance)
+            return false;
+        return IsPawnPathSafe(Start, End, Neighbour, MaxClearance);
     }
 
     enum class EResult { Separated, Improved, Held };
@@ -53,10 +147,10 @@ namespace ZMRoomSeparation
         const double Length = std::sqrt(Away.SizeSquared());
         Away = Length > 0.001 ? Away * (1.0 / Length) : FPoint{1.0, 0.0};
 
-        struct FCandidate { FPoint Position; double Cost; };
-        std::array<FCandidate, 2 * (Directions + 1) + 2> Candidates{};
+        struct FCandidate { FPoint Position; double Cost; int Priority; };
+        std::array<FCandidate, 2 * (Directions + 1) + 3> Candidates{};
         int Count = 0;
-        auto Add = [&](FPoint Position, bool bFull)
+        auto Add = [&](FPoint Position, bool bFull, int Priority = 2)
         {
             Position = Clamp(Position);
             const double NewDist2 = (Position - Pawn).SizeSquared();
@@ -67,7 +161,7 @@ namespace ZMRoomSeparation
             if (!IsPawnPathSafe(Start, Position, Pawn, Required)) return;
             for (int I = 0; I < Count; ++I)
                 if ((Candidates[I].Position - Position).SizeSquared() <= Tolerance) return;
-            Candidates[Count++] = {Position, bFull ? (Desired - Position).SizeSquared() : -NewDist2};
+            Candidates[Count++] = {Position, bFull ? (Desired - Position).SizeSquared() : -NewDist2, Priority};
         };
         auto AddRing = [&](FPoint Center, double Radius, bool bFull)
         {
@@ -81,7 +175,9 @@ namespace ZMRoomSeparation
         auto Try = [&](EResult Result, int Limit, FResult& Out)
         {
             std::stable_sort(Candidates.begin(), Candidates.begin() + Count,
-                [](const FCandidate& A, const FCandidate& B) { return A.Cost < B.Cost; });
+                [](const FCandidate& A, const FCandidate& B) {
+                    return A.Priority == B.Priority ? A.Cost < B.Cost : A.Priority < B.Priority;
+                });
             for (int I = 0; I < std::min(Count, Limit); ++I)
             {
                 if (Clear(Candidates[I].Position, Result == EResult::Separated))
@@ -93,7 +189,16 @@ namespace ZMRoomSeparation
             return false;
         };
 
-        Add(Desired, true); // preserve natural movement if it already separates safely
+        Add(Desired, true, 0); // preserve natural movement if it already separates safely
+        FPoint Clipped;
+        if (ClipAdvancingPath(Start, Desired, Pawn, Required, Clipped))
+            Add(Clipped, true, 1); // common centre-arena contact: one bounded candidate
+        else if (StartDist2 < Required2 - Tolerance)
+        {
+            const FPoint From = Start - Pawn;
+            const double StartDist = std::sqrt(StartDist2);
+            Add(Pawn + (StartDist > 0.001 ? From * (1.0 / StartDist) : Away) * Required, true, 1);
+        }
         AddRing(Pawn, Required, true);
         AddRing(Pawn, Required * 1.25, true);
         Add(Start, true); // avoid introducing pawn overlap if previously apart

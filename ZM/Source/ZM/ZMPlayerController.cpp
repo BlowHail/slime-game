@@ -2,6 +2,7 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
 #include "ZMRogueEnemy.h"
+#include "ZMRogueModalHotkeys.h"
 #include "SlimeCombatComponent.h"
 #include "Engine/World.h"
 
@@ -15,6 +16,8 @@
 #include "InputMappingContext.h"
 #include "Kismet/GameplayStatics.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogZMRogueModalInput, Log, All);
+
 void AZMPlayerController::BeginPlay()
 {
     Super::BeginPlay();
@@ -25,6 +28,85 @@ void AZMPlayerController::BeginPlay()
     if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
     {
         if (ensure(PlayerMapping)) Input->AddMappingContext(PlayerMapping, 0);
+    }
+}
+
+void AZMPlayerController::PreProcessInput(float DeltaTime, bool bGamePaused)
+{
+    Super::PreProcessInput(DeltaTime, bGamePaused);
+    RogueModalStateAtInputStart.Reset();
+    RogueModalGMAtInputStart.Reset();
+    if (!IsLocalPlayerController() || !Cast<AZMPlayerCharacter>(GetPawn())) return;
+    if (auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+        GM && GM->IsInputBlockedByModal())
+    {
+        RogueModalStateAtInputStart = GM->GetRunState();
+        RogueModalGMAtInputStart = GM;
+    }
+}
+
+void AZMPlayerController::PostProcessInput(float DeltaTime, bool bGamePaused)
+{
+    Super::PostProcessInput(DeltaTime, bGamePaused);
+    // UE's pause tick calls TickPlayerInput, but not PlayerTick. Its
+    // PostProcessInput hook sees the actual per-frame IE_Pressed events
+    // before the input stack finishes, including Enhanced Input games.
+    if (!RogueModalStateAtInputStart.IsSet()) return;
+    auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    auto* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    if (!IsLocalPlayerController() || !GM || !Slime || RogueModalGMAtInputStart.Get() != GM) return;
+
+    // Don't carry pre-modal attack/charge state or a previous auto-walk
+    // target into the resumed frame (especially a newly opened physical door).
+    ExitWalkTarget.Reset();
+    bAttackHeldFromAction = bLungeHeldFromKey = false;
+    Slime->SetAttackHeld(false);
+    Slime->SetPuddleHeld(false);
+    Slime->SetGlideHeld(false);
+    Slime->CancelLungeCharge();
+    // An Enhanced Input delegate (e.g. PauseAction) may already have handled
+    // this key. Never reinterpret the same press in a newly opened modal.
+    if (GM->GetRunState() != RogueModalStateAtInputStart.GetValue()) return;
+
+    using namespace ZMRogueModalHotkeys;
+    EMode Mode = EMode::None;
+    switch (GM->GetRunState())
+    {
+    case EZMRogueRunState::OpeningDraft: Mode = EMode::OpeningDraft; break;
+    case EZMRogueRunState::Drafting: Mode = EMode::Draft; break;
+    case EZMRogueRunState::RouteChoice: Mode = EMode::Route; break;
+    case EZMRogueRunState::Shop: Mode = EMode::Shop; break;
+    case EZMRogueRunState::Victory: Mode = EMode::Victory; break;
+    case EZMRogueRunState::SummaryPaused: Mode = EMode::Summary; break;
+    case EZMRogueRunState::Dead: Mode = EMode::Dead; break;
+    default: return;
+    }
+    FPressed Keys;
+    Keys.Choice[0] = WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne);
+    Keys.Choice[1] = WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo);
+    Keys.Choice[2] = WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree);
+    Keys.Choice[3] = WasInputKeyJustPressed(EKeys::Four) || WasInputKeyJustPressed(EKeys::NumPadFour);
+    Keys.R = WasInputKeyJustPressed(EKeys::R);
+    Keys.Enter = WasInputKeyJustPressed(EKeys::Enter);
+    Keys.Space = WasInputKeyJustPressed(EKeys::SpaceBar);
+    Keys.Escape = WasInputKeyJustPressed(EKeys::Escape);
+    Keys.Tab = WasInputKeyJustPressed(EKeys::Tab);
+    const FCommand Command = Resolve(Mode, Keys);
+    if (Command.Action != EAction::None)
+        UE_LOG(LogZMRogueModalInput, Verbose, TEXT("R02_MODAL_INPUT paused=%d mode=%d action=%d index=%d"),
+            bGamePaused ? 1 : 0, static_cast<int32>(Mode), static_cast<int32>(Command.Action), Command.Index);
+    switch (Command.Action)
+    {
+    case EAction::DraftChoice: GM->SelectDraftChoice(Command.Index); break;
+    case EAction::DraftReroll: GM->RerollDraftChoices(); break;
+    case EAction::RouteChoice: GM->SelectRouteOption(Command.Index); break;
+    case EAction::Purchase: GM->PurchaseShopOffer(Command.Index); break;
+    case EAction::ShopReroll: GM->RerollShopOffers(); break;
+    case EAction::LeaveShop: GM->LeaveShop(); break;
+    case EAction::ContinueEndless: GM->ContinueEndlessMode(); break;
+    case EAction::Restart: GM->StartNewRun(); break;
+    case EAction::CloseSummary: GM->CloseSummaryModal(); break;
+    default: break;
     }
 }
 
@@ -53,7 +135,6 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     // Roguelike modal & utility hotkeys (only active when AZMRogueGameMode is running).
     if (RogueGM)
     {
-        const EZMRogueRunState State = RogueGM->GetRunState();
         if (RogueGM->IsWalkingToExit())
         {
             bAttackHeldFromAction = bLungeHeldFromKey = false;
@@ -63,45 +144,10 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
         ExitWalkTarget.Reset();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         const bool bLabKey = IsInputKeyDown(EKeys::K) || WasInputKeyJustPressed(EKeys::K);
-        if (bLabKey && !bLabToggleHeld) RogueGM->LabCommand(TEXT("Toggle"));
+        if (bLabKey && !bLabToggleHeld && !RogueModalStateAtInputStart.IsSet()) RogueGM->LabCommand(TEXT("Toggle"));
         bLabToggleHeld = bLabKey;
 #endif
-        if (State == EZMRogueRunState::Drafting || State == EZMRogueRunState::OpeningDraft)
-        {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectDraftChoice(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectDraftChoice(1);
-            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->SelectDraftChoice(2);
-            else if (State == EZMRogueRunState::Drafting && WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollDraftChoices();
-        }
-        else if (State == EZMRogueRunState::RouteChoice)
-        {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectRouteOption(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectRouteOption(1);
-        }
-        else if (State == EZMRogueRunState::Shop)
-        {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->PurchaseShopOffer(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->PurchaseShopOffer(1);
-            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->PurchaseShopOffer(2);
-            else if (WasInputKeyJustPressed(EKeys::Four) || WasInputKeyJustPressed(EKeys::NumPadFour)) RogueGM->PurchaseShopOffer(3);
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollShopOffers();
-            else if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->LeaveShop();
-        }
-        else if (State == EZMRogueRunState::Victory)
-        {
-            if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) RogueGM->ContinueEndlessMode();
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
-        }
-        else if (State == EZMRogueRunState::SummaryPaused)
-        {
-            if (WasInputKeyJustPressed(EKeys::Tab) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->CloseSummaryModal();
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
-        }
-        else if (State == EZMRogueRunState::Dead)
-        {
-            if (WasInputKeyJustPressed(EKeys::R) || WasInputKeyJustPressed(EKeys::Enter)) RogueGM->StartNewRun();
-        }
-        else
+        if (!RogueGM->IsInputBlockedByModal() && !RogueModalStateAtInputStart.IsSet())
         {
             if (WasInputKeyJustPressed(EKeys::Tab)) RogueGM->OpenSummaryModal(true);
             else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
@@ -116,8 +162,9 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
 #endif
         }
 
-        if (RogueGM->IsInputBlockedByModal() || Slime->IsDead())
+        if (RogueGM->IsInputBlockedByModal() || RogueModalStateAtInputStart.IsSet() || Slime->IsDead())
         {
+            bAttackHeldFromAction = false;
             Slime->SetAttackHeld(false);
             Slime->SetPuddleHeld(false);
             Slime->SetGlideHeld(false);
