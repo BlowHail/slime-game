@@ -16,6 +16,7 @@ class AZMRogueRoom;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UStaticMesh;
+class UTexture2D;
 class UZMRogueSaveGame;
 
 struct FZMPendingWaveBatch
@@ -76,6 +77,7 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Rogue|Crowd")
     bool bCrowdWpoEnabled = true;
+    bool IsMon01VatDriveTestActive() const;
 
     static constexpr int32 MaxDraftRerolls = 5;
     static constexpr float PickupMergeRadiusCm = 140.f;
@@ -395,6 +397,21 @@ private:
     TArray<FTransform> CrowdPoses, CrowdPrevious;
     TArray<float> CrowdData;
     bool bSubmittedWpo = false;
+    // Not an editable default. Activated once by the isolated dev launch.
+    UPROPERTY(Transient)
+    TObjectPtr<UStaticMesh> Mon01VatTestMesh = nullptr;
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> Mon01VatTestMaterial = nullptr;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> Mon01VatTestPosition = nullptr;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> Mon01VatTestNormal = nullptr;
+    bool bMon01VatDrive11Active = false;
+    bool bSubmittedVatLayout = false;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    MON01VATTest::HistoryCutLatch VatHistoryCut;
+#endif
+    void InitializeMon01VatDrive11();
 
     // The logical room number survives cycling through the physical cells.
     UPROPERTY(Transient) TArray<TObjectPtr<AZMRogueRoom>> Rooms;
