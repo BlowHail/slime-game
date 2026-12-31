@@ -132,6 +132,8 @@ public:
     /** Fully resets player HP, shield, volume, combat fluid, and cooldowns for a fresh Roguelike run. */
     UFUNCTION(BlueprintCallable, Category="Slime|Health")
     void ResetPlayerForNewRun(const FVector& SpawnLocation);
+    void StopRoomActions();
+    void SnapRoomCamera();
 
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     void ResetLabTransientState();

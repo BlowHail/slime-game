@@ -278,6 +278,37 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
     return Remaining + Absorbed;
 }
 
+void AZMPlayerCharacter::StopRoomActions()
+{
+    bAttackHeld = bPuddleHeld = false;
+    SetGlideHeld(false);
+    CancelLungeCharge();
+    if (ActionState == ESlimeActionState::PuddleSlide) EndPuddleSlide();
+    if (ActionState == ESlimeActionState::HydroLunge) FinishHydroLunge(false);
+    if (ActionState == ESlimeActionState::Attacking) EndAttack(false);
+    if (ActionState == ESlimeActionState::Recalling) EndRecall(false);
+    AttackBufferRemaining = PuddleBufferRemaining = ComboResetRemaining = 0.f;
+    NextComboIndex = CurrentAttackComboIndex = 0;
+    if (HitstopRemaining > 0.f) UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+    HitstopRemaining = HitstopCooldownRemaining = 0.f;
+    CachedMoveInput = FVector::ZeroVector;
+    ConsumeMovementInputVector();
+    StopJumping();
+    auto* Movement = GetCharacterMovement();
+    Movement->ClearAccumulatedForces();
+    Movement->StopMovementImmediately();
+    Movement->SetMovementMode(MOVE_Walking);
+}
+
+void AZMPlayerCharacter::SnapRoomCamera()
+{
+    CameraPunchOffset = FVector::ZeroVector;
+    CameraHeight = GroundHeight = GetActorLocation().Z;
+    SetFreeCamera(bFreeCameraActive);
+    ApplyCameraOffset();
+    if (InteractionSampler) InteractionSampler->ResetInteraction();
+}
+
 void AZMPlayerCharacter::RevivePlayer(const FVector& SpawnLocation)
 {
     bIsDead = false;
@@ -524,6 +555,7 @@ float AZMPlayerCharacter::GetMoveInputScale() const
 
 bool AZMPlayerCharacter::RequestPuddleSlide(const FVector& PreferredDirection)
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
     if (bIsDead || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || bCrossing)
         return false;
 
@@ -770,6 +802,7 @@ void AZMPlayerCharacter::EndPuddleSlide()
 
 bool AZMPlayerCharacter::RequestAttack(const FVector& AimDir)
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || bLungeCharging ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || !CombatSystem)
     {
@@ -883,6 +916,7 @@ void AZMPlayerCharacter::EndAttack(bool bStartCooldown)
 
 bool AZMPlayerCharacter::BeginLungeCharge()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || LungeCooldownRemaining > 0.f ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
     {
@@ -1027,6 +1061,7 @@ void AZMPlayerCharacter::FinishHydroLunge(bool bTriggerImpact)
 
 bool AZMPlayerCharacter::RequestRecall()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || ActionState == ESlimeActionState::Recalling ||
         RecallCooldownRemaining > 0.f || !CombatSystem || CombatSystem->HasRecallInFlight() || CombatSystem->GetReadyRecallBlobCount() == 0 ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)

@@ -46,6 +46,7 @@ private:
 
     AZMRogueGameMode* GetGM() const { return GameModePtr.Get(); }
     AZMPlayerCharacter* GetPlayer() const;
+    FReply HandledWithViewportFocus() const;
 
     TSharedRef<SWidget> BuildTopLeftHud();
     TSharedRef<SWidget> BuildBossHud();

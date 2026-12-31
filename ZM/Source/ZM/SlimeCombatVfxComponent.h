@@ -154,6 +154,7 @@ public:
         float Radius, float Age, float Phase, const FVector& TailDirection, bool bSplit) const;
     void ShowGelContact(const FVector& Point, const FVector& Normal, float Radius, EZMGelProfile Profile);
     void ResetGelContacts();
+    void ClearRoomEffects();
     bool ShowGelDetail(const FVector& Position) const;
     void ShedGelDrops(const FVector& Origin, const FVector& Velocity);
     void AppendFilament(TArray<FSlimeVisualBlob>& Out, const FVector& A, const FVector& B,
@@ -180,7 +181,7 @@ public:
 
     /** False keeps the latest mask dirty for a retry without blocking the game thread. */
     bool UpdateTurfInkTexture(const FVector& GridOrigin, float WorldWidthCm, float WorldHeightCm, float FloorZ,
-        int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive);
+        int32 TexW, int32 TexH, const TArray<uint8>& MaskBytes, bool bAnyActive, bool bRebindEmpty = false);
 
     UFUNCTION(BlueprintPure, Category="Slime|VFX")
     int32 GetAcidTrailInstanceCount() const;

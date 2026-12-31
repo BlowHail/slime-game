@@ -28,6 +28,7 @@ public:
 
     /** Merges extra value into this pickup (V0.15.4 regional pickup merging to cap actor count in dense waves). */
     void MergeValue(float ExtraValue);
+    void MoveUncollectedCore(const FVector& Location);
 
     EZMRoguePickupKind GetPickupKind() const { return Kind; }
     float GetPickupValue() const { return Value; }

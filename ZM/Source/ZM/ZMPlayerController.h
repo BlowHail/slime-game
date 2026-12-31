@@ -4,9 +4,11 @@
 #include "GameFramework/PlayerController.h"
 #include "ZMPlayerController.generated.h"
 
+class AZMRogueGameMode;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
+enum class EZMRogueRunState : uint8;
 
 /** Owns the local player's Enhanced Input context across pawn changes. */
 UCLASS()
@@ -19,6 +21,8 @@ protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void PlayerTick(float DeltaTime) override;
+    virtual void PreProcessInput(float DeltaTime, bool bGamePaused) override;
+    virtual void PostProcessInput(float DeltaTime, bool bGamePaused) override;
 
     UPROPERTY(EditDefaultsOnly, Category="Input")
     TObjectPtr<UInputMappingContext> PlayerMapping;
@@ -60,6 +64,9 @@ protected:
     float OverheadAngle = 57.f;
 
 public:
+    using APlayerController::InputKey;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+
     UFUNCTION(BlueprintPure, Category="Slime|Input")
     bool GetCursorGroundDirection(FVector& OutDirection) const;
 
@@ -80,6 +87,16 @@ private:
 #endif
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
+    TOptional<FVector> ExitWalkTarget;
+    TOptional<EZMRogueRunState> RogueModalStateAtInputStart;
+    TWeakObjectPtr<AZMRogueGameMode> RogueModalGMAtInputStart;
+    // Physical presses are accumulated before the engine's input tick. Only
+    // the same GM/state may consume them, once, regardless of focus flushes.
+    uint32 PendingRogueShortcutPresses = 0;
+    uint32 RogueShortcutPressesThisInput = 0;
+    TOptional<EZMRogueRunState> PendingRogueShortcutState;
+    TWeakObjectPtr<AZMRogueGameMode> PendingRogueShortcutGM;
+    void BeginExitWalk(const class AZMRogueGameMode& GM);
 
     FVector ResolveAimDirection(const class AZMPlayerCharacter* Slime) const;
 

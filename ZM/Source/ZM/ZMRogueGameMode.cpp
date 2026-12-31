@@ -3,7 +3,9 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "Widgets/SViewport.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -18,6 +20,7 @@
 #include "ZMRogueHazard.h"
 #include "ZMRogueHUD.h"
 #include "ZMRoguePickup.h"
+#include "ZMRogueRoom.h"
 #include "ZMRogueSaveGame.h"
 #include "ZMRogueUpgradeCatalog.h"
 
@@ -83,6 +86,23 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
 
     if (!bRunInitialized && bAutoStartRunOnBeginPlay)
     {
+        if (UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("LVL_RogueRoomFlowTest"))
+        {
+            for (TActorIterator<AZMRogueRoom> It(GetWorld()); It; ++It)
+            {
+                Rooms.Add(*It);
+                It->SetOpenDoors(0, 0, Player->GetActorLocation());
+            }
+        }
+        Rooms.Sort([](const AZMRogueRoom& A, const AZMRogueRoom& B)
+        {
+            return A.RoomIndex < B.RoomIndex;
+        });
+        if (!Rooms.IsEmpty())
+        {
+            bAutoCenterOnPlayerSpawn = false;
+            bEnableArenaBoundaryWalls = false;
+        }
         PlayerStartLocation = Player->GetActorLocation();
         if (bAutoCenterOnPlayerSpawn)
         {
@@ -612,6 +632,9 @@ void AZMRogueGameMode::SetCombatPaused(bool bPaused)
             FInputModeGameAndUI Mode;
             Mode.SetHideCursorDuringCapture(false);
             Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+            if (PC->IsLocalPlayerController())
+                if (UGameViewportClient* Viewport = World->GetGameViewport())
+                    Mode.SetWidgetToFocus(Viewport->GetGameViewportWidget());
             PC->SetInputMode(Mode);
         }
     }
@@ -703,7 +726,13 @@ void AZMRogueGameMode::ResetRunState()
     ClearArenaEntities(false);
     FloatingTexts.Reset();
 
+    if (auto* Room = ActiveRoom())
+    {
+        Room->SetOpenDoors(0, RoomSerial, PlayerStartLocation);
+        if (auto* Player = GetSlimePlayer()) Player->StopRoomActions();
+    }
     CurrentRoom = 1;
+    if (auto* Room = ActiveRoom()) BindRoom(*Room);
     PendingNextRoom = 2;
     CurrentRoomKind = EZMRogueRoomKind::Standard;
     PendingNextRoomKind = EZMRogueRoomKind::Standard;
@@ -737,6 +766,11 @@ void AZMRogueGameMode::ResetRunState()
     {
         const FVector SpawnLoc = !PlayerStartLocation.IsNearlyZero() ? PlayerStartLocation : (ArenaCenter + FVector(0.0, 0.0, 70.0));
         Player->ResetPlayerForNewRun(SpawnLoc);
+        if (ActiveRoom())
+        {
+            Player->SnapRoomCamera();
+            if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
+        }
         if (USlimeCombatComponent* Combat = Player->GetCombatSystem()) Combat->BeginRogueGrowth();
     }
 }
@@ -763,6 +797,12 @@ void AZMRogueGameMode::ReviveCurrentRoom()
     {
         const FVector SpawnLoc = !PlayerStartLocation.IsNearlyZero() ? PlayerStartLocation : (ArenaCenter + FVector(0.0, 0.0, 70.0));
         Player->RevivePlayer(SpawnLoc);
+        if (auto* Room = ActiveRoom())
+        {
+            BindRoom(*Room);
+            Player->SnapRoomCamera();
+            if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
+        }
         PushFloatingText(Player->GetActorLocation() + FVector(0.0, 0.0, 80.0), TEXT("凝胶重组!"), FLinearColor(0.43f, 0.91f, 0.72f), 1.25f);
     }
 
@@ -775,7 +815,7 @@ void AZMRogueGameMode::JumpToRoom(int32 RoomNumber)
     (void)RoomNumber;
     return;
 #else
-    if (RoomNumber < 1) return;
+    if (RoomNumber < 1 || ActiveRoom()) return;
     if (Lab.bActive) ExitLabToRunState();
     bRunTaintedByDevTools = true;
     SetCombatPaused(false);
@@ -808,6 +848,10 @@ void AZMRogueGameMode::SpawnWaveBatch(const FZMPendingWaveBatch& Batch)
 
 void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
 {
+    if (ActiveRoom())
+    {
+        UE_LOG(LogTemp, Display, TEXT("R02 spawn serial=%u room=%d kind=%s"), RoomSerial, RoomNum, GetRoomKindDisplayName(CurrentRoomKind));
+    }
     // Start each room with no previous-room shots, trails or queued effects.
     // Reinforcements use SpawnWaveBatch and deliberately keep these alive.
     if (auto* Player = GetSlimePlayer())
@@ -1274,6 +1318,8 @@ void AZMRogueGameMode::PushFloatingText(const FVector& WorldPos, const FString& 
 
 void AZMRogueGameMode::OpenDraftModal(bool bIsRoomClear)
 {
+    if (ActiveRoom() && bIsRoomClear && ((RunState != EZMRogueRunState::RoomClearDelay &&
+        RunState != EZMRogueRunState::Victory) || GetAliveEnemyCount() || !PendingWaveBatches.IsEmpty())) return;
     if (bIsRoomClear)
     {
         CollectAllGroundCoins();
@@ -1370,8 +1416,126 @@ bool AZMRogueGameMode::SelectDraftChoice(int32 ChoiceIndex)
     return true;
 }
 
+AZMRogueRoom* AZMRogueGameMode::ActiveRoom() const
+{
+    if (Rooms.IsEmpty()) return nullptr;
+    auto* Room = Rooms[(CurrentRoom - 1) % Rooms.Num()].Get();
+    return IsValid(Room) ? Room : nullptr;
+}
+
+AZMRogueRoom* AZMRogueGameMode::Destination() const
+{
+    if (Rooms.Num() < 3 || PendingNextRoom != CurrentRoom + 1 || !ActiveRoom()) return nullptr;
+    const int32 Index = (PendingNextRoom - 1) % Rooms.Num();
+    auto* Room = Rooms[Index].Get();
+    auto* Player = GetSlimePlayer();
+    if (!IsValid(Room) || Room == ActiveRoom() || Room->RoomIndex != Index + 1 ||
+        (FMath::Abs(Room->FloorCenter().X - ArenaCenter.X) < Room->HalfX + ArenaHalfExtentX &&
+         FMath::Abs(Room->FloorCenter().Y - ArenaCenter.Y) < Room->HalfY + ArenaHalfExtentY) ||
+        !IsValid(Player) || Player->IsDead()) return nullptr;
+
+    const auto* Cap = Player->GetCapsuleComponent();
+    const FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueEntry), false, Player);
+    FHitResult Floor;
+    if (!GetWorld()->LineTraceSingleByObjectType(Floor, Room->Entry(), Room->Entry() - FVector(0,0,120),
+        FCollisionObjectQueryParams(ECC_WorldStatic), Params) ||
+        !FMath::IsNearlyEqual(Floor.ImpactPoint.Z, Room->FloorCenter().Z, 2.0) ||
+        GetWorld()->OverlapBlockingTestByChannel(Room->Entry(), FQuat::Identity, ECC_Pawn,
+            Cap->GetCollisionShape(), Params)) return nullptr;
+    return Room;
+}
+
+void AZMRogueGameMode::BindRoom(AZMRogueRoom& Room)
+{
+    ArenaCenter = Room.FloorCenter();
+    ArenaHalfExtentX = Room.HalfX;
+    ArenaHalfExtentY = Room.HalfY;
+    PlayerStartLocation = Room.Entry();
+    LockedOption = INDEX_NONE;
+    Room.SetOpenDoors(0, ++RoomSerial, PlayerStartLocation);
+    UE_LOG(LogTemp, Display, TEXT("R02 lock serial=%u cell=%d center=%s entry=%s"), RoomSerial,
+        Room.RoomIndex, *ArenaCenter.ToString(), *PlayerStartLocation.ToString());
+}
+
+void AZMRogueGameMode::PrepareExits()
+{
+    auto* Player = GetSlimePlayer();
+    auto* Room = ActiveRoom();
+    if (!IsValid(Player) || !Room) return;
+    RunState = EZMRogueRunState::RoomExitReady;
+    LockedOption = INDEX_NONE;
+    Player->StopRoomActions();
+    if (auto* Combat = Player->GetCombatSystem())
+    {
+        Combat->ClearAllFieldFluid();
+        Combat->RebindRoomTurf();
+    }
+    ClearArenaEntities(true);
+    FloatingTexts.Reset();
+    RecallBannerRemaining = 0.f;
+    Room->SetOpenDoors(CurrentRouteOptions.Num(), RoomSerial, Player->GetActorLocation());
+    UE_LOG(LogTemp, Display, TEXT("R02 ready serial=%u room=%d routes=%d gold=%d upgrades=%d HP=%.1f shield=%.1f"),
+        RoomSerial, CurrentRoom, CurrentRouteOptions.Num(), Gold, OwnedUpgrades.Num(),
+        Player->GetCurrentHealth(), Player->GetCurrentShield());
+    SetCombatPaused(false);
+}
+
+void AZMRogueGameMode::CheckDoorEntry()
+{
+    auto* Player = GetSlimePlayer();
+    auto* Room = ActiveRoom();
+    if (!IsValid(Player) || Player->IsDead() || !Room || LockedOption != INDEX_NONE ||
+        GetAliveEnemyCount() || !PendingWaveBatches.IsEmpty()) return;
+    const int32 Side = Room->PollEntrance(Player->GetActorLocation(), RoomSerial);
+    if (!CurrentRouteOptions.IsValidIndex(Side)) return;
+    if (!Destination())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("R02 blocked entry to room %d"), PendingNextRoom);
+        return;
+    }
+    LockedOption = Side;
+    RunState = EZMRogueRunState::RoomTransition;
+    Room->SetOpenDoors(0, RoomSerial, Player->GetActorLocation());
+    UE_LOG(LogTemp, Display, TEXT("R02 door serial=%u room=%d side=%d shop=%d"), RoomSerial,
+        CurrentRoom, Side, CurrentRouteOptions[Side].bEnterShopFirst);
+    if (!SelectRouteOption(Side)) PrepareExits();
+}
+
+bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
+{
+    auto* Room = Destination();
+    if (!Room || LockedOption == INDEX_NONE || RunState != EZMRogueRunState::RoomTransition) return false;
+    auto* Player = GetSlimePlayer();
+    Player->StopRoomActions();
+    if (!Player->TeleportTo(Room->Entry(), Player->GetActorRotation(), false, true)) return false;
+    BindRoom(*Room);
+    Player->SnapRoomCamera();
+    if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
+    int32 Carried = 0;
+    for (auto& Pickup : ActivePickups)
+    {
+        if (!Pickup.IsValid() || Pickup->IsCollected() || Pickup->GetPickupKind() == EZMRoguePickupKind::Coin) continue;
+        const FVector Offset(85 + (Carried / 6) * 32, (Carried % 6 - 2.5) * 36, 26);
+        Pickup->MoveUncollectedCore(FVector(PlayerStartLocation.X, PlayerStartLocation.Y, ArenaCenter.Z) + Offset);
+        ++Carried;
+    }
+    FloatingTexts.Reset();
+    CurrentRouteOptions.Reset();
+    CurrentRoom = PendingNextRoom;
+    CurrentRoomKind = Kind;
+    UE_LOG(LogTemp, Display, TEXT("R02 arrive serial=%u room=%d kind=%s pawn=%s pos=%s cores=%d gold=%d upgrades=%d HP=%.1f shield=%.1f nutrition=%.1f"),
+        RoomSerial, CurrentRoom, GetRoomKindDisplayName(Kind), *Player->GetName(), *Player->GetActorLocation().ToString(),
+        Carried, Gold, OwnedUpgrades.Num(), Player->GetCurrentHealth(), Player->GetCurrentShield(),
+        Player->GetCombatSystem() ? Player->GetCombatSystem()->GetNutrition() : 0.f);
+    // SpawnRoomWave clears the old Crowd grid. The first spawn recaches walls at the new center.
+    SpawnRoomWave(CurrentRoom);
+    return true;
+}
+
 void AZMRogueGameMode::OpenRouteChoiceModal(int32 NextRoomNum)
 {
+    if (ActiveRoom() && (RunState != EZMRogueRunState::Drafting || NextRoomNum != CurrentRoom + 1 ||
+        !CurrentDraftChoices.IsEmpty() || GetAliveEnemyCount() || !PendingWaveBatches.IsEmpty())) return;
     PendingNextRoom = FMath::Max(2, NextRoomNum);
     CurrentRouteOptions.Reset();
 
@@ -1416,6 +1580,11 @@ void AZMRogueGameMode::OpenRouteChoiceModal(int32 NextRoomNum)
     }
     CurrentRouteOptions.Add(OptB);
 
+    if (ActiveRoom())
+    {
+        PrepareExits();
+        return;
+    }
     RunState = EZMRogueRunState::RouteChoice;
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftOpen, 0.96f, 0.9f);
     SetCombatPaused(true);
@@ -1423,10 +1592,15 @@ void AZMRogueGameMode::OpenRouteChoiceModal(int32 NextRoomNum)
 
 bool AZMRogueGameMode::SelectRouteOption(int32 OptionIndex)
 {
-    if (RunState != EZMRogueRunState::RouteChoice || !CurrentRouteOptions.IsValidIndex(OptionIndex)) return false;
+    if (!CurrentRouteOptions.IsValidIndex(OptionIndex)) return false;
+    if (ActiveRoom())
+    {
+        if (RunState != EZMRogueRunState::RoomTransition || LockedOption != OptionIndex) return false;
+    }
+    else if (RunState != EZMRogueRunState::RouteChoice) return false;
 
     const FZMRogueRouteOption Chosen = CurrentRouteOptions[OptionIndex];
-    CurrentRouteOptions.Reset();
+    if (!ActiveRoom() || Chosen.bEnterShopFirst) CurrentRouteOptions.Reset();
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftSelect, 1.0f, 0.95f);
 
     if (Chosen.bEnterShopFirst)
@@ -1435,6 +1609,7 @@ bool AZMRogueGameMode::SelectRouteOption(int32 OptionIndex)
         return true;
     }
 
+    if (ActiveRoom()) return EnterPendingRoom(Chosen.RoomKind);
     CurrentRoom = PendingNextRoom;
     CurrentRoomKind = Chosen.RoomKind;
     RunState = EZMRogueRunState::Combat;
@@ -1445,6 +1620,9 @@ bool AZMRogueGameMode::SelectRouteOption(int32 OptionIndex)
 
 void AZMRogueGameMode::OpenShopModal(int32 TargetNextRoom, EZMRogueRoomKind TargetNextKind, bool bAdvanceOnLeave)
 {
+    if (ActiveRoom() && bAdvanceOnLeave && (TargetNextRoom != CurrentRoom + 1 ||
+        (RunState != EZMRogueRunState::RoomTransition && RunState != EZMRogueRunState::Drafting) ||
+        !CurrentDraftChoices.IsEmpty() || GetAliveEnemyCount() || !PendingWaveBatches.IsEmpty())) return;
     PendingNextRoom = FMath::Max(1, TargetNextRoom);
     PendingNextRoomKind = TargetNextKind;
     bShopAdvanceOnLeave = bAdvanceOnLeave;
@@ -1659,6 +1837,32 @@ void AZMRogueGameMode::LeaveShop()
     SetCombatPaused(false);
     if (bShopAdvanceOnLeave)
     {
+        if (ActiveRoom())
+        {
+            if (IsBossRoom(PendingNextRoom))
+            {
+                FZMRogueRouteOption Boss;
+                Boss.RoomKind = EZMRogueRoomKind::Boss;
+                Boss.Title = FString::Printf(TEXT("第 %d 房 · Boss"), PendingNextRoom);
+                Boss.RewardTag = TEXT("首领战");
+                CurrentRouteOptions = {Boss};
+                PrepareExits();
+            }
+            else
+            {
+                // The physical choice was already consumed before the optional shop.
+                RunState = EZMRogueRunState::RoomTransition;
+                if (!EnterPendingRoom(PendingNextRoomKind))
+                {
+                    FZMRogueRouteOption Retry;
+                    Retry.RoomKind = PendingNextRoomKind;
+                    Retry.Title = TEXT("重试已选路线");
+                    CurrentRouteOptions = {Retry};
+                    PrepareExits();
+                }
+            }
+            return;
+        }
         CurrentRoom = PendingNextRoom;
         CurrentRoomKind = PendingNextRoomKind;
         SpawnRoomWave(CurrentRoom);
@@ -1689,8 +1893,11 @@ void AZMRogueGameMode::OpenVictoryModal()
 void AZMRogueGameMode::ContinueEndlessMode()
 {
     if (RunState != EZMRogueRunState::Victory) return;
-    bEndlessMode = true;
     OpenDraftModal(true);
+    // The physical-room draft guard may reject an uncleared room. Commit
+    // endless mode only after the normal draft transition actually succeeded.
+    if (RunState == EZMRogueRunState::Drafting)
+        bEndlessMode = true;
 }
 
 bool AZMRogueGameMode::RerollDraftChoices()
@@ -1975,6 +2182,12 @@ void AZMRogueGameMode::Tick(float DeltaSeconds)
         return;
     }
 #endif
+
+    if (RunState == EZMRogueRunState::RoomExitReady && !bPaused)
+    {
+        CheckDoorEntry();
+        return;
+    }
 
     // Production DOD Crowd tick & ISM sync (runs in both Editor and Shipping)
     if (!bPaused && (RunState == EZMRogueRunState::Combat || RunState == EZMRogueRunState::RoomClearDelay))

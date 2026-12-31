@@ -1,6 +1,8 @@
 #include "SZMRogueOverlay.h"
 
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/SViewport.h"
 #include "Engine/World.h"
 #include "SlimeBuildStats.h"
 #include "SlimeCombatComponent.h"
@@ -167,6 +169,18 @@ AZMPlayerCharacter* SZMRogueOverlay::GetPlayer() const
     return GM ? GM->GetSlimePlayer() : nullptr;
 }
 
+FReply SZMRogueOverlay::HandledWithViewportFocus() const
+{
+    // Buttons keep their mouse actions but must not retain keyboard focus
+    // and steal the game's Tab/Enter/Space shortcuts on the next key press.
+    FReply Reply = FReply::Handled();
+    if (const auto* GM = GetGM(); GM && GM->GetWorld())
+        if (UGameViewportClient* Viewport = GM->GetWorld()->GetGameViewport())
+            if (const TSharedPtr<SViewport> Widget = Viewport->GetGameViewportWidget(); Widget.IsValid())
+                Reply.SetUserFocus(Widget.ToSharedRef(), EFocusCause::SetDirectly);
+    return Reply;
+}
+
 void SZMRogueOverlay::Construct(const FArguments& InArgs)
 {
     GameModePtr = InArgs._GameMode;
@@ -279,6 +293,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
     auto MakeQuickBtn = [this](const FText& Label, FOnClicked OnClick) -> TSharedRef<SWidget>
     {
         return SNew(SButton)
+            .IsFocusable(false)
             .ButtonStyle(PillActionButtonStyle())
             .OnClicked(OnClick)
             .ContentPadding(FMargin(8.f, 4.f))
@@ -409,7 +424,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                         MakeQuickBtn(FText::FromString(TEXT("[Tab] 结算")), FOnClicked::CreateLambda([this]()
                         {
                             if (AZMRogueGameMode* GM = GetGM()) GM->OpenSummaryModal(true);
-                            return FReply::Handled();
+                            return HandledWithViewportFocus();
                         }))
                     ]
                     + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)
@@ -417,7 +432,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                         MakeQuickBtn(FText::FromString(TEXT("[M] 内核")), FOnClicked::CreateLambda([this]()
                         {
                             if (AZMRogueGameMode* GM = GetGM()) GM->CycleMimicCore();
-                            return FReply::Handled();
+                            return HandledWithViewportFocus();
                         }))
                     ]
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
@@ -426,7 +441,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                         MakeQuickBtn(FText::FromString(TEXT("[F6] 抽卡")), FOnClicked::CreateLambda([this]()
                         {
                             if (AZMRogueGameMode* GM = GetGM()) GM->TriggerTestDraft();
-                            return FReply::Handled();
+                            return HandledWithViewportFocus();
                         }))
                     ]
                     + SHorizontalBox::Slot().AutoWidth()
@@ -438,7 +453,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildTopLeftHud()
                                 const int32 NextBoss = ((GM->GetCurrentRoom() / 5) + 1) * 5;
                                 GM->JumpToRoom(NextBoss);
                             }
-                            return FReply::Handled();
+                            return HandledWithViewportFocus();
                         }))
                     ]
 #endif
@@ -898,6 +913,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .ButtonStyle(PillActionButtonStyle())
                             .OnClicked_Lambda([this]()
                             {
@@ -907,7 +923,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                                     LastDraftHash = 0;
                                     RebuildDraftCards();
                                 }
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ContentPadding(FMargin(12.f, 5.f))
                             [
@@ -941,6 +957,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .ButtonStyle(PillActionButtonStyle())
                             .Visibility_Lambda([this]()
                             {
@@ -958,7 +975,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildDraftModal()
                                         RebuildDraftCards();
                                     }
                                 }
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ContentPadding(FMargin(14.f, 6.f))
                             [
@@ -1200,11 +1217,12 @@ void SZMRogueOverlay::RebuildDraftCards()
             .Padding(2.2f)
             [
                 SNew(SButton)
+                .IsFocusable(false)
                 .ButtonStyle(DarkCardButtonStyle())
                 .OnClicked_Lambda([this, Idx]()
                 {
                     if (AZMRogueGameMode* Mode = GetGM()) Mode->SelectDraftChoice(Idx);
-                    return FReply::Handled();
+                    return HandledWithViewportFocus();
                 })
                 .ContentPadding(FMargin(16.f, 14.f))
                 [
@@ -1302,11 +1320,12 @@ void SZMRogueOverlay::RebuildRouteCards()
             .Padding(2.2f)
             [
                 SNew(SButton)
+                .IsFocusable(false)
                 .ButtonStyle(DarkCardButtonStyle())
                 .OnClicked_Lambda([this, Idx]()
                 {
                     if (AZMRogueGameMode* Mode = GetGM()) Mode->SelectRouteOption(Idx);
-                    return FReply::Handled();
+                    return HandledWithViewportFocus();
                 })
                 .ContentPadding(FMargin(18.f, 16.f))
                 [
@@ -1406,6 +1425,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .IsEnabled_Lambda([this]()
                             {
                                 const AZMRogueGameMode* GM = GetGM();
@@ -1421,7 +1441,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                                         RebuildShopCards();
                                     }
                                 }
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.24f, 0.34f, 0.56f, 0.95f))
                             .ContentPadding(FMargin(10.f, 5.f))
@@ -1443,7 +1463,13 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                     + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 14.f)
                     [
                         SNew(STextBlock)
-                        .Text(FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，完成后按 Enter / Space 进入下一房")))
+                        .Text_Lambda([this]()
+                        {
+                            const auto* GM = GetGM();
+                            if (GM && GM->ActiveRoom() && GM->IsBossRoom(GM->GetPendingNextRoom()))
+                                return FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，按 Enter / Space 离店后走入左侧首领门"));
+                            return FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，完成后按 Enter / Space 进入下一房"));
+                        })
                         .Font(UiFont(10))
                         .ColorAndOpacity(FLinearColor(0.76f, 0.82f, 0.90f))
                     ]
@@ -1454,18 +1480,22 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                     [
                         SNew(SButton)
+                        .IsFocusable(false)
                         .ButtonStyle(PillActionButtonStyle())
                         .OnClicked_Lambda([this]()
                         {
                             if (AZMRogueGameMode* GM = GetGM()) GM->LeaveShop();
-                            return FReply::Handled();
+                            return HandledWithViewportFocus();
                         })
                         .ContentPadding(FMargin(24.f, 10.f))
                         [
                             SNew(STextBlock)
                             .Text_Lambda([this]()
                             {
-                                const int32 NextR = GetGM() ? GetGM()->GetPendingNextRoom() : 2;
+                                const auto* GM = GetGM();
+                                const int32 NextR = GM ? GM->GetPendingNextRoom() : 2;
+                                if (GM && GM->ActiveRoom() && GM->IsBossRoom(NextR))
+                                    return FText::FromString(TEXT("整备完成 · 开启首领门 (Enter / Space)"));
                                 return FText::FromString(FString::Printf(TEXT("整备完成 · 进入第 %d 房 (Enter / Space)"), NextR));
                             })
                             .Font(UiFont(12, true))
@@ -1564,6 +1594,7 @@ void SZMRogueOverlay::RebuildShopCards()
             .Padding(2.0f)
             [
                 SNew(SButton)
+                .IsFocusable(false)
                 .ButtonStyle(DarkCardButtonStyle())
                 .IsEnabled(bCanBuy)
                 .OnClicked_Lambda([this, Idx]()
@@ -1576,7 +1607,7 @@ void SZMRogueOverlay::RebuildShopCards()
                             RebuildShopCards();
                         }
                     }
-                    return FReply::Handled();
+                    return HandledWithViewportFocus();
                 })
                 .ButtonColorAndOpacity(O.bPurchased ? FLinearColor(0.06f, 0.08f, 0.12f, 0.92f) : FLinearColor(0.09f, 0.12f, 0.19f, 0.98f))
                 .ContentPadding(FMargin(12.f, 10.f))
@@ -1644,10 +1675,11 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
                         + SHorizontalBox::Slot().AutoWidth().Padding(8.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->ContinueEndlessMode();
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.16f, 0.64f, 0.44f, 0.96f))
                             .ContentPadding(FMargin(20.f, 10.f))
@@ -1661,10 +1693,11 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
                         + SHorizontalBox::Slot().AutoWidth().Padding(8.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->StartNewRun();
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.76f, 0.36f, 0.16f, 0.96f))
                             .ContentPadding(FMargin(20.f, 10.f))
@@ -1804,11 +1837,12 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
                         + SHorizontalBox::Slot().AutoWidth().Padding(6.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .Visibility(this, &SZMRogueOverlay::GetManualResumeVisibility)
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->CloseSummaryModal();
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.16f, 0.64f, 0.44f, 0.96f))
                             .ContentPadding(FMargin(18.f, 8.f))
@@ -1819,11 +1853,12 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
                         + SHorizontalBox::Slot().AutoWidth().Padding(6.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .Visibility(this, &SZMRogueOverlay::GetDeathReviveVisibility)
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->ReviveCurrentRoom();
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.16f, 0.62f, 0.48f, 0.96f))
                             .ContentPadding(FMargin(18.f, 8.f))
@@ -1834,10 +1869,11 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildSummaryModal()
                         + SHorizontalBox::Slot().AutoWidth().Padding(6.f, 0.f)
                         [
                             SNew(SButton)
+                            .IsFocusable(false)
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->StartNewRun();
-                                return FReply::Handled();
+                                return HandledWithViewportFocus();
                             })
                             .ButtonColorAndOpacity(FLinearColor(0.76f, 0.24f, 0.30f, 0.96f))
                             .ContentPadding(FMargin(18.f, 8.f))
@@ -1994,6 +2030,7 @@ void SZMRogueOverlay::RebuildSummaryDetails()
             MetaTalentsContainer->AddSlot().AutoWidth().Padding(3.f, 0.f)
             [
                 SNew(SButton)
+                .IsFocusable(false)
                 .IsEnabled(bCan)
                 .OnClicked_Lambda([this, Idx]()
                 {
@@ -2005,7 +2042,7 @@ void SZMRogueOverlay::RebuildSummaryDetails()
                             RebuildSummaryDetails();
                         }
                     }
-                    return FReply::Handled();
+                    return HandledWithViewportFocus();
                 })
                 .ButtonColorAndOpacity(bCan ? FLinearColor(0.18f, 0.44f, 0.56f, 0.95f) : FLinearColor(0.12f, 0.16f, 0.24f, 0.85f))
                 .ContentPadding(FMargin(8.f, 5.f))
@@ -2171,6 +2208,7 @@ FText SZMRogueOverlay::GetStatePillText() const
     if (P->IsDead()) return FText::FromString(TEXT("状态: 凝胶溃散"));
     if (GM->GetRunState() == EZMRogueRunState::OpeningDraft) return FText::FromString(TEXT("状态: 开局核心共鸣"));
     if (GM->GetRunState() == EZMRogueRunState::Drafting) return FText::FromString(TEXT("状态: 三选一构筑"));
+    if (GM->IsWalkingToExit()) return FText::FromString(TEXT("WASD / 点地走入亮门"));
     if (GM->GetRunState() == EZMRogueRunState::RouteChoice) return FText::FromString(TEXT("状态: 选择路线"));
     if (GM->GetRunState() == EZMRogueRunState::Shop) return FText::FromString(TEXT("状态: 整备商店"));
     if (GM->GetRunState() == EZMRogueRunState::Victory) return FText::FromString(TEXT("状态: 15F 凯旋"));

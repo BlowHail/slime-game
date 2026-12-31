@@ -2,6 +2,7 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
 #include "ZMRogueEnemy.h"
+#include "ZMRogueModalHotkeys.h"
 #include "SlimeCombatComponent.h"
 #include "Engine/World.h"
 
@@ -9,11 +10,18 @@
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateApplication.h"
+#include "UnrealClient.h"
+#include "Widgets/SViewport.h"
 #include "GameFramework/Character.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Kismet/GameplayStatics.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogZMRogueModalInput, Log, All);
 
 void AZMPlayerController::BeginPlay()
 {
@@ -28,11 +36,163 @@ void AZMPlayerController::BeginPlay()
     }
 }
 
+namespace
+{
+    ZMRogueModalHotkeys::EShortcutKey GetRogueShortcutKey(const FKey& Key)
+    {
+        using K = ZMRogueModalHotkeys::EShortcutKey;
+        if (Key == EKeys::One || Key == EKeys::NumPadOne) return K::Choice1;
+        if (Key == EKeys::Two || Key == EKeys::NumPadTwo) return K::Choice2;
+        if (Key == EKeys::Three || Key == EKeys::NumPadThree) return K::Choice3;
+        if (Key == EKeys::Four || Key == EKeys::NumPadFour) return K::Choice4;
+        if (Key == EKeys::R) return K::R;
+        if (Key == EKeys::Enter) return K::Enter;
+        if (Key == EKeys::SpaceBar) return K::Space;
+        if (Key == EKeys::Escape) return K::Escape;
+        if (Key == EKeys::Tab) return K::Tab;
+        return K::None;
+    }
+}
+
+bool AZMPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+    // Preserve normal PlayerInput/device processing exactly once, but report
+    // ownership of polled shortcuts to Slate. A false return for an unmapped
+    // Tab otherwise lets Slate navigate to an overlay button.
+    const bool bHandled = Super::InputKey(Params);
+    auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (!IsLocalPlayerController() || !PlayerInput || !GM || !Cast<AZMPlayerCharacter>(GetPawn()))
+        return bHandled;
+
+    using namespace ZMRogueModalHotkeys;
+    const EShortcutKey Key = GetRogueShortcutKey(Params.Key);
+    if (!OwnsKey(GM->IsInputBlockedByModal(), Key)) return bHandled;
+    const ULocalPlayer* Local = GetLocalPlayer();
+    const UGameViewportClient* Viewport = Local ? Local->ViewportClient.Get() : nullptr;
+    // Same viewport + platform-user routing as UGameViewportClient and the
+    // engine's controller input filter. Never claim another user's key or
+    // editor/console input that did not reach this game viewport.
+    if (!Viewport || !Params.Viewport || Params.Viewport->GetClient() != Viewport ||
+        !GEngine || GEngine->GetLocalPlayerFromInputDevice(Viewport, Params.InputDevice) != Local)
+        return bHandled;
+
+    if (Params.Event == IE_Pressed)
+    {
+        const EZMRogueRunState State = GM->GetRunState();
+        if (PendingRogueShortcutGM.Get() != GM || !PendingRogueShortcutState.IsSet() ||
+            PendingRogueShortcutState.GetValue() != State)
+        {
+            PendingRogueShortcutPresses = 0;
+            PendingRogueShortcutGM = GM;
+            PendingRogueShortcutState = State;
+        }
+        PendingRogueShortcutPresses = RecordPhysicalPress(PendingRogueShortcutPresses, Key, true);
+    }
+    if (UE_LOG_ACTIVE(LogZMRogueModalInput, Verbose))
+    {
+        const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
+            ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
+        UE_LOG(LogZMRogueModalInput, Verbose, TEXT("R02_KEY_ROUTE state=%d key=%s event=%d super=%d claimed=1 focus=%s"),
+            static_cast<int32>(GM->GetRunState()), *Params.Key.GetFName().ToString(),
+            static_cast<int32>(Params.Event), bHandled ? 1 : 0,
+            Focused.IsValid() ? *Focused->GetTypeAsString() : TEXT("None"));
+    }
+    return true;
+}
+
+void AZMPlayerController::PreProcessInput(float DeltaTime, bool bGamePaused)
+{
+    Super::PreProcessInput(DeltaTime, bGamePaused);
+    RogueModalStateAtInputStart.Reset();
+    RogueModalGMAtInputStart.Reset();
+    RogueShortcutPressesThisInput = 0;
+    if (auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+        IsLocalPlayerController() && Cast<AZMPlayerCharacter>(GetPawn()) && GM)
+    {
+        const EZMRogueRunState State = GM->GetRunState();
+        if (PendingRogueShortcutGM.Get() == GM && PendingRogueShortcutState.IsSet() &&
+            PendingRogueShortcutState.GetValue() == State)
+            RogueShortcutPressesThisInput = PendingRogueShortcutPresses;
+        if (GM->IsInputBlockedByModal())
+        {
+            RogueModalStateAtInputStart = State;
+            RogueModalGMAtInputStart = GM;
+        }
+    }
+    PendingRogueShortcutPresses = 0;
+    PendingRogueShortcutState.Reset();
+    PendingRogueShortcutGM.Reset();
+}
+
+void AZMPlayerController::PostProcessInput(float DeltaTime, bool bGamePaused)
+{
+    Super::PostProcessInput(DeltaTime, bGamePaused);
+    // UE's pause tick calls TickPlayerInput, but not PlayerTick. Its
+    // PostProcessInput runs after Enhanced Input delegates even while paused.
+    // Use the physical presses captured at the viewport, not synthetic pressed
+    // states that PlayerInput can reconcile after a focus flush.
+    if (!RogueModalStateAtInputStart.IsSet()) return;
+    auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    auto* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    if (!IsLocalPlayerController() || !GM || !Slime || RogueModalGMAtInputStart.Get() != GM) return;
+
+    // Don't carry pre-modal attack/charge state or a previous auto-walk
+    // target into the resumed frame (especially a newly opened physical door).
+    ExitWalkTarget.Reset();
+    bAttackHeldFromAction = bLungeHeldFromKey = false;
+    Slime->SetAttackHeld(false);
+    Slime->SetPuddleHeld(false);
+    Slime->SetGlideHeld(false);
+    Slime->CancelLungeCharge();
+    // An Enhanced Input delegate (e.g. PauseAction) may already have handled
+    // this key. Never reinterpret the same press in a newly opened modal.
+    if (GM->GetRunState() != RogueModalStateAtInputStart.GetValue()) return;
+
+    using namespace ZMRogueModalHotkeys;
+    EMode Mode = EMode::None;
+    switch (GM->GetRunState())
+    {
+    case EZMRogueRunState::OpeningDraft: Mode = EMode::OpeningDraft; break;
+    case EZMRogueRunState::Drafting: Mode = EMode::Draft; break;
+    case EZMRogueRunState::RouteChoice: Mode = EMode::Route; break;
+    case EZMRogueRunState::Shop: Mode = EMode::Shop; break;
+    case EZMRogueRunState::Victory: Mode = EMode::Victory; break;
+    case EZMRogueRunState::SummaryPaused: Mode = EMode::Summary; break;
+    case EZMRogueRunState::Dead: Mode = EMode::Dead; break;
+    default: return;
+    }
+    const FPressed Keys = DecodePressed(RogueShortcutPressesThisInput);
+    const FCommand Command = Resolve(Mode, Keys);
+    if (Command.Action != EAction::None)
+        UE_LOG(LogZMRogueModalInput, Verbose, TEXT("R02_MODAL_INPUT paused=%d mode=%d action=%d index=%d"),
+            bGamePaused ? 1 : 0, static_cast<int32>(Mode), static_cast<int32>(Command.Action), Command.Index);
+    switch (Command.Action)
+    {
+    case EAction::DraftChoice: GM->SelectDraftChoice(Command.Index); break;
+    case EAction::DraftReroll: GM->RerollDraftChoices(); break;
+    case EAction::RouteChoice: GM->SelectRouteOption(Command.Index); break;
+    case EAction::Purchase: GM->PurchaseShopOffer(Command.Index); break;
+    case EAction::ShopReroll: GM->RerollShopOffers(); break;
+    case EAction::LeaveShop: GM->LeaveShop(); break;
+    case EAction::ContinueEndless: GM->ContinueEndlessMode(); break;
+    case EAction::Restart: GM->StartNewRun(); break;
+    case EAction::CloseSummary: GM->CloseSummaryModal(); break;
+    default: break;
+    }
+}
+
 void AZMPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
     // Enhanced Input has settled for this frame, and character movement hasn't run yet.
     AZMPlayerCharacter* Slime = Cast<AZMPlayerCharacter>(GetPawn());
+    auto* RogueGM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (Slime && ExitWalkTarget.IsSet() && RogueGM && RogueGM->GetRunState() == EZMRogueRunState::RoomExitReady)
+    {
+        const FVector Delta = ExitWalkTarget.GetValue() - Slime->GetActorLocation();
+        if (Delta.SizeSquared2D() < FMath::Square(24.0)) ExitWalkTarget.Reset();
+        else Slime->AddMovementInput(Delta.GetSafeNormal2D());
+    }
     if (Slime && Slime->IsPuddleSliding())
     {
         Slime->PreparePuddleMovement(DeltaTime);
@@ -43,55 +203,25 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     }
     if (!IsLocalPlayerController() || !Slime) return;
 
-    AZMRogueGameMode* RogueGM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
-
     // Roguelike modal & utility hotkeys (only active when AZMRogueGameMode is running).
     if (RogueGM)
     {
-        const EZMRogueRunState State = RogueGM->GetRunState();
+        if (RogueGM->IsWalkingToExit())
+        {
+            bAttackHeldFromAction = bLungeHeldFromKey = false;
+            Slime->SetAttackHeld(false);
+            return; // Keep movement, suppress modal shortcuts and combat polling.
+        }
+        ExitWalkTarget.Reset();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         const bool bLabKey = IsInputKeyDown(EKeys::K) || WasInputKeyJustPressed(EKeys::K);
-        if (bLabKey && !bLabToggleHeld) RogueGM->LabCommand(TEXT("Toggle"));
+        if (bLabKey && !bLabToggleHeld && !RogueModalStateAtInputStart.IsSet()) RogueGM->LabCommand(TEXT("Toggle"));
         bLabToggleHeld = bLabKey;
 #endif
-        if (State == EZMRogueRunState::Drafting || State == EZMRogueRunState::OpeningDraft)
+        if (!RogueGM->IsInputBlockedByModal() && !RogueModalStateAtInputStart.IsSet())
         {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectDraftChoice(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectDraftChoice(1);
-            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->SelectDraftChoice(2);
-            else if (State == EZMRogueRunState::Drafting && WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollDraftChoices();
-        }
-        else if (State == EZMRogueRunState::RouteChoice)
-        {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->SelectRouteOption(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->SelectRouteOption(1);
-        }
-        else if (State == EZMRogueRunState::Shop)
-        {
-            if (WasInputKeyJustPressed(EKeys::One) || WasInputKeyJustPressed(EKeys::NumPadOne)) RogueGM->PurchaseShopOffer(0);
-            else if (WasInputKeyJustPressed(EKeys::Two) || WasInputKeyJustPressed(EKeys::NumPadTwo)) RogueGM->PurchaseShopOffer(1);
-            else if (WasInputKeyJustPressed(EKeys::Three) || WasInputKeyJustPressed(EKeys::NumPadThree)) RogueGM->PurchaseShopOffer(2);
-            else if (WasInputKeyJustPressed(EKeys::Four) || WasInputKeyJustPressed(EKeys::NumPadFour)) RogueGM->PurchaseShopOffer(3);
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->RerollShopOffers();
-            else if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->LeaveShop();
-        }
-        else if (State == EZMRogueRunState::Victory)
-        {
-            if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) RogueGM->ContinueEndlessMode();
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
-        }
-        else if (State == EZMRogueRunState::SummaryPaused)
-        {
-            if (WasInputKeyJustPressed(EKeys::Tab) || WasInputKeyJustPressed(EKeys::Escape)) RogueGM->CloseSummaryModal();
-            else if (WasInputKeyJustPressed(EKeys::R)) RogueGM->StartNewRun();
-        }
-        else if (State == EZMRogueRunState::Dead)
-        {
-            if (WasInputKeyJustPressed(EKeys::R) || WasInputKeyJustPressed(EKeys::Enter)) RogueGM->StartNewRun();
-        }
-        else
-        {
-            if (WasInputKeyJustPressed(EKeys::Tab)) RogueGM->OpenSummaryModal(true);
+            if (ZMRogueModalHotkeys::WasPressed(RogueShortcutPressesThisInput, ZMRogueModalHotkeys::EShortcutKey::Tab))
+                RogueGM->OpenSummaryModal(true);
             else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
             else if (WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
@@ -104,8 +234,9 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
 #endif
         }
 
-        if (RogueGM->IsInputBlockedByModal() || Slime->IsDead())
+        if (RogueGM->IsInputBlockedByModal() || RogueModalStateAtInputStart.IsSet() || Slime->IsDead())
         {
+            bAttackHeldFromAction = false;
             Slime->SetAttackHeld(false);
             Slime->SetPuddleHeld(false);
             Slime->SetGlideHeld(false);
@@ -332,6 +463,9 @@ void AZMPlayerController::ApplyCameraMode()
         FInputModeGameAndUI Mode;
         Mode.SetHideCursorDuringCapture(false);
         Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        if (GetWorld() && GetWorld()->GetAuthGameMode<AZMRogueGameMode>())
+            if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
+                Mode.SetWidgetToFocus(Viewport->GetGameViewportWidget());
         SetInputMode(Mode);
     }
 }
@@ -349,6 +483,7 @@ void AZMPlayerController::Move(const FInputActionValue& Value)
         const FVector2D Axes = Value.Get<FVector2D>();
         const FRotationMatrix Facing(FRotator(0.f, bFreeLook ? GetControlRotation().Yaw : OverheadYaw, 0.f));
         const FVector MoveVector = Facing.GetUnitAxis(EAxis::X)*Axes.Y + Facing.GetUnitAxis(EAxis::Y)*Axes.X;
+        if (!MoveVector.IsNearlyZero()) ExitWalkTarget.Reset();
         LastMoveInput = MoveVector;
         if (auto* Slime = Cast<AZMPlayerCharacter>(Controlled))
         {
@@ -403,6 +538,7 @@ void AZMPlayerController::EndJump()
 
 void AZMPlayerController::StartPuddle()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->SetPuddleHeld(true);
@@ -444,8 +580,27 @@ void AZMPlayerController::StopPuddle()
     }
 }
 
+void AZMPlayerController::BeginExitWalk(const AZMRogueGameMode& GM)
+{
+    // Only project the cursor to this floor. Clicking a label cannot submit a route.
+    if (GM.GetRunState() != EZMRogueRunState::RoomExitReady || bFreeLook) return;
+    int32 Width, Height;
+    GetViewportSize(Width, Height);
+    float X, Y;
+    if (!GetMousePosition(X, Y) || Y < 14.f + 4.6f * FMath::Clamp(Width / 80.f, 11.f, 18.f)) return;
+    FVector Origin, Ray;
+    if (!DeprojectScreenPositionToWorld(X, Y, Origin, Ray) || Ray.Z >= -KINDA_SMALL_NUMBER) return;
+    const FVector Target = Origin + Ray * ((GM.GetArenaFloorZ() - Origin.Z) / Ray.Z);
+    ExitWalkTarget = GM.ClampToArena(Target, 62.f);
+}
+
 void AZMPlayerController::StartAttack()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
+    {
+        BeginExitWalk(*GM);
+        return;
+    }
     bAttackHeldFromAction = true;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
@@ -465,6 +620,7 @@ void AZMPlayerController::StopAttack()
 
 void AZMPlayerController::StartLunge()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->BeginLungeCharge();
@@ -473,6 +629,7 @@ void AZMPlayerController::StartLunge()
 
 void AZMPlayerController::StopLunge()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->ReleaseLungeCharge(ResolveAimDirection(Slime));
@@ -481,6 +638,7 @@ void AZMPlayerController::StopLunge()
 
 void AZMPlayerController::StartRecall()
 {
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->RequestRecall();
