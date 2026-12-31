@@ -398,7 +398,7 @@ private:
     TArray<FTransform> CrowdPoses, CrowdPrevious;
     TArray<float> CrowdData;
     bool bSubmittedWpo = false;
-    // Not an editable default. Activated once by the isolated dev launch.
+    // Transient visual resources, selected once per GameMode before the first mob.
     UPROPERTY(Transient)
     TObjectPtr<UStaticMesh> Mon01VatTestMesh = nullptr;
     UPROPERTY(Transient)
@@ -410,9 +410,7 @@ private:
     bool bMon01VatDrive11Active = false;
     bool bMon01VatDrive11V3Active = false;
     bool bSubmittedVatLayout = false;
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     MON01VATTest::HistoryCutLatch VatHistoryCut;
-#endif
     void InitializeMon01VatDrive11();
 
     // The logical room number survives cycling through the physical cells.
