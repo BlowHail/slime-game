@@ -1,5 +1,6 @@
 #include "ZMRogueEnemy.h"
 
+#include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -13,9 +14,55 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
 #include "ZMRogueRoom.h"
+#include "ZMRogueRoomSeparation.h"
 
 namespace
 {
+    // Test real blocking geometry, not just nominal arena bounds. Other enemy
+    // bodies retain their existing soft separation; only the pawn is handled
+    // by the explicit monotonic 2D clearance test in ZMRoomSeparation.
+    bool IsRoomSeparationPathClear(UWorld& World, const AZMRogueRoom& Room,
+        const UCapsuleComponent& Capsule, const FVector& Start, const FVector& End,
+        const FCollisionQueryParams& BaseQuery, bool bFull)
+    {
+        const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+            Capsule.GetScaledCapsuleRadius(), Capsule.GetScaledCapsuleHalfHeight());
+        const ECollisionChannel Channel = Capsule.GetCollisionObjectType();
+        const FCollisionResponseParams Responses(Capsule.GetCollisionResponseToChannels());
+        const FQuat Rotation = Capsule.GetComponentQuat();
+
+        // Full separation must have a completely clear endpoint; no original
+        // blocker is ignored. Partial retreat checks its endpoint after identifying
+        // the initial convex blocks below.
+        if (bFull && World.OverlapBlockingTestByChannel(End, Rotation, Channel, Shape, BaseQuery, Responses))
+            return false;
+        if (Start.Equals(End, UE_DOUBLE_SMALL_NUMBER)) return bFull;
+
+        FCollisionQueryParams Query = BaseQuery;
+        const FVector Delta = End - Start;
+        // Old unswept movement may already overlap a convex room cube. Allow
+        // retreat/tangential escape from that initial penetration only, after
+        // checking the MTD direction. A convex block's nearest supporting plane
+        // cannot become deeper along/towards its outward normal. Only the short
+        // partial retreat may retain that initial overlap. New blocks always fail.
+        // Re-sweep after each initial overlap, with a strict query budget.
+        for (int32 Attempt = 0; Attempt < 4; ++Attempt)
+        {
+            FHitResult Hit;
+            if (!World.SweepSingleByChannel(Hit, Start, End, Rotation, Channel, Shape, Query, Responses))
+                return bFull || !World.OverlapBlockingTestByChannel(End, Rotation, Channel, Shape, Query, Responses);
+            const auto* Mesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+            if (!Hit.bStartPenetrating || Hit.PenetrationDepth <= 0.f || Hit.GetActor() != &Room || !Mesh ||
+                !Mesh->GetStaticMesh() ||
+                Mesh->GetStaticMesh()->GetPathName() != TEXT("/Engine/BasicShapes/Cube.Cube") ||
+                Hit.Normal.SizeSquared2D() < 0.25 ||
+                FVector::DotProduct(Delta.GetSafeNormal(), Hit.Normal) < -UE_DOUBLE_SMALL_NUMBER)
+                return false;
+            Query.AddIgnoredComponent(Hit.GetComponent());
+        }
+        return false;
+    }
+
     float EnemyRoll(const AZMRogueEnemy& Enemy, float Low, float High)
     {
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
@@ -1340,13 +1387,37 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
         // Exact tangency can repeatedly report a zero-depth penetration in CharacterMovement.
         constexpr double PullbackCm = 0.125;
         const double Separation = CollisionCapsule->GetScaledCapsuleRadius() + PawnRadius + PullbackCm;
-        if (FVector::DistSquared2D(MyLoc, PawnPos) < FMath::Square(Separation) &&
+        const FVector Start = GetActorLocation();
+        if ((FVector::DistSquared2D(MyLoc, PawnPos) < FMath::Square(Separation) ||
+             FVector::DistSquared2D(Start, PawnPos) < FMath::Square(Separation)) &&
             PawnPos.Z - PawnCapsule->GetScaledCapsuleHalfHeight() < GroundZ + 32.f &&
             (!GM->IsInsideArenaBounds(PawnPos, PawnRadius + 8.f) || Room->IsNearGate(PawnPos, PawnRadius + 8.f)))
         {
-            const FVector Away = (MyLoc - PawnPos).GetSafeNormal2D();
-            Placement = GM->ClampToArena(PawnPos + Away * Separation, BodyRadiusCm + 16.f);
-            Placement.Z = MyLoc.Z;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(ZMRoomEnemySeparation), false, this);
+            Query.bFindInitialOverlaps = true;
+            Query.AddIgnoredActor(Player);
+            for (const TWeakObjectPtr<AZMRogueEnemy>& OtherWeak : GM->GetActiveEnemies())
+                if (const AZMRogueEnemy* Other = OtherWeak.Get(); Other && Other != this)
+                    Query.AddIgnoredActor(Other);
+
+            auto ToPoint = [](const FVector& P) { return ZMRoomSeparation::FPoint{P.X, P.Y}; };
+            const auto Resolve = ZMRoomSeparation::Choose(ToPoint(Start), ToPoint(MyLoc),
+                ToPoint(PawnPos), Separation,
+                [&](ZMRoomSeparation::FPoint P)
+                {
+                    return ToPoint(GM->ClampToArena(FVector(P.X, P.Y, MyLoc.Z), BodyRadiusCm + 16.f));
+                },
+                [&](ZMRoomSeparation::FPoint P, bool bFull)
+                {
+                    return IsRoomSeparationPathClear(*GetWorld(), *Room, *CollisionCapsule,
+                        Start, FVector(P.X, P.Y, MyLoc.Z), Query, bFull);
+                });
+
+            // If no full placement or strictly improving swept retreat is
+            // available, keep the actual previous location and try next tick.
+            // Never use the overlapping desired location as the fallback.
+            Placement = Resolve.Result == ZMRoomSeparation::EResult::Held
+                ? Start : FVector(Resolve.Position.X, Resolve.Position.Y, MyLoc.Z);
         }
     }
     SetActorLocation(Placement);

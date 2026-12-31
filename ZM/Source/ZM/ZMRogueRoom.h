@@ -30,6 +30,7 @@ public:
 
 private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Gates[2];
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePosts[4];
     UPROPERTY() TObjectPtr<UBoxComponent> Thresholds[2];
     bool bInside[2] = {};
     int32 OpenCount = 0;

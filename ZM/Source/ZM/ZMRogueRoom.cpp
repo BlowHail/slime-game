@@ -37,8 +37,8 @@ AZMRogueRoom::AZMRogueRoom()
     {
         const FString Name = Side ? TEXT("Right") : TEXT("Left");
         const double Y = Side ? 300 : -300;
-        Block(*(Name+TEXT("PostA")), {925,Y-132,108}, {62,26,216}, true);
-        Block(*(Name+TEXT("PostB")), {925,Y+132,108}, {62,26,216}, true);
+        GatePosts[2*Side] = Block(*(Name+TEXT("PostA")), {925,Y-132,108}, {62,26,216}, true);
+        GatePosts[2*Side+1] = Block(*(Name+TEXT("PostB")), {925,Y+132,108}, {62,26,216}, true);
         Block(*(Name+TEXT("Lintel")), {925,Y,218}, {62,290,24}, true);
         Gates[Side] = Block(*(Name+TEXT("Gate")), {918,Y,100}, {34,238,200}, false);
         Thresholds[Side] = CreateDefaultSubobject<UBoxComponent>(*(Name+TEXT("Threshold")));
@@ -57,11 +57,17 @@ FVector AZMRogueRoom::DoorLocation(int32 Side) const
 
 bool AZMRogueRoom::IsNearGate(const FVector& Position, float Radius) const
 {
-    for (const auto& Gate : Gates)
+    // The solid posts extend beyond the gate slab, so their outer faces
+    // can trap the pawn even when it is outside the original gate radius.
+    const auto IsNearSolid = [&](const UStaticMeshComponent* Mesh)
     {
-        if (Gate->Bounds.GetBox().ComputeSquaredDistanceToPoint(Position) <= FMath::Square(Radius))
-            return true;
-    }
+        return IsValid(Mesh) && Mesh->IsQueryCollisionEnabled() &&
+            Mesh->Bounds.GetBox().ComputeSquaredDistanceToPoint(Position) <= FMath::Square(Radius);
+    };
+    for (const auto& Gate : Gates)
+        if (IsNearSolid(Gate.Get())) return true;
+    for (const auto& Post : GatePosts)
+        if (IsNearSolid(Post.Get())) return true;
     return false;
 }
 
