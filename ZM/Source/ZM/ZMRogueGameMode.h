@@ -6,6 +6,7 @@
 #include "ZMRogueLab.h"
 #include "ZMCrowd.h"
 #include "ZMBal02Telemetry.h"
+#include "ZMBal02Tune.h"
 #include "ZMRogueGameMode.generated.h"
 
 class AZMPlayerCharacter;
@@ -289,6 +290,10 @@ public:
     bool IsBal01ActiveForRoom(int32 Room) const;
     bool IsBal01Sandbox() const { return bBal01Sandbox; }
     bool IsBal02Recording() const { return bBal02RoomOpen && bBal02Observe && bBal01Sandbox && CurrentRoom>=1 && CurrentRoom<=5; }
+    bool IsBal02TuneActiveForRoom(int32 Room) const
+    {
+        return ZMBal02Tune::Active(bBal01Sandbox,bBal01V01,bBal02Observe,bBal02TuneRequested,bBal01Refused,Room);
+    }
     ZMBal02::Source GetBal02Source() const { return Bal02Source; }
     void SetBal02Source(ZMBal02::Source S) { Bal02Source=S; }
     void Bal02Cast(ZMBal02::Source S,int32 ProjectileCount);
@@ -355,6 +360,7 @@ private:
     // Never serialized; set only by explicit standalone test-map launch.
     bool bBal01Sandbox = false;
     bool bBal02Observe = false;
+    bool bBal02TuneRequested = false;
     bool bBal02RoomOpen = false;
     int32 Bal02StartKills = 0;
     double Bal02StartTime = 0.;

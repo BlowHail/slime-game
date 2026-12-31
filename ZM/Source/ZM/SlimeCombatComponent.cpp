@@ -1,4 +1,5 @@
 #include "SlimeCombatComponent.h"
+#include "ZMBal02Tune.h"
 #include "ZMBal01V01.h"
 
 #include "Components/CapsuleComponent.h"
@@ -139,11 +140,17 @@ void USlimeCombatComponent::GetFluidColors(FLinearColor& OutGel, FLinearColor& O
 
 float USlimeCombatComponent::GainNutrition(float RawReward, bool bFromCore)
 {
+    return GainNutritionImpl(RawReward,bFromCore,false);
+}
+
+float USlimeCombatComponent::GainNutritionImpl(float RawReward, bool bFromCore, bool bChompTune)
+{
     USlimeVolumeComponent* Volume = GetVolumeComponent();
     if (!Volume || !FMath::IsFinite(RawReward) || RawReward <= 0.f) return 0.f;
     // Eating an enemy or picking up a Gel Core immediately replenishes spent Ink volume.
     InkSpentMass = FMath::Max(0.f, InkSpentMass - (bFromCore ? 0.22f : 0.28f));
     float Growth = RawReward * FMath::Clamp(BuildStats.DevourVolumeMultiplier, 0.5f, 2.8f);
+    Growth = ZMBal02Tune::PermanentGrowth(Growth,bChompTune,bFromCore,bRogueGrowth);
     if (bRogueGrowth)
     {
         // Use the change in the curve, preserving volume from other sources.
@@ -3077,6 +3084,15 @@ bool USlimeCombatComponent::ExecuteInkSiphonWhip(const FVector& Dir)
     return true;
 }
 
+bool USlimeCombatComponent::MeetsBal02PreChompLimit(FZMCombatTarget Target) const
+{
+    if (const auto* Mob=Target.Resolve())
+        return ZMBal02Tune::WithinPreChompCap(Mob->HP,Mob->MaxHP,BuildStats.DevourHealthPctBonus);
+    const auto* Enemy=Cast<AZMRogueEnemy>(Target.Actor());
+    return IsValid(Enemy) && !Enemy->IsBoss()
+        && ZMBal02Tune::WithinPreChompCap(Enemy->GetCurrentHealth(),Enemy->GetMaxHealth(),BuildStats.DevourHealthPctBonus);
+}
+
 bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step, bool bHeavy)
 {
     UWorld* World = GetWorld();
@@ -3090,6 +3106,9 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
     const float CleaveRadius = BaseRadius * (0.85f + 0.24f * VolScale) * FrenzyRange;
     // Step 0: 135 deg step-in left whip; Step 1: 145 deg gather backhand; Step 2: 360 deg Giant Maw Chomp Finisher!
     const bool bChompFinisher = bHeavy;
+    const auto* TuneGM = bChompFinisher ? Bal02GM() : nullptr;
+    const bool bTuneChomp = TuneGM && BuildStats.AttackForm==ESlimeAttackForm::MawDevour
+        && TuneGM->IsBal02TuneActiveForRoom(TuneGM->GetCurrentRoom());
     const float HalfAngleDeg = bChompFinisher ? 180.f : (Step == 1 ? 72.5f : 67.5f);
     const float HalfAngleCos = bChompFinisher ? -1.1f : FMath::Cos(FMath::DegreesToRadians(HalfAngleDeg));
     const float StepDmgScale = BuildStats.bBal01V01Active ? (bChompFinisher ? 1.80f : (Step==1 ? 1.22f : 1.10f)) : (bChompFinisher ? 2.10f : (Step == 1 ? 1.35f : 1.20f));
@@ -3127,11 +3146,12 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
 
             const bool bIsBoss = Cast<AZMRogueEnemy>(Target.Actor()) && Cast<AZMRogueEnemy>(Target.Actor())->IsBoss();
             // Step 2 Giant Maw Chomp: immediately devours below-threshold non-Boss enemies on impact!
-            if (bChompFinisher && !bIsBoss && CanDevourRef(Target, 0.35f))
+            if (bChompFinisher && !bIsBoss && CanDevourRef(Target, 0.35f)
+                && (!bTuneChomp || MeetsBal02PreChompLimit(Target)))
             {
                 const FVector Loc = TargetPos;
                 const float RawVol = ConsumeObserved(Target,Player,ZMBal02::Source::ChompPreEat);
-                GainNutrition(RawVol, false);
+                GainNutritionImpl(RawVol,false,bTuneChomp);
                 HandleProcOnDevour(Loc);
                 Player->HealPlayer(5.f + BuildStats.DevourHealBonus * 0.4f);
                 if (BuildStats.DevourShockwaveRadiusCm > 1.f) TriggerDevourShockwave(Loc, 0.85f);
@@ -3150,7 +3170,7 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
             {
                 const FVector Loc = Target.Position();
                 const float RawVol = ConsumeObserved(Target,Player,ZMBal02::Source::ChompPostEat);
-                GainNutrition(RawVol, false);
+                GainNutritionImpl(RawVol,false,bTuneChomp);
                 HandleProcOnDevour(Loc);
                 Player->HealPlayer(5.f + BuildStats.DevourHealBonus * 0.4f);
                 if (BuildStats.DevourShockwaveRadiusCm > 1.f) TriggerDevourShockwave(Loc, 0.85f);

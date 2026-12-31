@@ -133,6 +133,9 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
             MetaSaveState = EMetaSaveState::Unloaded;
             bBal01V01 = bRequested;
             bBal02Observe = FParse::Param(Cmd,TEXT("ZMBal02Observe"));
+            bBal02TuneRequested = FParse::Param(Cmd,TEXT("ZMBal02Tune"));
+            if (bBal02TuneRequested)
+                UE_LOG(LogTemp,Display,TEXT("BAL02_TUNE request active=%d (requires V01+Observe in valid sandbox, rooms 1-5)"),IsBal02TuneActiveForRoom(1));
             bBal01FullMeta = FParse::Param(Cmd, TEXT("ZMBal01FullMeta"));
             FParse::Value(Cmd, TEXT("ZMBal01Seed="), Bal01Seed);
             UE_LOG(LogTemp, Display, TEXT("BAL01 start variant=%d seed=%d fullmeta=%d transient_saves_only=1"), bBal01V01, Bal01Seed, bBal01FullMeta);
@@ -972,6 +975,16 @@ void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
     }
 
     BeginBal02Room();
+    if (bBal02TuneRequested && IsBal02TuneActiveForRoom(RoomNum))
+    {
+        const auto* P=GetSlimePlayer();
+        const auto* C=P?P->GetCombatSystem():nullptr;
+        if (C && C->BuildStats.AttackForm==ESlimeAttackForm::MawDevour)
+            UE_LOG(LogTemp,Display,TEXT("BAL02_TUNE room=%d maw=1 pre_chomp_cap=%.3f chomp_nutrition_scale=%.3f"),
+                RoomNum,ZMBal02Tune::PreChompCap(C->BuildStats.DevourHealthPctBonus),ZMBal02Tune::ChompNutritionScale);
+    }
+    else if (bBal02TuneRequested && RoomNum==6)
+        UE_LOG(LogTemp,Display,TEXT("BAL02_TUNE room=6 active=0"));
     if (bBal01Sandbox)
     {
         Bal01GoldExpected = 0.0;

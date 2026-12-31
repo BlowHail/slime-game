@@ -497,6 +497,8 @@ private:
     AZMRogueGameMode* Bal02GM() const;
     void Bal02Cast(ZMBal02::Source S,int32 ProjectileCount);
     float ConsumeObserved(FZMCombatTarget Target,AActor* Devourer,ZMBal02::Source S);
+    bool MeetsBal02PreChompLimit(FZMCombatTarget Target) const;
+    float GainNutritionImpl(float RawReward,bool bFromCore,bool bChompTune);
     float ApplyCombatDamage(FZMCombatTarget Target, float BaseDamage, const FVector& HitDir, float KnockbackSpeed,
         const FVector& HitLoc, bool bIsCrit, bool bIsRecall, bool bTriggeredShred, float StunSec, float BurnDps,
         bool bIsSplit = false, float ProcCoeff = 1.0f, uint32 ProcMask = 0, int32 ProcDepth = 0, ZMBal02::Source Source = ZMBal02::Source::Other);
