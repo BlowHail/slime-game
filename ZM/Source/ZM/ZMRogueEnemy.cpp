@@ -1337,7 +1337,9 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
         const FVector PawnPos = Player->GetActorLocation();
         const auto* PawnCapsule = Player->GetCapsuleComponent();
         const float PawnRadius = PawnCapsule->GetScaledCapsuleRadius();
-        const double Separation = CollisionCapsule->GetScaledCapsuleRadius() + PawnRadius;
+        // Exact tangency can repeatedly report a zero-depth penetration in CharacterMovement.
+        constexpr double PullbackCm = 0.125;
+        const double Separation = CollisionCapsule->GetScaledCapsuleRadius() + PawnRadius + PullbackCm;
         if (FVector::DistSquared2D(MyLoc, PawnPos) < FMath::Square(Separation) &&
             PawnPos.Z - PawnCapsule->GetScaledCapsuleHalfHeight() < GroundZ + 32.f &&
             (!GM->IsInsideArenaBounds(PawnPos, PawnRadius + 8.f) || Room->IsNearGate(PawnPos, PawnRadius + 8.f)))
