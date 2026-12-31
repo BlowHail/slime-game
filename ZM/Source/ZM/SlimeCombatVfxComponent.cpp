@@ -1025,11 +1025,11 @@ void USlimeCombatVfxComponent::ClearRoomEffects()
     HideTurfOverlay();
     Droplets.Reset();
     Spikes.Reset();
-    SlashArcs.Reset();
+    ClearSlashArcInstances();
     ShockRings.Reset();
     ArcBolts.Reset();
     GelPrevious.Reset();
-    for (auto* Pool : {DropletISM.Get(), SpikeISM.Get(), SlashArcISM.Get(), ShockRingISM.Get(),
+    for (auto* Pool : {DropletISM.Get(), SpikeISM.Get(), ShockRingISM.Get(),
         ArcBoltISM.Get(), GelISM.Get(), ThreadISM.Get(), BlobISM.Get(), AcidTrailISM.Get(), TurfPatchISM.Get()})
     {
         if (IsValid(Pool)) Pool->ClearInstances();

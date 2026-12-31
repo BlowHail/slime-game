@@ -1443,7 +1443,13 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                     + SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 14.f)
                     [
                         SNew(STextBlock)
-                        .Text(FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，完成后按 Enter / Space 进入下一房")))
+                        .Text_Lambda([this]()
+                        {
+                            const auto* GM = GetGM();
+                            if (GM && GM->ActiveRoom() && GM->IsBossRoom(GM->GetPendingNextRoom()))
+                                return FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，按 Enter / Space 离店后走入左侧首领门"));
+                            return FText::FromString(TEXT("按 1 / 2 / 3 / 4 购买，R 刷新货架，完成后按 Enter / Space 进入下一房"));
+                        })
                         .Font(UiFont(10))
                         .ColorAndOpacity(FLinearColor(0.76f, 0.82f, 0.90f))
                     ]
@@ -1465,7 +1471,10 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildShopModal()
                             SNew(STextBlock)
                             .Text_Lambda([this]()
                             {
-                                const int32 NextR = GetGM() ? GetGM()->GetPendingNextRoom() : 2;
+                                const auto* GM = GetGM();
+                                const int32 NextR = GM ? GM->GetPendingNextRoom() : 2;
+                                if (GM && GM->ActiveRoom() && GM->IsBossRoom(NextR))
+                                    return FText::FromString(TEXT("整备完成 · 开启首领门 (Enter / Space)"));
                                 return FText::FromString(FString::Printf(TEXT("整备完成 · 进入第 %d 房 (Enter / Space)"), NextR));
                             })
                             .Font(UiFont(12, true))

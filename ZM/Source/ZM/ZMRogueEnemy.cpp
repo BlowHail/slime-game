@@ -12,6 +12,7 @@
 #include "ZMCombatAudioSubsystem.h"
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueRoom.h"
 
 namespace
 {
@@ -1328,7 +1329,25 @@ void AZMRogueEnemy::Tick(float DeltaSeconds)
     const float HalfH = CollisionCapsule ? CollisionCapsule->GetScaledCapsuleHalfHeight() : 54.f;
     if (GM) GroundZ = GM->GetArenaFloorZ();
     MyLoc.Z = static_cast<double>(GroundZ) + static_cast<double>(HalfH);
-    SetActorLocation(MyLoc);
+    // Unswept movement can pin the pawn against a solid wall or a closed gate.
+    // Resolve that penetration on the enemy. Keep MyLoc for the original contact test.
+    FVector Placement = MyLoc;
+    if (const auto* Room = GM ? GM->ActiveRoom() : nullptr; Room && IsValid(Player) && !Player->IsDead())
+    {
+        const FVector PawnPos = Player->GetActorLocation();
+        const auto* PawnCapsule = Player->GetCapsuleComponent();
+        const float PawnRadius = PawnCapsule->GetScaledCapsuleRadius();
+        const double Separation = CollisionCapsule->GetScaledCapsuleRadius() + PawnRadius;
+        if (FVector::DistSquared2D(MyLoc, PawnPos) < FMath::Square(Separation) &&
+            PawnPos.Z - PawnCapsule->GetScaledCapsuleHalfHeight() < GroundZ + 32.f &&
+            (!GM->IsInsideArenaBounds(PawnPos, PawnRadius + 8.f) || Room->IsNearGate(PawnPos, PawnRadius + 8.f)))
+        {
+            const FVector Away = (MyLoc - PawnPos).GetSafeNormal2D();
+            Placement = GM->ClampToArena(PawnPos + Away * Separation, BodyRadiusCm + 16.f);
+            Placement.Z = MyLoc.Z;
+        }
+    }
+    SetActorLocation(Placement);
 
     if (IsValid(Player) && EnemyType != EZMRogueEnemyType::BossEgg)
     {

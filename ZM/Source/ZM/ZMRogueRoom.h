@@ -24,6 +24,7 @@ public:
     FVector FloorCenter() const { return GetActorLocation(); }
     FVector Entry() const { return FloorCenter() + FVector(-550, 0, 99); }
     FVector DoorLocation(int32 Side) const;
+    bool IsNearGate(const FVector& Position, float Radius) const;
     void SetOpenDoors(int32 Count, uint32 Serial, const FVector& PlayerLocation);
     int32 PollEntrance(const FVector& PlayerLocation, uint32 Serial);
 

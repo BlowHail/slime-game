@@ -26,7 +26,11 @@ AZMRogueRoom::AZMRogueRoom()
 
     // Continuous outer collision stops overshoot even while a gate is open.
     Block(TEXT("North"), {HalfX+24,0,70}, {40,2*HalfY+80,160}, true);
-    Block(TEXT("South"), {-HalfX-24,0,70}, {40,2*HalfY+80,160}, true);
+    // Keep the full collision wall, but don't occlude the pawn on the camera side.
+    auto* South = Block(TEXT("South"), {-HalfX-24,0,70}, {40,2*HalfY+80,160}, true);
+    South->SetHiddenInGame(true);
+    South->SetCastShadow(false);
+    Block(TEXT("SouthTrim"), {-HalfX-24,0,5}, {40,2*HalfY+80,30}, false);
     Block(TEXT("West"), {0,-HalfY-24,70}, {2*HalfX+8,40,160}, true);
     Block(TEXT("East"), {0,HalfY+24,70}, {2*HalfX+8,40,160}, true);
     for (int32 Side = 0; Side < 2; ++Side)
@@ -49,6 +53,16 @@ AZMRogueRoom::AZMRogueRoom()
 FVector AZMRogueRoom::DoorLocation(int32 Side) const
 {
     return Thresholds[Side]->GetComponentLocation();
+}
+
+bool AZMRogueRoom::IsNearGate(const FVector& Position, float Radius) const
+{
+    for (const auto& Gate : Gates)
+    {
+        if (Gate->Bounds.GetBox().ComputeSquaredDistanceToPoint(Position) <= FMath::Square(Radius))
+            return true;
+    }
+    return false;
 }
 
 void AZMRogueRoom::SetOpenDoors(int32 Count, uint32 Serial, const FVector& PlayerLocation)
