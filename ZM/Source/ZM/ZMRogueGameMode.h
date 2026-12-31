@@ -284,7 +284,10 @@ public:
     int32 GetAliveBossEggCount() const;
 
     UFUNCTION(BlueprintPure, Category="Rogue|State")
-    float GetEnemyDamageScale() const { return FMath::Min(2.4f, 1.0f + static_cast<float>(FMath::Max(0, CurrentRoom - 1)) * 0.075f); }
+    float GetEnemyDamageScale() const;
+    bool IsBal01ActiveForRoom(int32 Room) const;
+    bool IsBal01Sandbox() const { return bBal01Sandbox; }
+    void ReportBal01() const;
 
     UFUNCTION(BlueprintPure, Category="Rogue|State")
     float GetRoomHpScale(int32 RoomNum) const;
@@ -330,6 +333,18 @@ private:
     int32 CommittedRunKills = 0;
     int32 CommittedRunEssence = 0;
     int32 Gold = 0;
+    // Never serialized; set only by explicit standalone test-map launch.
+    bool bBal01Sandbox = false;
+    bool bBal01Refused = false;
+    bool bBal01V01 = false;
+    bool bBal01FullMeta = false;
+    int32 Bal01Seed = 4316;
+    double Bal01GoldExpected = 0.0;
+    double Bal01GoldOffset = 0.0;
+    int32 Bal01GoldMinted = 0;
+    int32 Bal01RoomStartGold = 0;
+    double Bal01RoomStartTime = 0.;
+    int32 AllocateBal01Gold(EZMRogueEnemyType Type, bool bBoss, float RewardScale);
     int32 DraftRerollsUsed = 0;
     int32 ShopRerollsUsed = 0;
     int32 LastRunEssenceEarned = 0;

@@ -178,6 +178,7 @@ void AZMRogueGameMode::StartLabWave()
 
 void AZMRogueGameMode::LabCommand(FName Action, int32 Value)
 {
+    if (bBal01Sandbox) { UE_LOG(LogTemp, Warning, TEXT("BAL01: Lab mutations disabled")); return; }
     auto* Player = GetSlimePlayer();
     auto* Combat = Player ? Player->GetCombatSystem() : nullptr;
     if (!Combat || !bRunInitialized) return;

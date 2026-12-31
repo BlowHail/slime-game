@@ -71,6 +71,9 @@ struct ZM_API FSlimeBuildStats
 {
     GENERATED_BODY()
 
+    // Runtime-only opt-in; set by the isolated Rogue test map, not Blueprint data.
+    bool bBal01V01Active = false;
+
     /** V0.20.0 Core arena combat attack form. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Build|Form")
     ESlimeAttackForm AttackForm = ESlimeAttackForm::BarrageShot;
@@ -379,13 +382,14 @@ struct ZM_API FSlimeBuildStats
     /** Hard-capped fire rate multiplier (<= 4.5x) so high-rate builds feel punchy without breaking feel. */
     float GetEffectiveFireRateMultiplier() const
     {
-        return FMath::Clamp(FireRateMultiplier, 0.5f, 4.5f);
+        return FMath::Clamp(FireRateMultiplier, 0.5f, bBal01V01Active ? 2.6f : 4.5f);
     }
 
     /** Overflow fire rate beyond 4.5x converts into additive bullet damage (V8.0 ratio 0.45). */
     float GetFireRateOverflowDamagePct() const
     {
-        return FireRateMultiplier > 4.5f ? (FireRateMultiplier - 4.5f) * 0.45f : 0.f;
+        const float Cap = bBal01V01Active ? 2.6f : 4.5f;
+        return FireRateMultiplier > Cap ? (FireRateMultiplier - Cap) * (bBal01V01Active ? .22f : .45f) : 0.f;
     }
 
     /** Computes direct cast projectile damage from additive flat + percentage buckets (before global & crit). */
@@ -404,6 +408,7 @@ struct ZM_API FSlimeBuildStats
     {
         const float SafeVol = FMath::Max(0.f, ActiveVolume);
         const float RawBonus = SafeVol * FMath::Max(0.f, VolumeDamagePerUnit);
+        if (bBal01V01Active) return 1.f + FMath::Min(.8f, RawBonus);
         const float SoftBonus = RawBonus <= 1.8f
             ? RawBonus
             : (1.8f + (RawBonus - 1.8f) / (1.0f + 0.40f * (RawBonus - 1.8f)));

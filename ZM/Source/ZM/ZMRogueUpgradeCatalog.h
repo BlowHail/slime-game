@@ -40,7 +40,10 @@ public:
     /** True if UpgradeId exists and has not reached its MaxStacks cap in Owned. */
     static bool CanApplyUpgrade(
         FName UpgradeId,
-        const TArray<FZMRogueOwnedUpgrade>& Owned);
+        const TArray<FZMRogueOwnedUpgrade>& Owned,
+        const FSlimeBuildStats* CurrentStats = nullptr);
+
+    static FZMRogueUpgradeDef DescribeForBal01(const FZMRogueUpgradeDef& Def, int32 ExistingStacks);
 
     /** Weighted 3-choice roll respecting stack limits, prerequisites, archetype weights, and pre-Boss evolutions. */
     static TArray<FZMRogueDraftChoice> RollDraftChoices(
@@ -52,7 +55,8 @@ public:
         ESlimeMimicCore ActiveCore,
         FRandomStream& Rng,
         EZMRogueArchetype PrimaryArchetype = EZMRogueArchetype::None,
-        FName OpeningResonanceId = NAME_None);
+        FName OpeningResonanceId = NAME_None,
+        const FSlimeBuildStats* CurrentStats = nullptr);
 
     /** Dedicated shop draw: 70% Primary Archetype / 20% Universal / 10% Cross-Archetype with clean fallback. */
     static TOptional<FZMRogueDraftChoice> RollShopCard(
@@ -61,7 +65,8 @@ public:
         ESlimeMimicCore ActiveCore,
         FRandomStream& Rng,
         EZMRogueArchetype PrimaryArchetype = EZMRogueArchetype::None,
-        FName OpeningResonanceId = NAME_None);
+        FName OpeningResonanceId = NAME_None,
+        const FSlimeBuildStats* CurrentStats = nullptr);
 
     /** Applies the selected upgrade or opening resonance to BuildStats and immediate player resources. */
     static bool ApplyUpgrade(

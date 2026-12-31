@@ -1,4 +1,5 @@
 #include "ZMRogueUpgradeCatalog.h"
+#include "ZMBal01V01.h"
 
 #include "SlimeVolumeComponent.h"
 #include "ZMPlayerCharacter.h"
@@ -729,6 +730,25 @@ FString FZMRogueUpgradeCatalog::FindSynergySource(
     return FString();
 }
 
+FZMRogueUpgradeDef FZMRogueUpgradeCatalog::DescribeForBal01(const FZMRogueUpgradeDef& Def, int32 ExistingStacks)
+{
+    FZMRogueUpgradeDef D=Def;
+    const float W=ZMBal01::StackWeight(ExistingStacks);
+    const FName I=Def.Id;
+    if(I==TEXT("all_split")) D.ShortDesc=TEXT("全段弹数 +1（最多7）");
+    else if(I==TEXT("dense_gel")) D.ShortDesc=FString::Printf(TEXT("基础伤 +%.2f · 子弹伤 +%.1f%%"),2.f*W,10.f*W);
+    else if(I==TEXT("hyper_pressure")) D.ShortDesc=FString::Printf(TEXT("子弹伤 +%.1f%% · 弹速 +%.1f%% · 射程 +%.1f%%"),26.f*W,22.f*W,16.f*W);
+    else if(I==TEXT("crystal_crit")) D.ShortDesc=FString::Printf(TEXT("暴击率 +%.1f%% · 暴伤 +%.2f倍"),10.f*W,.20f*W);
+    else if(I==TEXT("rapid_gland")) D.ShortDesc=FString::Printf(TEXT("射速 +%.1f%%（超过2.6倍转伤害）"),18.f*W);
+    else if(I==TEXT("heavy_split")) D.ShortDesc=FString::Printf(TEXT("重击弹数 +1 · 重击伤 +%.1f%%"),13.f*W);
+    else if(I==TEXT("curse_acid_core")) D.ShortDesc=FString::Printf(TEXT("基础伤 +%.2f · 暴击率 +%.1f%%"),4.f*W,10.f*W);
+    else if(I==TEXT("curse_titan")) D.ShortDesc=FString::Printf(TEXT("每1体积伤害 +%.1f%%（总帽80%%）· 体积 +%.3f"),10.f*W,.35f*W);
+    else if(I==TEXT("curse_overdrive")) D.ShortDesc=FString::Printf(TEXT("射速 +%.1f%% · 子弹伤 +%.1f%% · 黏液上限 +4"),30.f*W,25.f*W);
+    else return D;
+    D.DetailedPosDesc=FString::Printf(TEXT("BAL-01 V0.1 第%d层：%s。数值为当前层增量（受总帽限制），机制与排异负面不稀释。"),ExistingStacks+1,*D.ShortDesc);
+    return D;
+}
+
 TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
     int32 Count,
     int32 CurrentRoom,
@@ -738,8 +758,9 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
     ESlimeMimicCore ActiveCore,
     FRandomStream& Rng,
     EZMRogueArchetype PrimaryArchetype,
-    FName OpeningResonanceId)
+    FName OpeningResonanceId, const FSlimeBuildStats* CurrentStats)
 {
+    const bool bBal = CurrentStats && CurrentStats->bBal01V01Active;
     struct FWeightedCandidate
     {
         const FZMRogueUpgradeDef* Def = nullptr;
@@ -759,6 +780,7 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
             if (O.Id == Def.Id) { Stacks = O.Stacks; break; }
         }
         if (Def.MaxStacks > 0 && Stacks >= Def.MaxStacks) continue;
+        if (bBal && !CanApplyUpgrade(Def.Id,Owned,CurrentStats)) continue;
         if (!ArePrerequisitesMet(Def, Owned, OpeningResonanceId)) continue;
 
         FWeightedCandidate Cand;
@@ -770,9 +792,9 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
         float W = 1.0f;
         if (bIsBossReward)
         {
-            if (Def.Tier == EZMRogueUpgradeTier::Epic) W = 2.6f;
-            else if (Def.Tier == EZMRogueUpgradeTier::Rare) W = 2.2f;
-            else W = 0.35f;
+            if (Def.Tier == EZMRogueUpgradeTier::Epic) W = bBal ? 2.2f : 2.6f;
+            else if (Def.Tier == EZMRogueUpgradeTier::Rare) W = bBal ? 2.f : 2.2f;
+            else W = bBal ? .55f : .35f;
         }
         else
         {
@@ -782,10 +804,10 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
 
         // Doc 26 §05 weighting: primary archetype x3, active synergy x1.5 (take highest multiplier)
         float DirMult = 1.0f;
-        if (PrimaryArchetype != EZMRogueArchetype::None && Def.Archetype == PrimaryArchetype) DirMult = FMath::Max(DirMult, 3.0f);
+        if (PrimaryArchetype != EZMRogueArchetype::None && Def.Archetype == PrimaryArchetype) DirMult = FMath::Max(DirMult, bBal ? 2.5f : 3.0f);
         if (bHasSyn) DirMult = FMath::Max(DirMult, 1.5f);
         if (Def.bIsEvolution) DirMult = FMath::Max(DirMult, 3.5f);
-        Cand.Weight = W * DirMult;
+        Cand.Weight = W * DirMult * (bBal ? ZMBal01::RepeatWeight(Stacks) : 1.f);
 
         if (Def.bIsEvolution) EligibleEvolutionIndices.Add(Pool.Num());
         Pool.Add(MoveTemp(Cand));
@@ -804,11 +826,12 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
         Pool.RemoveAt(EvoPoolIdx);
 
         FZMRogueDraftChoice Choice;
-        Choice.Def = *Picked.Def;
+        Choice.Def = bBal ? DescribeForBal01(*Picked.Def,Picked.ExistingStacks) : *Picked.Def;
         Choice.SynergySourceName = Picked.SynergySource;
         Choice.NextStackLevel = Picked.ExistingStacks + 1;
         Choice.bIsRoomClear = bIsRoomClear;
         Picks.Add(MoveTemp(Choice));
+        if (bBal && Picked.Def->bIsCurse) ++CursesPicked;
     }
 
     while (Picks.Num() < Count && !Pool.IsEmpty())
@@ -821,9 +844,16 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
             if (Prev.Def.Archetype == PrimaryArchetype) { bHasPrimaryAlready = true; break; }
         }
         const bool bPreferCrossSlot = (Count >= 2 && Picks.Num() == Count - 1 && PrimaryArchetype != EZMRogueArchetype::None && bHasPrimaryAlready);
+        bool bForcePrimary = false;
+        if (bBal && !bHasPrimaryAlready && PrimaryArchetype != EZMRogueArchetype::None)
+        {
+            for (const auto& C : Pool)
+                if (C.Def->Archetype == PrimaryArchetype && (!C.Def->bIsCurse || CursesPicked < MaxCurses)) { bForcePrimary = true; break; }
+        }
         auto ShouldSkip = [&](const FWeightedCandidate& C, bool bStrictCross)
         {
             if (C.Def->bIsCurse && CursesPicked >= MaxCurses && Pool.Num() > (Count - Picks.Num() + 1)) return true;
+            if (bForcePrimary && C.Def->Archetype != PrimaryArchetype) return true;
             if (bStrictCross && C.Def->Archetype == PrimaryArchetype) return true;
             return false;
         };
@@ -855,7 +885,7 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
         Pool.RemoveAt(ChosenIdx);
 
         FZMRogueDraftChoice Choice;
-        Choice.Def = *Picked.Def;
+        Choice.Def = bBal ? DescribeForBal01(*Picked.Def,Picked.ExistingStacks) : *Picked.Def;
         Choice.SynergySourceName = Picked.SynergySource;
         Choice.NextStackLevel = Picked.ExistingStacks + 1;
         Choice.bIsRoomClear = bIsRoomClear;
@@ -883,7 +913,7 @@ TArray<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollDraftChoices(
     return Picks;
 }
 
-bool FZMRogueUpgradeCatalog::CanApplyUpgrade(FName UpgradeId, const TArray<FZMRogueOwnedUpgrade>& Owned)
+bool FZMRogueUpgradeCatalog::CanApplyUpgrade(FName UpgradeId, const TArray<FZMRogueOwnedUpgrade>& Owned, const FSlimeBuildStats* CurrentStats)
 {
     const FZMRogueUpgradeDef* Def = FindById(UpgradeId);
     if (!Def) return false;
@@ -891,6 +921,16 @@ bool FZMRogueUpgradeCatalog::CanApplyUpgrade(FName UpgradeId, const TArray<FZMRo
     {
         const int32 Existing = GetOwnedStacks(Owned, Def->Id);
         if (Existing >= Def->MaxStacks) return false;
+    }
+    if (CurrentStats && CurrentStats->bBal01V01Active)
+    {
+        const auto& B = *CurrentStats;
+        if (UpgradeId==TEXT("all_split") && B.AllStepSplitCount>=7) return false;
+        if (UpgradeId==TEXT("rapid_gland") && B.FireRateMultiplier>=8.f) return false;
+        if (UpgradeId==TEXT("dense_gel") && B.CastFlatDamageBonus>=120.f && B.CastDamageBonusPct>=6.f) return false;
+        if (UpgradeId==TEXT("hyper_pressure") && B.CastDamageBonusPct>=6.f && B.ProjectileSpeedMultiplier>=2.8f && B.ProjectileRangeMultiplier>=2.3f) return false;
+        if (UpgradeId==TEXT("crystal_crit") && B.CritChance>=.70f && B.CritDamageMultiplier>=2.5f) return false;
+        if (UpgradeId==TEXT("heavy_split") && B.GetShotCountForStep(true)>=11 && B.HeavyDamageBonusPct>=3.f) return false;
     }
     return true;
 }
@@ -901,8 +941,9 @@ TOptional<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollShopCard(
     ESlimeMimicCore ActiveCore,
     FRandomStream& Rng,
     EZMRogueArchetype PrimaryArchetype,
-    FName OpeningResonanceId)
+    FName OpeningResonanceId, const FSlimeBuildStats* CurrentStats)
 {
+    const bool bBal = CurrentStats && CurrentStats->bBal01V01Active;
     struct FShopCand
     {
         const FZMRogueUpgradeDef* Def = nullptr;
@@ -919,6 +960,7 @@ TOptional<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollShopCard(
     {
         const int32 Existing = GetOwnedStacks(Owned, Def.Id);
         if (Def.MaxStacks > 0 && Existing >= Def.MaxStacks) continue;
+        if (bBal && !CanApplyUpgrade(Def.Id,Owned,CurrentStats)) continue;
         if (!ArePrerequisitesMet(Def, Owned, OpeningResonanceId)) continue;
 
         FShopCand C;
@@ -930,7 +972,7 @@ TOptional<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollShopCard(
             : ((Def.Tier == EZMRogueUpgradeTier::Epic) ? 0.95f : 1.0f);
         if (Def.bIsEvolution) W = 2.2f;
         if (!C.SynergySource.IsEmpty()) W *= 1.4f;
-        if (Existing > 0) W *= 0.72f;
+        if (Existing > 0) W *= bBal ? ZMBal01::RepeatWeight(Existing) : .72f;
         C.Weight = FMath::Max(0.1f, W);
 
         if (PrimaryArchetype != EZMRogueArchetype::None && Def.Archetype == PrimaryArchetype)
@@ -947,7 +989,7 @@ TOptional<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollShopCard(
         }
     }
 
-    auto PickFromBucket = [&Rng](const TArray<FShopCand>& Bucket) -> TOptional<FZMRogueDraftChoice>
+    auto PickFromBucket = [&Rng,bBal](const TArray<FShopCand>& Bucket) -> TOptional<FZMRogueDraftChoice>
     {
         if (Bucket.IsEmpty()) return {};
         float TotalW = 0.f;
@@ -961,7 +1003,7 @@ TOptional<FZMRogueDraftChoice> FZMRogueUpgradeCatalog::RollShopCard(
         }
         const FShopCand& Picked = Bucket[Idx];
         FZMRogueDraftChoice Choice;
-        Choice.Def = *Picked.Def;
+        Choice.Def = bBal ? DescribeForBal01(*Picked.Def,Picked.ExistingStacks) : *Picked.Def;
         Choice.SynergySourceName = Picked.SynergySource;
         Choice.NextStackLevel = Picked.ExistingStacks + 1;
         Choice.bIsRoomClear = false;
@@ -1024,7 +1066,9 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
     AZMPlayerCharacter* Player,
     TArray<FZMRogueOwnedUpgrade>& InOutOwned)
 {
-    if (!CanApplyUpgrade(UpgradeId, InOutOwned)) return false;
+    if (!CanApplyUpgrade(UpgradeId, InOutOwned, &B)) return false;
+    const bool bBal = B.bBal01V01Active;
+    const float W = bBal ? ZMBal01::StackWeight(GetOwnedStacks(InOutOwned,UpgradeId)) : 1.f;
     const FZMRogueUpgradeDef* Def = FindById(UpgradeId);
     if (!Def) return false;
 
@@ -1103,7 +1147,7 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
     // --- New Mechanism Cards ---
     else if (UpgradeId == TEXT("all_split"))
     {
-        B.AllStepSplitCount = FMath::Min(7, B.AllStepSplitCount + 2);
+        B.AllStepSplitCount = FMath::Min(7, B.AllStepSplitCount + (bBal ? 1 : 2));
         B.SplitFanAngleDeg = 36.f;
     }
     else if (UpgradeId == TEXT("acid_pierce"))
@@ -1178,11 +1222,11 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
         B.PuddleCooldownMultiplier = FMath::Max(0.35f, B.PuddleCooldownMultiplier - 0.20f);
     }
     // --- V8.0 Existing Cards ---
-    else if (UpgradeId == TEXT("dense_gel"))        { B.CastFlatDamageBonus += 5.f; B.CastDamageBonusPct += 0.16f; }
-    else if (UpgradeId == TEXT("hyper_pressure"))   { B.CastDamageBonusPct += 0.38f; B.ProjectileSpeedMultiplier += 0.22f; B.ProjectileRangeMultiplier += 0.16f; }
-    else if (UpgradeId == TEXT("crystal_crit"))     { B.CritChance += 0.16f; B.CritDamageMultiplier += 0.30f; }
-    else if (UpgradeId == TEXT("rapid_gland"))      { AddFireRateWithOverflow(B, 0.25f); }
-    else if (UpgradeId == TEXT("heavy_split"))      { B.HeavySplitCount += 2; B.HeavyDamageBonusPct += 0.18f; }
+    else if (UpgradeId == TEXT("dense_gel"))        { B.CastFlatDamageBonus += (bBal ? 2.f*W : 5.f); B.CastDamageBonusPct += (bBal ? .10f*W : .16f); }
+    else if (UpgradeId == TEXT("hyper_pressure"))   { B.CastDamageBonusPct += (bBal ? .26f*W : .38f); B.ProjectileSpeedMultiplier += .22f*W; B.ProjectileRangeMultiplier += .16f*W; }
+    else if (UpgradeId == TEXT("crystal_crit"))     { B.CritChance += (bBal ? .10f*W : .16f); B.CritDamageMultiplier += (bBal ? .20f*W : .30f); }
+    else if (UpgradeId == TEXT("rapid_gland"))      { AddFireRateWithOverflow(B, bBal ? .18f*W : .25f); }
+    else if (UpgradeId == TEXT("heavy_split"))      { B.HeavySplitCount += bBal ? 1 : 2; B.HeavyDamageBonusPct += (bBal ? .13f*W : .18f); }
     else if (UpgradeId == TEXT("ricochet_glob"))    { B.ProjectileBounces += 1; B.BounceDamageBonusPct += 0.18f; }
     else if (UpgradeId == TEXT("blob_capacity"))    { B.MaxActiveBlobs += 4; }
     else if (UpgradeId == TEXT("garrote_master"))   { B.ShredThreshold = FMath::Max(2, B.ShredThreshold - 1); B.ShredBonusMultiplier += 0.35f; }
@@ -1205,18 +1249,18 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
         B.ShieldPerTrigger += 18.f;
         if (Player) Player->AddShield(18.f);
     }
-    else if (UpgradeId == TEXT("curse_acid_core"))  { B.CastFlatDamageBonus += 10.f; B.CritChance += 0.14f; B.DamageTakenMultiplier += 0.18f; B.CurseCount += 1; }
+    else if (UpgradeId == TEXT("curse_acid_core"))  { B.CastFlatDamageBonus += (bBal ? 4.f*W : 10.f); B.CritChance += (bBal ? .10f*W : .14f); B.DamageTakenMultiplier += 0.18f; B.CurseCount += 1; }
     else if (UpgradeId == TEXT("curse_titan"))
     {
-        B.VolumeDamagePerUnit += 0.28f;
+        B.VolumeDamagePerUnit += (bBal ? .10f*W : .28f);
         B.DamageTakenMultiplier += 0.10f;
         B.CurseCount += 1;
         if (Player && Player->GetSlimeVolumeControl())
         {
-            Player->GetSlimeVolumeControl()->AddPermanentVolume(0.35f);
+            Player->GetSlimeVolumeControl()->AddPermanentVolume(.35f*W);
         }
     }
-    else if (UpgradeId == TEXT("curse_overdrive"))  { AddFireRateWithOverflow(B, 0.45f); B.CastDamageBonusPct += 0.25f; B.MaxActiveBlobs += 4; B.MassCostMultiplier += 0.45f; B.CurseCount += 1; }
+    else if (UpgradeId == TEXT("curse_overdrive"))  { AddFireRateWithOverflow(B, bBal ? .30f*W : .45f); B.CastDamageBonusPct += .25f*W; B.MaxActiveBlobs += 4; B.MassCostMultiplier += 0.45f; B.CurseCount += 1; }
     else if (UpgradeId == TEXT("curse_dragonblood"))
     {
         B.RecallDamageMultiplier += 0.50f;
@@ -1250,9 +1294,20 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
     ClampBuildStats(B);
     if (Player) Player->SyncHealthBounds();
 
+    const auto AppliedDef = bBal ? DescribeForBal01(*Def,GetOwnedStacks(InOutOwned,UpgradeId)) : *Def;
+    const auto AppliedSummary = AppliedDef.ShortNegDesc.IsEmpty() ? AppliedDef.ShortDesc
+        : FString::Printf(TEXT("%s · %s"),*AppliedDef.ShortDesc,*AppliedDef.ShortNegDesc);
     for (FZMRogueOwnedUpgrade& O : InOutOwned)
     {
-        if (O.Id == Def->Id) { O.Stacks += 1; return true; }
+        if (O.Id == Def->Id)
+        {
+            O.Stacks += 1;
+            if (bBal && AppliedDef.ShortDesc != Def->ShortDesc)
+                O.SummaryDesc=FString::Printf(TEXT("最近实验层：%s"),*AppliedSummary);
+            else if (O.SummaryDesc.StartsWith(TEXT("最近实验层：")))
+                O.SummaryDesc=FString::Printf(TEXT("最近层：%s"),*AppliedSummary);
+            return true;
+        }
     }
 
     FZMRogueOwnedUpgrade NewEntry;
@@ -1261,9 +1316,8 @@ bool FZMRogueUpgradeCatalog::ApplyUpgrade(
     NewEntry.Tier = Def->Tier;
     NewEntry.bIsCurse = Def->bIsCurse;
     NewEntry.Stacks = 1;
-    NewEntry.SummaryDesc = Def->ShortNegDesc.IsEmpty()
-        ? Def->ShortDesc
-        : FString::Printf(TEXT("%s · %s"), *Def->ShortDesc, *Def->ShortNegDesc);
+    NewEntry.SummaryDesc = bBal && AppliedDef.ShortDesc != Def->ShortDesc
+        ? FString::Printf(TEXT("最近实验层：%s"),*AppliedSummary) : AppliedSummary;
     InOutOwned.Add(MoveTemp(NewEntry));
     return true;
 }

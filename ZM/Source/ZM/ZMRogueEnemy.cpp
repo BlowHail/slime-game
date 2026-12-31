@@ -782,7 +782,11 @@ float AZMRogueEnemy::ConsumeByDevour_Implementation(AActor* Devourer)
         {
             Player->HealPlayer(30.f); // 40 total with the standard devour heal.
         }
-        if (GM)
+        if (GM && GM->IsBal01ActiveForRoom(GM->GetCurrentRoom()))
+        {
+            GM->AwardDevourGold(GetActorLocation(), EnemyType);
+        }
+        else if (GM)
         {
             const int32 Bonus = FMath::Max(0, (GM->GetCurrentRoom() - 1) / 3);
             const int32 GoldGain = 90 + Bonus * 25;

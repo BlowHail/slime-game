@@ -1898,8 +1898,13 @@ void SZMRogueOverlay::RebuildSummaryDetails()
 
     const FSlimeBuildStats B = (Player && Player->GetCombatSystem()) ? Player->GetCombatSystem()->BuildStats : FSlimeBuildStats();
     const USlimeCombatComponent* Combat = Player ? Player->GetCombatSystem() : nullptr;
-    const float LightDmg = Combat ? B.GetEffectiveCastDamage(Combat->LightCastDamage, false, 0) : 16.f;
-    const float HeavyDmg = Combat ? B.GetEffectiveCastDamage(Combat->HeavyCastDamage, true, 0) : 28.f;
+    const bool bBal = B.bBal01V01Active;
+    const bool bBalShot = bBal && (B.AttackForm==ESlimeAttackForm::BarrageShot || B.AttackForm==ESlimeAttackForm::InkSplatter);
+    const float BaseScale = bBalShot && B.AttackForm==ESlimeAttackForm::InkSplatter ? 1.32f : 1.f;
+    const float LightDmg = Combat ? B.GetEffectiveCastDamage(Combat->LightCastDamage * BaseScale, false, 0)
+        * (bBalShot ? ZMBal01::SplitScale(B.GetShotCountForStep(false)) : 1.f) : 16.f;
+    const float HeavyDmg = Combat ? B.GetEffectiveCastDamage(Combat->HeavyCastDamage * BaseScale, true, 0)
+        * (bBalShot ? ZMBal01::SplitScale(B.GetShotCountForStep(true)) : 1.f) : 28.f;
     const float EffFire = B.GetEffectiveFireRateMultiplier();
     const TCHAR* MimicStr = (!Combat || Combat->MimicCore == ESlimeMimicCore::PureFluid)
         ? TEXT("裸态纯流体")
@@ -1927,9 +1932,10 @@ void SZMRogueOverlay::RebuildSummaryDetails()
         SNew(STextBlock).Text(FText::FromString(TEXT("当前完整战斗属性"))).Font(UiFont(11, true)).ColorAndOpacity(FLinearColor(0.45f, 0.90f, 0.98f))
     ];
     AddAttrRow(TEXT("核心流派"), FZMRogueUpgradeCatalog::GetArchetypeDisplayName(GM->GetPrimaryArchetype()));
-    AddAttrRow(TEXT("子弹直伤"), FString::Printf(TEXT("%.0f ~ %.0f"), LightDmg, HeavyDmg));
-    AddAttrRow(TEXT("暴击率 / 暴伤"), FString::Printf(TEXT("%.0f%% / %.0f%%"), B.CritChance * 100.f, B.CritDamageMultiplier * 100.f));
-    AddAttrRow(TEXT("甩胶射速"), FString::Printf(TEXT("%.2fx%s"), EffFire, EffFire >= 4.499f ? TEXT(" MAX") : TEXT("")));
+    AddAttrRow(bBalShot ? TEXT("单枚子弹伤(未计全局)") : bBal ? TEXT("甩胶基伤(非挥鞭)") : TEXT("子弹直伤"), FString::Printf(TEXT("%.0f ~ %.0f"), LightDmg, HeavyDmg));
+    AddAttrRow(bBal ? TEXT("基础暴击率 / 暴伤") : TEXT("暴击率 / 暴伤"), FString::Printf(TEXT("%.0f%% / %.0f%%"),
+        (bBal ? FMath::Min(B.CritChance,.70f) : B.CritChance) * 100.f, (bBal ? FMath::Min(B.CritDamageMultiplier,2.5f) : B.CritDamageMultiplier) * 100.f));
+    AddAttrRow(TEXT("甩胶射速"), FString::Printf(TEXT("%.2fx%s"), EffFire, EffFire >= (bBal ? 2.599f : 4.499f) ? TEXT(" MAX") : TEXT("")));
     AddAttrRow(TEXT("黏液上限"), FString::Printf(TEXT("%d 团"), B.MaxActiveBlobs));
     AddAttrRow(TEXT("分裂 / 穿透 / 墙反"), FString::Printf(TEXT("%d(%d) / %d / %d"), B.GetShotCountForStep(true), B.AllStepSplitCount, B.ProjectilePierceCount, B.WallBounces));
     if (B.KillExplodeDamage > 0.f || B.KillSplitShardCount > 0)
@@ -2577,6 +2583,8 @@ FText SZMRogueOverlay::GetSummaryTitleText() const
 FText SZMRogueOverlay::GetSummarySubText() const
 {
     const AZMRogueGameMode* GM = GetGM();
+    if (GM && GM->IsBal01Sandbox() && !GM->IsSummaryManualMode())
+        return FText::FromString(TEXT("BAL-01：本轮样本已结束，按 Enter / R 开始新样本（不可保留构筑复活）"));
     return (GM && GM->IsSummaryManualMode())
         ? FText::FromString(TEXT("随时查看当前完整属性与全部已获取词条（按 Esc/Tab 继续战斗 · R 重新开局）"))
         : FText::FromString(TEXT("按 Enter / R 快速重新开局，或保留当前构筑复活重打本房"));
@@ -2591,7 +2599,7 @@ EVisibility SZMRogueOverlay::GetManualResumeVisibility() const
 EVisibility SZMRogueOverlay::GetDeathReviveVisibility() const
 {
     const AZMRogueGameMode* GM = GetGM();
-    return (GM && !GM->IsSummaryManualMode()) ? EVisibility::Visible : EVisibility::Collapsed;
+    return (GM && !GM->IsSummaryManualMode() && !GM->IsBal01Sandbox()) ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
 FText SZMRogueOverlay::GetSummaryKpiRoom() const

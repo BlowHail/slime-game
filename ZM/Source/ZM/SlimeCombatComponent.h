@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "SlimeBuildStats.h"
 #include "ZMCombatTarget.h"
+#include "ZMBal01V01.h"
 #include "SlimeCombatComponent.generated.h"
 
 class USlimeCombatVfxComponent;
@@ -190,7 +191,7 @@ public:
     float GetNutrition() const { return Nutrition; }
 
     UFUNCTION(BlueprintPure, Category="Slime|Build")
-    float GetGrowthDamageBonus() const { return Nutrition / (1500.f + Nutrition); }
+    float GetGrowthDamageBonus() const { return BuildStats.bBal01V01Active ? ZMBal01::NutritionDamage(Nutrition) : Nutrition / (1500.f + Nutrition); }
 
     float GetGlobalDamageMult() const;
 
@@ -252,7 +253,7 @@ public:
     float GetDevourFrenzyRemaining() const { return DevourFrenzyRemaining; }
 
     float GetFrenzyMoveSpeedMultiplier() const { return 1.0f + 0.06f * static_cast<float>(DevourFrenzyStacks); }
-    float GetFrenzyAttackSpeedMultiplier() const { return 1.0f + 0.12f * static_cast<float>(DevourFrenzyStacks); }
+    float GetFrenzyAttackSpeedMultiplier() const { return 1.0f + (BuildStats.bBal01V01Active ? .08f : .12f) * static_cast<float>(DevourFrenzyStacks); }
     float GetFrenzyRangeMultiplier() const { return 1.0f + 0.10f * static_cast<float>(DevourFrenzyStacks); }
 
     /** V0.20.1 Hunting Frenzy stacks (0..5 from item_frenzy_kill) & proc telemetry. */
@@ -266,7 +267,7 @@ public:
 
     float GetHuntFrenzyAttackSpeedMultiplier() const
     {
-        return 1.0f + FMath::Min(0.80f, 0.06f * static_cast<float>(HuntFrenzyStacks * BuildStats.FrenzyKillStacks));
+        return 1.0f + FMath::Min(BuildStats.bBal01V01Active ? .40f : .80f, 0.06f * static_cast<float>(HuntFrenzyStacks * BuildStats.FrenzyKillStacks));
     }
 
     UFUNCTION(BlueprintPure, Category="Slime|Combat")

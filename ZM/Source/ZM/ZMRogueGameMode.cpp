@@ -1,4 +1,8 @@
 #include "ZMRogueGameMode.h"
+#include "ZMBal01V01.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "HAL/IConsoleManager.h"
 
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -103,6 +107,36 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
             bAutoCenterOnPlayerSpawn = false;
             bEnableArenaBoundaryWalls = false;
         }
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        const TCHAR* Cmd = FCommandLine::Get();
+        const bool bRequested = FParse::Param(Cmd, TEXT("ZMBal01V01"));
+        const bool bControl = FParse::Param(Cmd, TEXT("ZMBal01Control"));
+        FString UserDir;
+        if (bRequested || bControl)
+        {
+            // Fail closed: an accidental invocation must not touch production save slots.
+            if (bRequested == bControl || Rooms.IsEmpty() || GetWorld()->WorldType != EWorldType::Game
+                || !FParse::Value(Cmd, TEXT("UserDir="), UserDir) || UserDir.IsEmpty())
+            {
+                bRunInitialized = true;
+                bBal01Sandbox = true;
+                bBal01Refused = true;
+                bRunTaintedByDevTools = true;
+                SetCombatPaused(true);
+                UE_LOG(LogTemp, Error, TEXT("BAL01 REFUSED: standalone LVL_RogueRoomFlowTest, one mode flag and separate -UserDir required"));
+                return;
+            }
+            bBal01Sandbox = true;
+            // Discard any UI-driven early in-memory meta object; a sample starts
+            // with the explicit zero/full transient profile, never a loaded save.
+            MetaSave = nullptr;
+            MetaSaveState = EMetaSaveState::Unloaded;
+            bBal01V01 = bRequested;
+            bBal01FullMeta = FParse::Param(Cmd, TEXT("ZMBal01FullMeta"));
+            FParse::Value(Cmd, TEXT("ZMBal01Seed="), Bal01Seed);
+            UE_LOG(LogTemp, Display, TEXT("BAL01 start variant=%d seed=%d fullmeta=%d transient_saves_only=1"), bBal01V01, Bal01Seed, bBal01FullMeta);
+        }
+#endif
         PlayerStartLocation = Player->GetActorLocation();
         if (bAutoCenterOnPlayerSpawn)
         {
@@ -219,8 +253,31 @@ FVector AZMRogueGameMode::FindSafeSpawnPosition(float MinDistFromPlayerCm) const
     return ClampToArena(ArenaCenter + FVector(ArenaHalfExtentX * 0.65, 0.0, 0.0), 120.f);
 }
 
+namespace
+{
+ZMBal01::Kind BalKind(EZMRogueRoomKind K)
+{
+    switch(K)
+    {
+    case EZMRogueRoomKind::Elite: return ZMBal01::Kind::Elite;
+    case EZMRogueRoomKind::BountySwarm: return ZMBal01::Kind::Bounty;
+    case EZMRogueRoomKind::Boss: return ZMBal01::Kind::Boss;
+    default: return ZMBal01::Kind::Standard;
+    }
+}
+}
+bool AZMRogueGameMode::IsBal01ActiveForRoom(int32 Room) const
+{
+    return ZMBal01::Active(bBal01Sandbox && bBal01V01, Room);
+}
+float AZMRogueGameMode::GetEnemyDamageScale() const
+{
+    if (IsBal01ActiveForRoom(CurrentRoom)) return ZMBal01::EnemyDamage(CurrentRoom, BalKind(CurrentRoomKind));
+    return FMath::Min(2.4f, 1.0f + static_cast<float>(FMath::Max(0, CurrentRoom - 1)) * 0.075f);
+}
 float AZMRogueGameMode::GetRoomHpScale(int32 RoomNum) const
 {
+    if (IsBal01ActiveForRoom(RoomNum)) return ZMBal01::ActorHP(RoomNum);
     const float R = static_cast<float>(FMath::Max(0, RoomNum - 1));
     return 1.0f + R * 0.30f + R * R * 0.045f;
 }
@@ -240,6 +297,18 @@ void AZMRogueGameMode::EnsureMetaSaveLoaded()
 {
     if (MetaSaveState != EMetaSaveState::Unloaded && IsValid(MetaSave)) return;
 
+    if (bBal01Sandbox)
+    {
+        MetaSave = Cast<UZMRogueSaveGame>(UGameplayStatics::CreateSaveGameObject(UZMRogueSaveGame::StaticClass()));
+        MetaSaveState = EMetaSaveState::CorruptedReadOnly;
+        if (IsValid(MetaSave) && bBal01FullMeta)
+        {
+            MetaSave->MetaHealthLevel = UZMRogueSaveGame::MaxMetaHealthLevel;
+            MetaSave->MetaGoldLevel = UZMRogueSaveGame::MaxMetaGoldLevel;
+            MetaSave->MetaDiscountLevel = UZMRogueSaveGame::MaxMetaDiscountLevel;
+        }
+        return;
+    }
     const FString PrimarySlot = UZMRogueSaveGame::GetPrimarySlotName();
     const FString BackupSlot = UZMRogueSaveGame::GetBackupSlotName();
     const bool bPrimaryExists = UGameplayStatics::DoesSaveGameExist(PrimarySlot, UZMRogueSaveGame::DefaultUserIndex);
@@ -290,6 +359,7 @@ void AZMRogueGameMode::EnsureMetaSaveLoaded()
 
 bool AZMRogueGameMode::SaveMetaProgress()
 {
+    if (bBal01Sandbox) return false;
     EnsureMetaSaveLoaded();
     if (!IsValid(MetaSave)) return false;
     if (MetaSaveState == EMetaSaveState::CorruptedReadOnly)
@@ -437,6 +507,11 @@ bool AZMRogueGameMode::PurchaseMetaTalent(int32 TalentIndex)
 
 float AZMRogueGameMode::GetCurrentRoomGoldMultiplier() const
 {
+    if (IsBal01ActiveForRoom(CurrentRoom))
+    {
+        if (CurrentRoomKind == EZMRogueRoomKind::Elite) return 1.45f;
+        if (CurrentRoomKind == EZMRogueRoomKind::BountySwarm) return 1.20f;
+    }
     if (CurrentRoomKind == EZMRogueRoomKind::Elite) return 2.0f;
     if (CurrentRoomKind == EZMRogueRoomKind::BountySwarm) return 1.8f;
     return 1.0f;
@@ -692,7 +767,9 @@ void AZMRogueGameMode::ExitLabToRunState()
 
 void AZMRogueGameMode::StartNewRun()
 {
+    if (bBal01Refused) return;
     ExitLabToRunState();
+    if (bBal01Sandbox) Rng.Initialize(Bal01Seed);
     EnsureMetaSaveLoaded();
     if (IsValid(MetaSave))
     {
@@ -753,7 +830,7 @@ void AZMRogueGameMode::ResetRunState()
     bLastClearedWasElite = false;
     bEndlessMode = false;
     bVictoryRewardCommitted = false;
-    bRunTaintedByDevTools = false;
+    bRunTaintedByDevTools = bBal01Sandbox;
     PrimaryArchetype = EZMRogueArchetype::None;
     OpeningResonanceId = NAME_None;
     OwnedUpgrades.Reset();
@@ -771,12 +848,21 @@ void AZMRogueGameMode::ResetRunState()
             Player->SnapRoomCamera();
             if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
         }
-        if (USlimeCombatComponent* Combat = Player->GetCombatSystem()) Combat->BeginRogueGrowth();
+        if (USlimeCombatComponent* Combat = Player->GetCombatSystem())
+        {
+            Combat->BeginRogueGrowth();
+            Combat->BuildStats.bBal01V01Active = IsBal01ActiveForRoom(1);
+        }
     }
 }
 
 void AZMRogueGameMode::ReviveCurrentRoom()
 {
+    if (bBal01Sandbox)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("BAL01: death ends the sample; use normal restart for a fresh sample"));
+        return;
+    }
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (Lab.bActive)
     {
@@ -867,6 +953,7 @@ void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
     {
         if (USlimeCombatComponent* Combat = Player->GetCombatSystem())
         {
+            Combat->BuildStats.bBal01V01Active = IsBal01ActiveForRoom(RoomNum);
             if (Combat->BuildStats.ShieldPerTrigger > 0.f)
             {
                 Player->AddShield(Combat->BuildStats.ShieldPerTrigger);
@@ -874,6 +961,39 @@ void AZMRogueGameMode::SpawnRoomWave(int32 RoomNum)
         }
     }
 
+    if (bBal01Sandbox)
+    {
+        Bal01GoldExpected = 0.0;
+        Bal01GoldMinted = 0;
+        Bal01RoomStartGold = Gold;
+        Bal01RoomStartTime = GetWorld()->GetTimeSeconds();
+        ReportBal01();
+    }
+    if (IsBal01ActiveForRoom(RoomNum))
+    {
+        FRandomStream GoldRng(static_cast<int32>(static_cast<uint32>(Bal01Seed) ^ (static_cast<uint32>(RoomNum)*65537u)));
+        Bal01GoldOffset = GoldRng.FRand();
+        UE_LOG(LogTemp, Display, TEXT("BAL01 room=%d kind=%d hp_scale=%.3f damage_scale=%.3f gold_budget=%.3f"),
+            RoomNum, static_cast<int32>(CurrentRoomKind), GetRoomHpScale(RoomNum), GetEnemyDamageScale(),
+            ZMBal01::GoldBudget(RoomNum, BalKind(CurrentRoomKind)));
+        if (!IsBossRoom(RoomNum))
+        {
+            const auto Plan = ZMBal01::GetPlan(RoomNum, BalKind(CurrentRoomKind));
+            for (int32 I=0; I<2; ++I)
+            {
+                FZMPendingWaveBatch Batch;
+                Batch.Swarmers = Plan.Waves[I].Pool;
+                Batch.Spitters = Plan.Waves[I].Spitter;
+                Batch.Golems = Plan.Waves[I].Golem;
+                Batch.HpScale = Plan.ActorScale;
+                Batch.SwarmerHpScale = Plan.PoolScale;
+                if (I==0) SpawnWaveBatch(Batch);
+                else PendingWaveBatches.Add(Batch);
+            }
+            Crowd.SyncVisuals(*this, GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f, bCrowdWpoEnabled);
+            return;
+        }
+    }
     if (IsBossRoom(RoomNum))
     {
         SpawnBossForRoom(RoomNum);
@@ -994,7 +1114,7 @@ void AZMRogueGameMode::SpawnBossForRoom(int32 RoomNum)
         ? EZMRogueEnemyType::BossJuggernaut
         : ((KindIdx == 1) ? EZMRogueEnemyType::BossPrismQueen : EZMRogueEnemyType::BossDragonCore);
 
-    const float HpScale = GetRoomHpScale(RoomNum);
+    const float HpScale = IsBal01ActiveForRoom(RoomNum) ? 3550.f / 1650.f : GetRoomHpScale(RoomNum);
     const FVector BossPos = FindSafeSpawnPosition(460.f);
     // Boss identity and mechanic hints are displayed by the boss HUD.
     SpawnEnemy(BossType, BossPos, HpScale, nullptr);
@@ -1115,6 +1235,20 @@ bool AZMRogueGameMode::TryMergePickup(EZMRoguePickupKind Kind, const FVector& Or
     return false;
 }
 
+int32 AZMRogueGameMode::AllocateBal01Gold(EZMRogueEnemyType Type, bool bBoss, float RewardScale)
+{
+    const auto K = BalKind(CurrentRoomKind);
+    const auto S = bBoss ? ZMBal01::Source::Boss
+        : Type==EZMRogueEnemyType::Golem ? ZMBal01::Source::Golem
+        : Type==EZMRogueEnemyType::Spitter ? ZMBal01::Source::Spitter
+        : RewardScale<.99f ? ZMBal01::Source::Pool : ZMBal01::Source::Crawler;
+    const double Inc = ZMBal01::GoldBudget(CurrentRoom,K) * ZMBal01::Weight(CurrentRoom,S,RewardScale)
+        / ZMBal01::TotalWeight(CurrentRoom,K);
+    const int32 Gain = ZMBal01::AccumulateGold(Bal01GoldExpected,Inc,Bal01GoldOffset);
+    Bal01GoldMinted += Gain;
+    return Gain;
+}
+
 void AZMRogueGameMode::SpawnCoinDrops(const FVector& Origin, EZMRogueEnemyType EnemyType, bool bIsBoss, float RewardScale)
 {
     if (EnemyType == EZMRogueEnemyType::BossEgg || EnemyType == EZMRogueEnemyType::BossClone) return;
@@ -1136,6 +1270,12 @@ void AZMRogueGameMode::SpawnCoinDrops(const FVector& Origin, EZMRogueEnemyType E
         CoinVal = FMath::Max(1, FMath::RoundToInt(TotalScaled));
     }
 
+    if (IsBal01ActiveForRoom(CurrentRoom))
+    {
+        CoinVal = AllocateBal01Gold(EnemyType, bIsBoss, RewardScale);
+        if (CoinVal <= 0) return;
+        DropCount = 1;
+    }
     const float GroundZ = GetArenaFloorZ();
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -1216,6 +1356,14 @@ void AZMRogueGameMode::NotifyEnemyDied(AZMRogueEnemy* Enemy, bool bDevoured)
 
 void AZMRogueGameMode::AwardDevourGold(const FVector& Loc, EZMRogueEnemyType Type, float RewardScale)
 {
+    if (IsBal01ActiveForRoom(CurrentRoom))
+    {
+        if (Type == EZMRogueEnemyType::BossEgg || Type == EZMRogueEnemyType::BossClone) return;
+        const bool bBoss = Type == EZMRogueEnemyType::BossJuggernaut || Type == EZMRogueEnemyType::BossPrismQueen || Type == EZMRogueEnemyType::BossDragonCore;
+        const int32 Gain = AllocateBal01Gold(Type,bBoss,RewardScale);
+        if (Gain > 0) AddGold(Gain,Loc + FVector(0,0,70),true);
+        return;
+    }
     const int32 Bonus = FMath::Max(0, (CurrentRoom - 1) / 3);
     const int32 DropCount = Type == EZMRogueEnemyType::Golem ? 4 : 2;
     const float KindGoldMult = GetCurrentRoomGoldMultiplier();
@@ -1323,6 +1471,12 @@ void AZMRogueGameMode::OpenDraftModal(bool bIsRoomClear)
     if (bIsRoomClear)
     {
         CollectAllGroundCoins();
+        if (bBal01Sandbox)
+        {
+            UE_LOG(LogTemp, Display, TEXT("BAL01 clear room=%d elapsed_game_s=%.3f start_wallet=%d end_wallet=%d minted=%d expected=%.3f"),
+                CurrentRoom,GetWorld()->GetTimeSeconds()-Bal01RoomStartTime,Bal01RoomStartGold,Gold,Bal01GoldMinted,Bal01GoldExpected);
+            ReportBal01();
+        }
         if (!bRunTaintedByDevTools)
         {
             EnsureMetaSaveLoaded();
@@ -1356,7 +1510,11 @@ void AZMRogueGameMode::OpenDraftModal(bool bIsRoomClear)
         : ESlimeMimicCore::PureFluid;
 
     CurrentDraftChoices = FZMRogueUpgradeCatalog::RollDraftChoices(
-        3, CurrentRoom, bIsBossReward, bIsRoomClear, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId);
+        3, CurrentRoom, bIsBossReward, bIsRoomClear, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId,
+        Player && Player->GetCombatSystem() ? &Player->GetCombatSystem()->BuildStats : nullptr);
+    if (bBal01Sandbox)
+        for (const auto& Choice : CurrentDraftChoices)
+            UE_LOG(LogTemp, Display, TEXT("BAL01 draft_offer room=%d id=%s layer=%d"),CurrentRoom,*Choice.Def.Id.ToString(),Choice.NextStackLevel);
 
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftOpen, bIsBossReward ? 1.08f : 1.0f, 1.0f);
     SetCombatPaused(true);
@@ -1370,9 +1528,15 @@ bool AZMRogueGameMode::SelectDraftChoice(int32 ChoiceIndex)
     const FZMRogueDraftChoice Chosen = CurrentDraftChoices[ChoiceIndex];
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftSelect, Chosen.Def.bIsEvolution ? 1.12f : 1.0f, 1.0f);
     AZMPlayerCharacter* Player = GetSlimePlayer();
+    if (bBal01Sandbox && (!Player || !Player->GetCombatSystem())) return false;
     if (Player && Player->GetCombatSystem())
     {
-        FZMRogueUpgradeCatalog::ApplyUpgrade(Chosen.Def.Id, Player->GetCombatSystem()->BuildStats, Player, OwnedUpgrades);
+        const bool bApplied = FZMRogueUpgradeCatalog::ApplyUpgrade(Chosen.Def.Id, Player->GetCombatSystem()->BuildStats, Player, OwnedUpgrades);
+        if (bBal01Sandbox)
+        {
+            if (!bApplied) return false;
+            UE_LOG(LogTemp, Display, TEXT("BAL01 draft_pick room=%d opening=%d id=%s layer=%d"),CurrentRoom,bIsOpening,*Chosen.Def.Id.ToString(),Chosen.NextStackLevel);
+        }
         const FLinearColor PopupCol = Chosen.Def.bIsEvolution
             ? FLinearColor(1.0f, 0.84f, 0.25f)
             : (Chosen.Def.bIsCurse ? FLinearColor(0.91f, 0.83f, 1.0f) : FLinearColor(0.99f, 0.83f, 0.30f));
@@ -1561,14 +1725,23 @@ void AZMRogueGameMode::OpenRouteChoiceModal(int32 NextRoomNum)
 
     // Option 1: Elite Crystal Formation OR Supply Shop detour
     FZMRogueRouteOption OptB;
-    const bool bOfferShopDetour = (PendingNextRoom % 3 == 1 && Gold >= 25);
+    const bool bBal = IsBal01ActiveForRoom(PendingNextRoom);
+    if (bBal && OptA.RoomKind == EZMRogueRoomKind::BountySwarm)
+    {
+        CurrentRouteOptions[0].RewardTag = TEXT("金币 ×1.2 · 高密割草");
+        CurrentRouteOptions[0].Title += TEXT(" · 金币×1.2");
+    }
+    const bool bOfferShopDetour = bBal ? ZMBal01::OfferShop(PendingNextRoom,Gold,ActiveRunDiscountMultiplier)
+        : (PendingNextRoom % 3 == 1 && Gold >= 25);
     if (bOfferShopDetour)
     {
         OptB.RoomKind = EZMRogueRoomKind::Standard;
         OptB.bEnterShopFirst = true;
-        OptB.Title = FString::Printf(TEXT("整备营地 → 第 %d 房"), PendingNextRoom);
+        OptB.Title = bBal ? FString::Printf(TEXT("整备营地（%d金）→ 第 %d 房"), ZMBal01::Fee(CurrentRoom,ActiveRunDiscountMultiplier),PendingNextRoom)
+            : FString::Printf(TEXT("整备营地 → 第 %d 房"), PendingNextRoom);
         OptB.Subtitle = TEXT("先进入晶核整备商店消费金币补给与升星，再战下一房");
-        OptB.RewardTag = TEXT("★ 整备商店 · 立即强化");
+        OptB.RewardTag = bBal ? FString::Printf(TEXT("入店 %d 金 · 可选补给"), ZMBal01::Fee(CurrentRoom,ActiveRunDiscountMultiplier))
+            : FString(TEXT("★ 整备商店 · 立即强化"));
     }
     else
     {
@@ -1576,7 +1749,8 @@ void AZMRogueGameMode::OpenRouteChoiceModal(int32 NextRoomNum)
         OptB.bEnterShopFirst = false;
         OptB.Title = FString::Printf(TEXT("第 %d 房 · 精英晶阵"), PendingNextRoom);
         OptB.Subtitle = TEXT("高血量双魔像 + 双吐手精锐阵型，风险高但战利品极丰厚");
-        OptB.RewardTag = TEXT("金币 ×2.0 · 稀有/进化高概率");
+        OptB.RewardTag = bBal ? TEXT("金币 ×1.45 · 稀有/进化高概率") : TEXT("金币 ×2.0 · 稀有/进化高概率");
+        if (bBal) OptB.Title += TEXT(" · 金币×1.45");
     }
     CurrentRouteOptions.Add(OptB);
 
@@ -1600,12 +1774,22 @@ bool AZMRogueGameMode::SelectRouteOption(int32 OptionIndex)
     else if (RunState != EZMRogueRunState::RouteChoice) return false;
 
     const FZMRogueRouteOption Chosen = CurrentRouteOptions[OptionIndex];
-    if (!ActiveRoom() || Chosen.bEnterShopFirst) CurrentRouteOptions.Reset();
+    const bool bBalDetour = Chosen.bEnterShopFirst && IsBal01ActiveForRoom(PendingNextRoom);
+    const int32 Fee = bBalDetour ? ZMBal01::Fee(CurrentRoom,ActiveRunDiscountMultiplier) : 0;
+    if (bBalDetour && !ZMBal01::OfferShop(PendingNextRoom,Gold,ActiveRunDiscountMultiplier)) return false;
+    if (!ActiveRoom() || (Chosen.bEnterShopFirst && !bBalDetour)) CurrentRouteOptions.Reset();
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftSelect, 1.0f, 0.95f);
 
     if (Chosen.bEnterShopFirst)
     {
         OpenShopModal(PendingNextRoom, Chosen.RoomKind, true);
+        if (bBalDetour)
+        {
+            if (RunState != EZMRogueRunState::Shop) return false;
+            Gold -= Fee;
+            CurrentRouteOptions.Reset();
+            UE_LOG(LogTemp, Display, TEXT("BAL01 detour fee=%d wallet=%d"), Fee,Gold);
+        }
         return true;
     }
 
@@ -1638,10 +1822,11 @@ void AZMRogueGameMode::BuildShopOffers()
 {
     CurrentShopOffers.Reset();
 
+    const bool bBal = IsBal01ActiveForRoom(CurrentRoom);
     const float Discount = ActiveRunDiscountMultiplier;
     const float R = static_cast<float>(FMath::Max(0, CurrentRoom - 1));
     const float RoomScale = 1.f + R * 0.08f + R * R * 0.004f;
-    auto Price = [Discount, RoomScale](float Base) { return FMath::Max(8, FMath::RoundToInt(Base * RoomScale * Discount)); };
+    auto Price = [Discount, RoomScale, bBal, this](float Base) { return bBal ? ZMBal01::Price(Base,CurrentRoom,Discount) : FMath::Max(8, FMath::RoundToInt(Base * RoomScale * Discount)); };
 
     // Offer 1: Heal & Shield Supply (locked kind)
     {
@@ -1650,7 +1835,7 @@ void AZMRogueGameMode::BuildShopOffers()
         O.Title = TEXT("龙泉凝胶修复");
         O.Description = TEXT("立即回复 45% 最大生命，并补充 28 点凝胶护盾");
         O.Tag = TEXT("续航补给");
-        O.Cost = Price(16.f);
+        O.Cost = Price(bBal ? 22.f : 16.f);
         CurrentShopOffers.Add(O);
     }
 
@@ -1661,7 +1846,8 @@ void AZMRogueGameMode::BuildShopOffers()
         const ESlimeMimicCore ActiveCore = (Player && Player->GetCombatSystem())
             ? Player->GetCombatSystem()->MimicCore : ESlimeMimicCore::PureFluid;
         if (TOptional<FZMRogueDraftChoice> Rolled = FZMRogueUpgradeCatalog::RollShopCard(
-            CurrentRoom, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId))
+            CurrentRoom, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId,
+            Player && Player->GetCombatSystem() ? &Player->GetCombatSystem()->BuildStats : nullptr))
         {
             const FZMRogueUpgradeDef& Def = Rolled->Def;
             Offer2CardId = Def.Id;
@@ -1673,7 +1859,7 @@ void AZMRogueGameMode::BuildShopOffers()
             O.NegDescription = Def.ShortNegDesc;
             O.bIsCurse = Def.bIsCurse;
             O.Tag = Def.bIsEvolution ? TEXT("✦ 进化直购") : (Def.bIsCurse ? TEXT("✦ 排异晶核") : TEXT("流派精选"));
-            O.Cost = Price(Def.bIsEvolution ? 44.f : (Def.Tier == EZMRogueUpgradeTier::Rare ? 30.f : 24.f));
+            O.Cost = Price(bBal ? (Def.bIsEvolution ? 50.f : (Def.Tier == EZMRogueUpgradeTier::Rare ? 36.f : 28.f)) : (Def.bIsEvolution ? 44.f : (Def.Tier == EZMRogueUpgradeTier::Rare ? 30.f : 24.f)));
             CurrentShopOffers.Add(O);
         }
     }
@@ -1681,12 +1867,14 @@ void AZMRogueGameMode::BuildShopOffers()
     // Offer 3: Upgrade an existing non-curse owned card (+1 stack, excluding Offer 2 to prevent duplicates) OR locked VolumeInfusion
     {
         TArray<FName> UpgradableIds;
+        const auto* P = GetSlimePlayer();
+        const auto* Stats = P && P->GetCombatSystem() ? &P->GetCombatSystem()->BuildStats : nullptr;
         for (const FZMRogueOwnedUpgrade& Own : OwnedUpgrades)
         {
             if (Own.bIsCurse || Own.Id == Offer2CardId) continue;
             if (const FZMRogueUpgradeDef* Def = FZMRogueUpgradeCatalog::FindById(Own.Id))
             {
-                if (!Def->bIsOpeningResonance && FZMRogueUpgradeCatalog::CanApplyUpgrade(Own.Id, OwnedUpgrades))
+                if (!Def->bIsOpeningResonance && FZMRogueUpgradeCatalog::CanApplyUpgrade(Own.Id, OwnedUpgrades, Stats))
                 {
                     UpgradableIds.Add(Own.Id);
                 }
@@ -1700,9 +1888,15 @@ void AZMRogueGameMode::BuildShopOffers()
             O.Kind = EZMRogueShopItemKind::UpgradeOwned;
             O.UpgradeId = PickId;
             O.Title = FString::Printf(TEXT("共鸣升星：%s"), Def ? *Def->Name : TEXT("词条"));
-            O.Description = Def ? FString::Printf(TEXT("直接叠加 +1 层（%s）"), *Def->ShortDesc) : TEXT("提升已持有词条 +1 层");
+            if (Def && bBal)
+            {
+                int32 Layers=0;
+                for (const auto& Own: OwnedUpgrades) if (Own.Id==PickId) { Layers=Own.Stacks; break; }
+                O.Description=FString::Printf(TEXT("直接叠加 +1 层（%s）"),*FZMRogueUpgradeCatalog::DescribeForBal01(*Def,Layers).ShortDesc);
+            }
+            else O.Description = Def ? FString::Printf(TEXT("直接叠加 +1 层（%s）"), *Def->ShortDesc) : TEXT("提升已持有词条 +1 层");
             O.Tag = TEXT("词条升星");
-            O.Cost = Price(32.f);
+            O.Cost = Price(bBal ? 40.f : 32.f);
         }
         else
         {
@@ -1711,7 +1905,7 @@ void AZMRogueGameMode::BuildShopOffers()
             O.Title = TEXT("浓缩龙血晶核");
             O.Description = TEXT("永久基础体积 +0.35（同步提升成长移速与体型伤害）");
             O.Tag = TEXT("体积成长");
-            O.Cost = Price(26.f);
+            O.Cost = Price(bBal ? 34.f : 26.f);
         }
         CurrentShopOffers.Add(O);
     }
@@ -1727,7 +1921,7 @@ void AZMRogueGameMode::BuildShopOffers()
             O.Title = TEXT("排异稳定剂");
             O.Description = TEXT("净化排异负面：承伤倍率 -15%（最低 100%），并回复 25 生命");
             O.Tag = TEXT("排异净化");
-            O.Cost = Price(28.f);
+            O.Cost = Price(bBal ? 36.f : 28.f);
         }
         else
         {
@@ -1735,7 +1929,7 @@ void AZMRogueGameMode::BuildShopOffers()
             O.Title = TEXT("晶壳壁垒强化");
             O.Description = TEXT("永久最大生命 +20，并立即获得满额凝胶护盾");
             O.Tag = TEXT("Boss 备战");
-            O.Cost = Price(26.f);
+            O.Cost = Price(bBal ? 34.f : 26.f);
         }
         CurrentShopOffers.Add(O);
     }
@@ -1748,7 +1942,8 @@ bool AZMRogueGameMode::CanPurchaseShopOffer(int32 OfferIndex) const
     if (Offer.bPurchased || Gold < Offer.Cost) return false;
     if (Offer.Kind == EZMRogueShopItemKind::UpgradeCard || Offer.Kind == EZMRogueShopItemKind::UpgradeOwned)
     {
-        return FZMRogueUpgradeCatalog::CanApplyUpgrade(Offer.UpgradeId, OwnedUpgrades);
+        const auto* P=GetSlimePlayer();
+        return FZMRogueUpgradeCatalog::CanApplyUpgrade(Offer.UpgradeId, OwnedUpgrades, P && P->GetCombatSystem() ? &P->GetCombatSystem()->BuildStats : nullptr);
     }
     return true;
 }
@@ -1809,6 +2004,8 @@ bool AZMRogueGameMode::PurchaseShopOffer(int32 OfferIndex)
 
     Gold -= Offer.Cost;
     Offer.bPurchased = true;
+    if (bBal01Sandbox)
+        UE_LOG(LogTemp, Display, TEXT("BAL01 buy room=%d kind=%d id=%s cost=%d wallet=%d"),CurrentRoom,static_cast<int32>(Offer.Kind),*Offer.UpgradeId.ToString(),Offer.Cost,Gold);
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftSelect, 1.08f, 1.0f);
     PushFloatingText(Player->GetActorLocation() + FVector(0.0, 0.0, 105.0),
         FString::Printf(TEXT("购得: %s"), *Offer.Title), FLinearColor(0.99f, 0.88f, 0.32f), 1.22f);
@@ -1824,6 +2021,7 @@ bool AZMRogueGameMode::RerollShopOffers()
 
     Gold -= Cost;
     ShopRerollsUsed += 1;
+    if (bBal01Sandbox) UE_LOG(LogTemp, Display, TEXT("BAL01 shop_reroll room=%d cost=%d wallet=%d"),CurrentRoom,Cost,Gold);
     BuildShopOffers();
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::DraftOpen, 1.08f, 0.9f);
     return true;
@@ -1871,6 +2069,7 @@ void AZMRogueGameMode::LeaveShop()
 
 void AZMRogueGameMode::TriggerTestShop()
 {
+    if (bBal01Sandbox) return;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (Lab.bActive) ExitLabToRunState();
     bRunTaintedByDevTools = true;
@@ -1910,6 +2109,7 @@ bool AZMRogueGameMode::RerollDraftChoices()
 
     Gold -= Cost;
     DraftRerollsUsed += 1;
+    if (bBal01Sandbox) UE_LOG(LogTemp, Display, TEXT("BAL01 draft_reroll room=%d cost=%d wallet=%d"),CurrentRoom,Cost,Gold);
 
     AZMPlayerCharacter* Player = GetSlimePlayer();
     const ESlimeMimicCore ActiveCore = (Player && Player->GetCombatSystem())
@@ -1918,12 +2118,14 @@ bool AZMRogueGameMode::RerollDraftChoices()
 
     const bool bIsBossReward = IsHighTierDraftReward();
     CurrentDraftChoices = FZMRogueUpgradeCatalog::RollDraftChoices(
-        3, CurrentRoom, bIsBossReward, bCurrentDraftIsRoomClear, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId);
+        3, CurrentRoom, bIsBossReward, bCurrentDraftIsRoomClear, OwnedUpgrades, ActiveCore, Rng, PrimaryArchetype, OpeningResonanceId,
+        Player && Player->GetCombatSystem() ? &Player->GetCombatSystem()->BuildStats : nullptr);
     return true;
 }
 
 void AZMRogueGameMode::TriggerTestDraft()
 {
+    if (bBal01Sandbox) return;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     // Draft rewards belong to an ordinary run, never overwrite a lab preset.
     if (Lab.bActive) ExitLabToRunState();
@@ -2114,6 +2316,7 @@ void AZMRogueGameMode::PruneDeadReferences()
 void AZMRogueGameMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (bBal01Refused) return;
 
     if (!bPlayerDelegatesBound || !bRunInitialized)
     {
@@ -2239,3 +2442,23 @@ void AZMRogueGameMode::Tick(float DeltaSeconds)
         }
     }
 }
+
+void AZMRogueGameMode::ReportBal01() const
+{
+    if (!bBal01Sandbox) return;
+    const auto* Player = GetSlimePlayer();
+    const auto* Combat = Player ? Player->GetCombatSystem() : nullptr;
+    UE_LOG(LogTemp, Display, TEXT("BAL01 report variant=%d seed=%d meta=%d active=%d room=%d kind=%d state=%d hp_scale=%.3f damage_scale=%.3f wallet=%d minted=%d expected=%.3f alive=%d pending=%d nutrition=%.3f fire_rate=%.3f HP=%.3f maxHP=%.3f shield=%.3f"),
+        bBal01V01,Bal01Seed,bBal01FullMeta,IsBal01ActiveForRoom(CurrentRoom),CurrentRoom,
+        static_cast<int32>(CurrentRoomKind),static_cast<int32>(RunState),GetRoomHpScale(CurrentRoom),GetEnemyDamageScale(),Gold,
+        Bal01GoldMinted,Bal01GoldExpected,GetAliveEnemyCount(),PendingWaveBatches.Num(),
+        Combat ? Combat->GetNutrition() : 0.f,Combat ? Combat->BuildStats.GetEffectiveFireRateMultiplier() : 0.f,
+        Player ? Player->GetCurrentHealth():0.f, Player ? Player->GetMaxHealth():0.f, Player ? Player->GetCurrentShield():0.f);
+}
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+static FAutoConsoleCommandWithWorldAndArgs GBal01Report(TEXT("zm.Bal01.Report"), TEXT("Read-only BAL01 experiment snapshot"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+    {
+        if (auto* GM = World ? World->GetAuthGameMode<AZMRogueGameMode>() : nullptr) GM->ReportBal01();
+    }));
+#endif

@@ -1,4 +1,5 @@
 #include "SlimeCombatComponent.h"
+#include "ZMBal01V01.h"
 
 #include "Components/CapsuleComponent.h"
 #include "Engine/OverlapResult.h"
@@ -117,7 +118,9 @@ float USlimeCombatComponent::GetActiveVolumeSafe() const
 
 float USlimeCombatComponent::GetGlobalDamageMult() const
 {
-    return BuildStats.GetGlobalDamageMultiplier(GetActiveVolumeSafe()) * (1.f + GetGrowthDamageBonus());
+    const float Volume = BuildStats.GetGlobalDamageMultiplier(GetActiveVolumeSafe());
+    if (BuildStats.bBal01V01Active) return Volume + GetGrowthDamageBonus();
+    return Volume * (1.f + GetGrowthDamageBonus());
 }
 
 void USlimeCombatComponent::GetFluidColors(FLinearColor& OutGel, FLinearColor& OutCore) const
@@ -306,7 +309,7 @@ float USlimeCombatComponent::ApplyCombatDamage(FZMCombatTarget Ref, float BaseDa
 
     const float DashCritBonus = (PostDashCritBuffRemaining > 0.f && BuildStats.CritDashStacks > 0)
         ? (0.15f * static_cast<float>(BuildStats.CritDashStacks)) : 0.f;
-    const float CritProb = FMath::Clamp(BuildStats.CritChance + DashCritBonus, 0.f, 0.90f);
+    const float CritProb = FMath::Clamp(BuildStats.CritChance + DashCritBonus, 0.f, BuildStats.bBal01V01Active ? .70f : .90f);
     const auto RollCrit = [this]()
     {
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
@@ -316,7 +319,7 @@ float USlimeCombatComponent::ApplyCombatDamage(FZMCombatTarget Ref, float BaseDa
         return FMath::FRand();
     };
     const bool bRolledCrit = CritProb > 0.f && RollCrit() < CritProb;
-    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, 3.4f) : 1.0f;
+    const float CritMult = bRolledCrit ? FMath::Clamp(BuildStats.CritDamageMultiplier, 1.25f, BuildStats.bBal01V01Active ? 2.5f : 3.4f) : 1.0f;
     const float TurfVulnMult = GetTurfDamageTakenMultiplierAt(Ref.Position());
     const float FinalDamage = BaseDamage * GetGlobalDamageMult() * CritMult * TurfVulnMult;
     const FVector SafeDir = HitDir.GetSafeNormal2D();
@@ -597,7 +600,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         }
         const FVector ShotDir = FRotator(0.f, Yaw, 0.f).Vector();
 
-        const float RawShotBase = bHeavy ? (Count > 1 ? HeavyCastDamage * 0.85f : HeavyCastDamage) : LightCastDamage;
+        const float RawShotBase = bHeavy ? (Count > 1 && !BuildStats.bBal01V01Active ? HeavyCastDamage * 0.85f : HeavyCastDamage) : LightCastDamage;
         FSlimeProjectile P;
         P.Pos = Origin;
         P.Vel = ShotDir * Speed;
@@ -605,7 +608,7 @@ bool USlimeCombatComponent::TryFireViscousCast(const FVector& AimDir, int32& Out
         P.RipplePhase = K * 2.4f;
         P.RadiusCm = Count > 1 ? BaseRadius * 0.88f : BaseRadius;
         P.Mass = BaseMass / FMath::Sqrt(static_cast<float>(Count));
-        P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0);
+        P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0) * (BuildStats.bBal01V01Active ? ZMBal01::SplitScale(Count) : 1.f);
         P.TraveledCm = 0.f;
         P.MaxRangeCm = Range;
         P.BouncesLeft = FMath::Clamp(BuildStats.ProjectileBounces, 0, 5);
@@ -1366,7 +1369,7 @@ void USlimeCombatComponent::UpdateArchetypePassives(float Dt)
     const bool bMoveDevourEnabled = BuildStats.bAutoDevourAura || BuildStats.AttackForm == ESlimeAttackForm::MawDevour || bTurfGluttonActive;
     if (bMoveDevourEnabled && AutoDevourCooldown <= 0.f)
     {
-        AutoDevourCooldown = 0.12f;
+        AutoDevourCooldown = BuildStats.bBal01V01Active ? .20f : .12f;
         const float BaseAuraR = (BuildStats.AttackForm == ESlimeAttackForm::MawDevour) ? 115.f : (bTurfGluttonActive ? 135.f : 90.f);
         const float TurfBoost = bTurfGluttonActive ? (1.0f + 0.45f + 0.20f * static_cast<float>(BuildStats.TurfGluttonStacks)) : 1.0f;
         const float AuraR = FMath::Max(BaseAuraR, BuildStats.AutoDevourRadiusCm) * TurfBoost * FMath::Pow(GetActiveVolumeSafe(), 1.f / 3.f);
@@ -1381,10 +1384,16 @@ void USlimeCombatComponent::UpdateArchetypePassives(float Dt)
             TSet<FZMCombatTarget> Seen;
             for (const FZMCombatHit& H : Overlaps)
             {
-                if (Eaten >= 3) break;
+                if (Eaten >= (BuildStats.bBal01V01Active ? 2 : 3)) break;
                 const FZMCombatTarget Target = H.Target;
                 if (!IsValidCombatTarget(Target) || Seen.Contains(Target)) continue;
                 if (const auto* BossActor = Cast<AZMRogueEnemy>(Target.Actor()); BossActor && BossActor->IsBoss()) continue;
+                if (BuildStats.bBal01V01Active)
+                {
+                    const auto* Mob = Target.Resolve();
+                    const auto* Enemy = Cast<AZMRogueEnemy>(Target.Actor());
+                    if (Mob ? Mob->HP > .60f*Mob->MaxHP : (!Enemy || Enemy->GetCurrentHealth() > .60f*IZMDamageable::Execute_GetTargetMaxHealth(Target.Actor()))) continue;
+                }
                 if (!CanDevourRef(Target, 0.f)) continue;
                 Seen.Add(Target);
                 const FVector Loc = Target.Position();
@@ -2791,7 +2800,7 @@ void USlimeCombatComponent::UpdateTurfGrid(float Dt)
         // Splatoon swim-to-refill rule: ink only regenerates on turf after pausing fire for 0.75s!
         if (InkRegenDelayRemaining <= 0.f)
         {
-            InkSpentMass = FMath::Max(0.f, InkSpentMass - 0.38f * Dt);
+            InkSpentMass = FMath::Max(0.f, InkSpentMass - (BuildStats.bBal01V01Active ? .45f : .38f) * Dt);
         }
         TurfHealAccum += 2.5f * Dt;
         if (TurfHealAccum >= 1.0f)
@@ -2920,7 +2929,7 @@ bool USlimeCombatComponent::ExecuteInkSplatterShot(const FVector& Dir, int32 Ste
 
     // Permanently spend non-recallable active mass into InkSpentMass (visibly shrinks body over 6-7 shots;
     // pauses turf regeneration for 0.75s just like Splatoon shooting vs ink-swim!).
-    const float SpendAmt = (bHeavy ? 0.115f : 0.085f) * FMath::Clamp(BuildStats.MassCostMultiplier, 0.25f, 2.8f);
+    const float SpendAmt = (BuildStats.bBal01V01Active ? (bHeavy ? .09f : .065f) : (bHeavy ? .115f : .085f)) * FMath::Clamp(BuildStats.MassCostMultiplier, 0.25f, 2.8f);
     const USlimeVolumeComponent* Body = GetVolumeComponent();
     const float BaseVol = Body ? Body->GetBaseVolume() : 1.f;
     InkSpentMass = FMath::Clamp(InkSpentMass + SpendAmt, 0.f, FMath::Max(0.f, BaseVol - InkReserveFloorVolume));
@@ -2931,7 +2940,7 @@ bool USlimeCombatComponent::ExecuteInkSplatterShot(const FVector& Dir, int32 Ste
         float Yaw = BaseYaw;
         if (Count > 1) Yaw = BaseYaw - SpreadDeg * 0.5f + (SpreadDeg * static_cast<float>(K)) / static_cast<float>(Count - 1);
         const FVector ShotDir = FRotator(0.f, Yaw, 0.f).Vector();
-        const float RawShotBase = (bHeavy ? HeavyCastDamage : LightCastDamage) * 1.15f * (Count > 1 ? 0.80f : 1.0f);
+        const float RawShotBase = (bHeavy ? HeavyCastDamage : LightCastDamage) * (BuildStats.bBal01V01Active ? 1.32f : 1.15f * (Count > 1 ? .80f : 1.f));
 
         FSlimeProjectile P;
         P.Pos = Origin;
@@ -2940,7 +2949,7 @@ bool USlimeCombatComponent::ExecuteInkSplatterShot(const FVector& Dir, int32 Ste
         P.RipplePhase = K * 2.1f;
         P.RadiusCm = Count > 1 ? BaseRadius * 0.88f : BaseRadius;
         P.Mass = 0.f; // Non-recallable!
-        P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0);
+        P.Damage = BuildStats.GetEffectiveCastDamage(RawShotBase, bHeavy, 0) * (BuildStats.bBal01V01Active ? ZMBal01::SplitScale(Count) : 1.f);
         P.MaxRangeCm = Range;
         P.BouncesLeft = FMath::Clamp(BuildStats.ProjectileBounces, 0, 5);
         P.PierceLeft = FMath::Clamp(BuildStats.ProjectilePierceCount, 0, 6);
@@ -2961,7 +2970,7 @@ bool USlimeCombatComponent::ExecuteInkSplatterShot(const FVector& Dir, int32 Ste
 
     NextComboStep = (Step + 1) % 3;
     ComboResetRemaining = ComboResetSeconds;
-    const float BaseCd = (bHeavy ? HeavyCastCooldownSeconds : LightCastCooldownSeconds) * 1.28f;
+    const float BaseCd = (bHeavy ? HeavyCastCooldownSeconds : LightCastCooldownSeconds) * (BuildStats.bBal01V01Active ? 1.15f : 1.28f);
     const float Interval = BaseCd / (BuildStats.GetEffectiveFireRateMultiplier() * GetHuntFrenzyAttackSpeedMultiplier());
     CastCooldownRemaining = FMath::Max(Interval * 0.5f, CastCooldownRemaining + Interval);
 
@@ -3050,9 +3059,9 @@ bool USlimeCombatComponent::ExecuteMawWhipCleave(const FVector& Dir, int32 Step,
     const bool bChompFinisher = bHeavy;
     const float HalfAngleDeg = bChompFinisher ? 180.f : (Step == 1 ? 72.5f : 67.5f);
     const float HalfAngleCos = bChompFinisher ? -1.1f : FMath::Cos(FMath::DegreesToRadians(HalfAngleDeg));
-    const float StepDmgScale = bChompFinisher ? 2.10f : (Step == 1 ? 1.35f : 1.20f);
+    const float StepDmgScale = BuildStats.bBal01V01Active ? (bChompFinisher ? 1.80f : (Step==1 ? 1.22f : 1.10f)) : (bChompFinisher ? 2.10f : (Step == 1 ? 1.35f : 1.20f));
     const float RawBase = (bChompFinisher ? HeavyCastDamage : LightCastDamage) * StepDmgScale;
-    const float Dmg = BuildStats.GetEffectiveCastDamage(RawBase, bChompFinisher, 0) * (1.f + FMath::Max(0.f, BuildStats.LungeDamageBonusPct) * 0.65f);
+    const float Dmg = BuildStats.GetEffectiveCastDamage(RawBase, bChompFinisher, 0) * (1.f + FMath::Max(0.f, BuildStats.LungeDamageBonusPct) * (BuildStats.bBal01V01Active ? .35f : .65f));
 
     // Tactile step-in lunge momentum on melee strikes (strongest on Step 0 & Step 2 Chomp).
     if (UCharacterMovementComponent* Move = Player->GetCharacterMovement(); Move && Move->IsMovingOnGround())
