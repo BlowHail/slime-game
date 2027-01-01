@@ -822,7 +822,7 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
 {
     const FVector MyLoc = GetActorLocation();
     const FVector PlayerLoc = Player->GetActorLocation();
-    FVector ToPlayer = GM->ChasePoint(MyLoc,PlayerLoc,BodyRadiusCm) - MyLoc;
+    FVector ToPlayer = PlayerLoc - MyLoc;
     ToPlayer.Z = 0.0;
     const double Dist2D = ToPlayer.Size();
     const FVector DirToP = Dist2D > 1.0 ? (ToPlayer / Dist2D) : FVector::ForwardVector;
@@ -846,11 +846,38 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
         return;
     }
 
+    // A waypoint is a movement target, not the player. Preserve the real
+    // attack distance and aim even when navigation detours around a rock.
+    FVector PursuitDir = DirToP;
+    bool bAttackLaneClear = true;
+    if (GM->bFirstZone)
+    {
+        const FVector DetourDir = (GM->ChasePoint(MyLoc, PlayerLoc, BodyRadiusCm) - MyLoc).GetSafeNormal2D();
+        if (!DetourDir.IsNearlyZero()) PursuitDir = DetourDir;
+
+        // Match the projectile's actual height/radius, or sweep the melee
+        // body just above the floor. No pawn overlaps enter this static query.
+        const bool bSpitter = EnemyType == EZMRogueEnemyType::Spitter;
+        const double HalfHeight = BodySize(EnemyType).Y;
+        const double SweepZ = GM->GetArenaFloorZ() + (bSpitter ? 38.0 : HalfHeight + 3.0);
+        const FVector Start(MyLoc.X, MyLoc.Y, SweepZ);
+        const FVector End(PlayerLoc.X, PlayerLoc.Y, SweepZ);
+        const FCollisionShape Shape = bSpitter ? FCollisionShape::MakeSphere(20.f) :
+            FCollisionShape::MakeCapsule(BodyRadiusCm, HalfHeight);
+        const FCollisionQueryParams Params(SCENE_QUERY_STAT(FirstZoneAttackLane), false, this);
+        bAttackLaneClear = !GetWorld()->SweepTestByObjectType(Start, End, FQuat::Identity,
+            FCollisionObjectQueryParams(ECC_WorldStatic), Shape, Params);
+    }
+
     if (EnemyType == EZMRogueEnemyType::Spitter)
     {
         AiTimer -= Dt;
-        const float DesiredDirSign = (Dist2D < 380.0) ? -1.f : ((Dist2D > 620.0) ? 1.f : 0.f);
-        const FVector DesiredVel = DirToP * (MoveSpeedCmPerSec * DesiredDirSign * SlowMult);
+        // With a blocked line, approach through the detour to regain sight.
+        // Retreat only from the real player, never from a nearby waypoint.
+        const float DesiredDirSign = !bAttackLaneClear ? 1.f :
+            ((Dist2D < 380.0) ? -1.f : ((Dist2D > 620.0) ? 1.f : 0.f));
+        const FVector MoveDir = DesiredDirSign < 0.f ? DirToP : PursuitDir;
+        const FVector DesiredVel = MoveDir * (MoveSpeedCmPerSec * DesiredDirSign * SlowMult);
         HorizontalVelocity = FMath::VInterpTo(HorizontalVelocity, DesiredVel, Dt, 4.f);
 
         if (WindupRemaining > 0.f)
@@ -867,7 +894,7 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
                 AiTimer = EnemyRoll(*this, 1.9f, 2.6f);
             }
         }
-        else if (AiTimer <= 0.f && Dist2D < 940.0)
+        else if (AiTimer <= 0.f && Dist2D < 940.0 && bAttackLaneClear)
         {
             WindupRemaining = 0.45f;
             ChargeDir = DirToP;
@@ -896,14 +923,14 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
     {
         AiTimer -= Dt;
         const double TriggerDist = (EnemyType == EZMRogueEnemyType::Golem) ? 420.0 : 320.0;
-        if (AiTimer <= 0.f && Dist2D < TriggerDist)
+        if (AiTimer <= 0.f && Dist2D < TriggerDist && bAttackLaneClear)
         {
             WindupRemaining = (EnemyType == EZMRogueEnemyType::Golem) ? 0.62f : 0.38f;
             ChargeDir = DirToP;
         }
         else
         {
-            HorizontalVelocity = FMath::VInterpTo(HorizontalVelocity, DirToP * (MoveSpeedCmPerSec * SlowMult), Dt, 4.5f);
+            HorizontalVelocity = FMath::VInterpTo(HorizontalVelocity, PursuitDir * (MoveSpeedCmPerSec * SlowMult), Dt, 4.5f);
         }
     }
 }
