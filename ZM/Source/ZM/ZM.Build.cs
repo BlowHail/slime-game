@@ -13,7 +13,7 @@ public class ZM : ModuleRules
 			"Engine",
 			"InputCore",
 			"EnhancedInput", "Niagara", "RHI", "RenderCore", "ZMShaders",
-			"Slate", "SlateCore"
+			"ProceduralMeshComponent", "Slate", "SlateCore"
 		});
 	}
 }

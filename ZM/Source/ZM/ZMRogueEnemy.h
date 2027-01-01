@@ -27,6 +27,7 @@ public:
     AZMRogueEnemy();
     virtual void Tick(float DeltaSeconds) override;
 
+    static FVector2D BodySize(EZMRogueEnemyType Type);
     void InitEnemy(EZMRogueEnemyType InType, float InHpScale, float InGroundZ, int32 InBossTier = 1, AZMRogueEnemy* InOwnerBoss = nullptr);
 
     /** Called by AZMRogueGameMode when the player presses E to recall blobs (interrupts Boss 3 Vortex!). */

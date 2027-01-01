@@ -7,7 +7,7 @@
 class UBoxComponent;
 class UStaticMeshComponent;
 
-// One fixed, axis-aligned whitebox cell. The actor origin is the floor center.
+// Fixed cell or opt-in PLAY01B polygon. The actor origin is the floor center.
 UCLASS()
 class ZM_API AZMRogueRoom : public AActor
 {
@@ -22,13 +22,29 @@ public:
     static constexpr float HalfX = 950.f;
     static constexpr float HalfY = 680.f;
     FVector FloorCenter() const { return GetActorLocation(); }
-    FVector Entry() const { return FloorCenter() + FVector(-550, 0, 99); }
+    FVector Entry() const { return FloorCenter() + EntryOffset; }
     FVector DoorLocation(int32 Side) const;
     bool IsNearGate(const FVector& Position, float Radius) const;
     void SetOpenDoors(int32 Count, uint32 Serial, const FVector& PlayerLocation);
     int32 PollEntrance(const FVector& PlayerLocation, uint32 Serial);
 
+    bool BuildLayout(int32 Index);
+    bool Fits(FVector World, double Radius) const;
+    FVector Project(FVector World, double Radius) const;
+    bool Navigate(FVector From, FVector Target, double Radius, FVector& Next) const;
+    FString LayoutID;
+    FVector Extent = FVector(HalfX, HalfY, 0);
+    FVector Reward = FVector::ZeroVector;
+    TArray<FVector> Anchors;
+    int32 Edges[2] = {0,1};
+    UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Surface;
 private:
+    FVector EntryOffset = FVector(-550,0,99);
+    FVector Closed[2] = {{918,-300,100},{918,300,100}};
+    TArray<FVector> Outline;
+    TArray<TArray<FVector>> Islands;
+    bool Contains(int32 Side, FVector World) const;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Lintels[2];
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Gates[2];
     UPROPERTY() TObjectPtr<UStaticMeshComponent> GatePosts[4];
     UPROPERTY() TObjectPtr<UBoxComponent> Thresholds[2];

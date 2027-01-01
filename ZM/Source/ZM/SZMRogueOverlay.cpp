@@ -1644,7 +1644,11 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                     [
                         SNew(STextBlock)
-                        .Text(FText::FromString(TEXT("✦ 15 房深渊征服 · 凯旋胜利 ✦")))
+                        .Text_Lambda([this]()
+                        {
+                            return FText::FromString(GetGM() && GetGM()->bFirstZone ?
+                                TEXT("✦ 首区通关 · 已击败巴尔克 ✦") : TEXT("✦ 15 房深渊征服 · 凯旋胜利 ✦"));
+                        })
                         .Font(UiFont(22, true))
                         .ColorAndOpacity(FLinearColor(1.0f, 0.86f, 0.32f))
                     ]
@@ -1655,6 +1659,9 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
                         {
                             const AZMRogueGameMode* GM = GetGM();
                             const UZMRogueSaveGame* Save = GM ? GM->GetMetaSave() : nullptr;
+                            if (GM && GM->bFirstZone)
+                                return FText::FromString(FString::Printf(TEXT("首区 5 房  ·  本局击杀 %d  ·  最高回抽 %d"),
+                                    GM->GetRunKills(), GM->GetBestRecallDamage()));
                             return FText::FromString(FString::Printf(
                                 TEXT("通关形态：%s  ·  本局击杀 %d  ·  最高回抽 %d\n已获龙血精华 +%d（累计 %d · 已通关 %d / %d 核心形态）"),
                                 GM ? FZMRogueUpgradeCatalog::GetArchetypeDisplayName(GM->GetPrimaryArchetype()) : TEXT("—"),
@@ -1676,6 +1683,7 @@ TSharedRef<SWidget> SZMRogueOverlay::BuildVictoryModal()
                         [
                             SNew(SButton)
                             .IsFocusable(false)
+                            .Visibility_Lambda([this]() { return GetGM() && GetGM()->bFirstZone ? EVisibility::Collapsed : EVisibility::Visible; })
                             .OnClicked_Lambda([this]()
                             {
                                 if (AZMRogueGameMode* GM = GetGM()) GM->ContinueEndlessMode();
@@ -2211,7 +2219,7 @@ FText SZMRogueOverlay::GetStatePillText() const
     if (GM->IsWalkingToExit()) return FText::FromString(TEXT("WASD / 点地走入亮门"));
     if (GM->GetRunState() == EZMRogueRunState::RouteChoice) return FText::FromString(TEXT("状态: 选择路线"));
     if (GM->GetRunState() == EZMRogueRunState::Shop) return FText::FromString(TEXT("状态: 整备商店"));
-    if (GM->GetRunState() == EZMRogueRunState::Victory) return FText::FromString(TEXT("状态: 15F 凯旋"));
+    if (GM->GetRunState() == EZMRogueRunState::Victory) return FText::FromString(GM->bFirstZone ? TEXT("状态: 首区通关") : TEXT("状态: 15F 凯旋"));
     if (GM->GetRunState() == EZMRogueRunState::SummaryPaused) return FText::FromString(TEXT("状态: 本局结算"));
     if (P->IsPuddleSliding()) return FText::FromString(TEXT("状态: 化滩无敌"));
     if (P->IsHydroLunging()) return FText::FromString(TEXT("状态: 蓄压扑砸"));

@@ -197,6 +197,22 @@ AZMRogueEnemy::AZMRogueEnemy()
     }
 }
 
+FVector2D AZMRogueEnemy::BodySize(EZMRogueEnemyType Type)
+{
+    switch (Type)
+    {
+    case EZMRogueEnemyType::Crawler: return {34,44};
+    case EZMRogueEnemyType::Spitter: return {38,54};
+    case EZMRogueEnemyType::Golem: return {56,72};
+    case EZMRogueEnemyType::BossEgg: return {42,52};
+    case EZMRogueEnemyType::BossClone: return {54,68};
+    case EZMRogueEnemyType::BossJuggernaut: return {86,104};
+    case EZMRogueEnemyType::BossPrismQueen: return {78,96};
+    case EZMRogueEnemyType::BossDragonCore: return {82,98};
+    default: return FVector2D::ZeroVector;
+    }
+}
+
 void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float InGroundZ, int32 InBossTier, AZMRogueEnemy* InOwnerBoss)
 {
     EnemyType = InType;
@@ -213,7 +229,9 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     GroundZ = InGroundZ;
 
     const float TierMult = (BossTier > 3) ? (1.f + static_cast<float>(BossTier - 3) * 0.22f) : 1.f;
-    float HalfHeight = 54.f;
+    const FVector2D Size=BodySize(EnemyType);
+    BodyRadiusCm=Size.X;
+    const float HalfHeight=Size.Y;
     FVector MeshScale(0.75f, 0.75f, 0.95f);
 
     switch (EnemyType)
@@ -221,8 +239,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::Crawler:
         DisplayName = TEXT("爬行者");
         MaxHealth = FMath::RoundToFloat(85.f * InHpScale);
-        BodyRadiusCm = 34.f;
-        HalfHeight = 44.f;
         MoveSpeedCmPerSec = EnemyRoll(*this, 285.f, 335.f);
         KnockbackResistance = 0.05f;
         DevourVolumeReward = 0.20f;
@@ -234,8 +250,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::Spitter:
         DisplayName = TEXT("晶刺吐手");
         MaxHealth = FMath::RoundToFloat(95.f * InHpScale);
-        BodyRadiusCm = 38.f;
-        HalfHeight = 54.f;
         MoveSpeedCmPerSec = 210.f;
         KnockbackResistance = 0.10f;
         DevourVolumeReward = 0.20f;
@@ -247,8 +261,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::Golem:
         DisplayName = TEXT("重甲魔像");
         MaxHealth = FMath::RoundToFloat(260.f * InHpScale);
-        BodyRadiusCm = 56.f;
-        HalfHeight = 72.f;
         MoveSpeedCmPerSec = 170.f;
         KnockbackResistance = 0.65f;
         DevourVolumeReward = 0.36f;
@@ -260,8 +272,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::BossEgg:
         DisplayName = TEXT("母巢晶卵");
         MaxHealth = FMath::Max(90.f, FMath::RoundToFloat((OwnerBoss.IsValid() ? OwnerBoss->MaxHealth : 1850.f) * 0.055f));
-        BodyRadiusCm = 42.f;
-        HalfHeight = 52.f;
         MoveSpeedCmPerSec = 0.f;
         KnockbackResistance = 1.0f;
         DevourVolumeReward = 0.14f;
@@ -273,8 +283,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::BossClone:
         DisplayName = TEXT("龙血镜像");
         MaxHealth = FMath::Max(250.f, FMath::RoundToFloat((OwnerBoss.IsValid() ? OwnerBoss->MaxHealth : 2100.f) * 0.28f));
-        BodyRadiusCm = 54.f;
-        HalfHeight = 68.f;
         MoveSpeedCmPerSec = 240.f;
         KnockbackResistance = 0.70f;
         DevourVolumeReward = 0.f;
@@ -286,8 +294,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::BossJuggernaut:
         DisplayName = TEXT("晶甲掘岩者 · 巴尔克");
         MaxHealth = FMath::RoundToFloat(1650.f * InHpScale * TierMult);
-        BodyRadiusCm = 86.f;
-        HalfHeight = 104.f;
         MoveSpeedCmPerSec = 190.f;
         KnockbackResistance = 0.92f;
         DevourVolumeReward = 0.45f;
@@ -301,8 +307,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::BossPrismQueen:
         DisplayName = TEXT("母巢织晶者 · 赛拉");
         MaxHealth = FMath::RoundToFloat(1850.f * InHpScale * TierMult);
-        BodyRadiusCm = 78.f;
-        HalfHeight = 96.f;
         MoveSpeedCmPerSec = 175.f;
         KnockbackResistance = 0.92f;
         DevourVolumeReward = 0.45f;
@@ -315,8 +319,6 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     case EZMRogueEnemyType::BossDragonCore:
         DisplayName = TEXT("深渊龙血噬核 · 尼德");
         MaxHealth = FMath::RoundToFloat(2100.f * InHpScale * TierMult);
-        BodyRadiusCm = 82.f;
-        HalfHeight = 98.f;
         MoveSpeedCmPerSec = 205.f;
         KnockbackResistance = 0.92f;
         DevourVolumeReward = 0.45f;
@@ -820,7 +822,7 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
 {
     const FVector MyLoc = GetActorLocation();
     const FVector PlayerLoc = Player->GetActorLocation();
-    FVector ToPlayer = PlayerLoc - MyLoc;
+    FVector ToPlayer = GM->ChasePoint(MyLoc,PlayerLoc,BodyRadiusCm) - MyLoc;
     ToPlayer.Z = 0.0;
     const double Dist2D = ToPlayer.Size();
     const FVector DirToP = Dist2D > 1.0 ? (ToPlayer / Dist2D) : FVector::ForwardVector;
@@ -923,7 +925,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
             const float Spd = (bP2 ? 1050.f : 880.f) * FMath::Max(0.55f, SlowMult);
             HorizontalVelocity = FMath::VInterpTo(HorizontalVelocity, ChargeDir * Spd, Dt, 14.f);
 
-            const bool bHitWall =
+            const bool bHitWall = GM->bFirstZone ? !GM->IsInsideArenaBounds(MyLoc+ChargeDir*12,BodyRadiusCm+16) :
                 (MyLoc.X <= GM->ArenaCenter.X - GM->ArenaHalfExtentX + BodyRadiusCm + 24.f && ChargeDir.X < 0.0) ||
                 (MyLoc.X >= GM->ArenaCenter.X + GM->ArenaHalfExtentX - BodyRadiusCm - 24.f && ChargeDir.X > 0.0) ||
                 (MyLoc.Y <= GM->ArenaCenter.Y - GM->ArenaHalfExtentY + BodyRadiusCm + 24.f && ChargeDir.Y < 0.0) ||
@@ -943,6 +945,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                 if (DashChargesLeft > 1)
                 {
                     DashChargesLeft -= 1;
+                    if (GM->bFirstZone) UE_LOG(LogTemp,Display,TEXT("PLAY01B B1 charge warning"));
                     BossAction = TEXT("charge_windup");
                     WindupRemaining = 0.52f;
                     ChargeDir = DirToP;
@@ -963,6 +966,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
             if (WindupRemaining > 0.25f) ChargeDir = DirToP;
             if (WindupRemaining <= 0.f)
             {
+                if (GM->bFirstZone) UE_LOG(LogTemp,Display,TEXT("PLAY01B B1 charging dir=%s"),*ChargeDir.ToString());
                 BossAction = TEXT("charge");
                 ChargingRemaining = 0.65f;
             }
@@ -996,6 +1000,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                 BossActionStep = (BossActionStep + 1) % 2;
                 if (BossActionStep == 0)
                 {
+                    if (GM->bFirstZone) UE_LOG(LogTemp,Display,TEXT("PLAY01B B1 charge warning"));
                     BossAction = TEXT("charge_windup");
                     WindupRemaining = bP2 ? 0.72f : 0.92f;
                     DashChargesLeft = bP2 ? 2 : 1;
