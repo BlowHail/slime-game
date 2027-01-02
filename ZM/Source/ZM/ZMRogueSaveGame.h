@@ -18,8 +18,8 @@ public:
     static constexpr int32 CurrentSaveVersion = 1;
     static constexpr int32 DefaultUserIndex = 0;
 
-    static FString GetPrimarySlotName();
-    static FString GetBackupSlotName();
+    static FString GetPrimarySlotName(bool bIsolatedPlaytest = false);
+    static FString GetBackupSlotName(bool bIsolatedPlaytest = false);
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Rogue|Meta")
     int32 SaveVersion = CurrentSaveVersion;

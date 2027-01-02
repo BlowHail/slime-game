@@ -10,15 +10,18 @@
 bool AZMRogueGameMode::CreateFirstZone()
 {
     int32 Seed=1001;
-    FParse::Value(FCommandLine::Get(),TEXT("ZoneSeed="),Seed);
+    if (bLegacyFirstZoneLaunch) FParse::Value(FCommandLine::Get(),TEXT("ZoneSeed="),Seed);
     Rng.Initialize(Seed);
     Placement.Initialize(Seed^0x176ab921);
     Behaviour.Initialize(Seed^0x7fc49123);
     FRandomStream Layout(Seed^0x37216325);
     TArray<int32> Order{0,1,2,3,4};
     for (int32 I=3; I>1; --I) Order.Swap(I,Layout.RandRange(1,I));
-    if (FParse::Param(FCommandLine::Get(),TEXT("ProbeA4"))) Order={3};
-    if (FParse::Param(FCommandLine::Get(),TEXT("ProbeA1"))) Order={0,3,0};
+    if (bLegacyFirstZoneLaunch)
+    {
+        if (FParse::Param(FCommandLine::Get(),TEXT("ProbeA4"))) Order={3};
+        if (FParse::Param(FCommandLine::Get(),TEXT("ProbeA1"))) Order={0,3,0};
+    }
     UE_LOG(LogTemp,Display,TEXT("PLAY01B seed=%d isolated"),Seed);
     for (int32 Id : Order)
     {

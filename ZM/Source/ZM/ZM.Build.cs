@@ -15,6 +15,12 @@ public class ZM : ModuleRules
 			"EnhancedInput", "Niagara", "RHI", "RenderCore", "ZMShaders",
 			"ProceduralMeshComponent", "Slate", "SlateCore"
 		});
+
+		// RequestEndPlayMap stops failed PIE runs without closing the editor.
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.Add("UnrealEd");
+		}
 	}
 }
 

@@ -14,6 +14,13 @@
 !/ZM/Content/
 !/ZM/Config/
 !/ZM/Docs/
+!/ZM/Tools/
+
+/ZM/Tools/*
+!/ZM/Tools/Playtest/
+/ZM/Tools/Playtest/*
+!/ZM/Tools/Playtest/CreateRoguePlaytestMap.py
+!/ZM/Tools/Playtest/PLAY01D_EditorPlaytest.md
 
 /ZM/Config/*
 !/ZM/Config/DefaultEngine.ini

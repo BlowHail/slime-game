@@ -361,6 +361,8 @@ private:
     FRandomStream Rng;
     FRandomStream Placement, Behaviour;
     bool CreateFirstZone();
+    void AbortFirstZone();
+    bool bLegacyFirstZoneLaunch = false;
     void TestFirstZone();
     int32 TestStep = 0;
     double StepStart = 0;
