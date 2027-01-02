@@ -1,8 +1,11 @@
 #include "ZMRogueEnemy.h"
 
+#include "Animation/AnimSequence.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -165,6 +168,14 @@ AZMRogueEnemy::AZMRogueEnemy()
     CrownOrShieldMesh->SetupAttachment(BodyMesh);
     CrownOrShieldMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     CrownOrShieldMesh->SetCastShadow(false);
+
+    BalkMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("BalkMesh"));
+    BalkMesh->SetupAttachment(CollisionCapsule);
+    BalkMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    BalkMesh->SetCanEverAffectNavigation(false);
+    BalkMesh->SetCastShadow(true);
+    BalkMesh->SetVisibility(false);
+    BalkMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
     static ConstructorHelpers::FObjectFinder<UStaticMesh> CylObj(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereObj(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
@@ -484,7 +495,68 @@ void AZMRogueEnemy::InitEnemy(EZMRogueEnemyType InType, float InHpScale, float I
     if (AccentRightMesh && AccentMID) AccentRightMesh->SetMaterial(0, AccentMID);
     ApplyMat(CrownOrShieldMesh, CrownMID);
 
+    bUseBalkVisual = false;
+    BalkAnimState = NAME_None;
+    BalkStateDuration = 0.f;
+    BalkRingRecoverRemaining = 0.f;
+    BalkHitAnimRemaining = 0.f;
+    if (BalkMesh) BalkMesh->SetVisibility(false);
+    if (EnemyType == EZMRogueEnemyType::BossJuggernaut)
+    {
+        if (const AZMRogueGameMode* GM = GetWorld() ? Cast<AZMRogueGameMode>(GetWorld()->GetAuthGameMode()) : nullptr; GM && GM->bFirstZone)
+        {
+            TryEnableBalkVisual(HalfHeight);
+        }
+    }
+
     UpdateVisualAppearance(0.f);
+}
+
+void AZMRogueEnemy::TryEnableBalkVisual(float HalfHeight)
+{
+    if (!BalkMesh) return;
+    static const TCHAR* BasePath = TEXT("/Game/ZM/Tests/PlaytestMonsters/MON04_Balk_TEST_ONLY");
+    USkeletalMesh* SK = LoadObject<USkeletalMesh>(nullptr, *(FString(BasePath) + TEXT("/SK_MON04_Balk.SK_MON04_Balk")));
+    if (!SK) return;
+
+    auto LoadAnim = [&](const TCHAR* Name)
+    {
+        return LoadObject<UAnimSequence>(nullptr, *(FString(BasePath) + TEXT("/") + Name + TEXT(".") + Name));
+    };
+    BalkAnimIdle         = LoadAnim(TEXT("AN_MON04_Balk_Idle"));
+    BalkAnimMove         = LoadAnim(TEXT("AN_MON04_Balk_Move_InPlace"));
+    BalkAnimChargeWindup = LoadAnim(TEXT("AN_MON04_Balk_Charge_Windup"));
+    BalkAnimCharge       = LoadAnim(TEXT("AN_MON04_Balk_Charge"));
+    BalkAnimRingWindup   = LoadAnim(TEXT("AN_MON04_Balk_Ring_Windup"));
+    BalkAnimRingRecover  = LoadAnim(TEXT("AN_MON04_Balk_Ring_ImpactRecover"));
+    BalkAnimHit          = LoadAnim(TEXT("AN_MON04_Balk_Hit"));
+    BalkAnimDeath        = LoadAnim(TEXT("AN_MON04_Balk_Death"));
+
+    BalkMesh->SetSkeletalMeshAsset(SK);
+    BalkMesh->SetRelativeLocation(FVector(0.0, 0.0, -static_cast<double>(HalfHeight)));
+    BalkMesh->SetRelativeRotation(FRotator::ZeroRotator);
+    BalkMesh->SetRelativeScale3D(FVector::OneVector);
+    BalkMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+    BalkMesh->SetVisibility(true);
+
+    BalkMIDs.Reset();
+    const int32 NumMats = BalkMesh->GetNumMaterials();
+    for (int32 Idx = 0; Idx < NumMats; ++Idx)
+    {
+        if (UMaterialInstanceDynamic* MID = BalkMesh->CreateAndSetMaterialInstanceDynamic(Idx))
+        {
+            BalkMIDs.Add(MID);
+        }
+    }
+
+    if (BodyMesh) BodyMesh->SetVisibility(false);
+    if (CoreEyeMesh) CoreEyeMesh->SetVisibility(false);
+    if (AccentLeftMesh) AccentLeftMesh->SetVisibility(false);
+    if (AccentRightMesh) AccentRightMesh->SetVisibility(false);
+    if (CrownOrShieldMesh) CrownOrShieldMesh->SetVisibility(false);
+
+    bUseBalkVisual = true;
+    UE_LOG(LogTemp, Display, TEXT("PLAY01B MON04 Balk visual enabled: slots=%d halfHeight=%.1f"), NumMats, HalfHeight);
 }
 
 bool AZMRogueEnemy::TryInterruptBossVortex()
@@ -623,6 +695,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
         {
             BossShield = 0.f;
             ShredRemaining = FMath::Max(ShredRemaining, 4.8f);
+            if (bUseBalkVisual && BossAction == TEXT("idle")) BalkHitAnimRemaining = 0.40f;
             if (GM)
             {
                 GM->PushFloatingText(GetActorLocation() + FVector(0.0, 0.0, 125.0), TEXT("绞杀碎盾 · 虚弱!"), FLinearColor(0.22f, 0.74f, 0.97f), 1.4f);
@@ -649,6 +722,7 @@ float AZMRogueEnemy::ReceiveSlimeDamage_Implementation(const FSlimeDamageInfo& D
         if (BossShield <= 0.f)
         {
             ShredRemaining = FMath::Max(ShredRemaining, 4.5f);
+            if (bUseBalkVisual && BossAction == TEXT("idle")) BalkHitAnimRemaining = 0.40f;
             if (GM)
             {
                 GM->PushFloatingText(GetActorLocation() + FVector(0.0, 0.0, 125.0), TEXT("晶壳崩碎 · 虚弱 4.5s!"), FLinearColor(0.22f, 0.74f, 0.97f), 1.35f);
@@ -815,6 +889,27 @@ void AZMRogueEnemy::HandleDeath(bool bDevoured)
     {
         GM->NotifyEnemyDied(this, bDevoured);
     }
+
+    if (bUseBalkVisual && BalkMesh && BalkAnimDeath)
+    {
+        HorizontalVelocity = FVector::ZeroVector;
+        WindupRemaining = 0.f;
+        ChargingRemaining = 0.f;
+        if (CollisionCapsule) CollisionCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        BalkAnimState = TEXT("death");
+        BalkMesh->SetTickableWhenPaused(true);
+        BalkMesh->PlayAnimation(BalkAnimDeath, false);
+        BalkMesh->SetPlayRate(1.25f);
+        for (UMaterialInstanceDynamic* MID : BalkMIDs)
+        {
+            if (!MID) continue;
+            MID->SetScalarParameterValue(TEXT("HitFlash"), 0.f);
+            MID->SetScalarParameterValue(TEXT("EmissiveStrength"), 0.6f);
+        }
+        SetLifeSpan(2.0f);
+        return;
+    }
+
     Destroy();
 }
 
@@ -1020,6 +1115,7 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
                 BossAction = TEXT("idle");
                 BossCastLabel.Reset();
                 AiTimer = bP2 ? 1.55f : 2.05f;
+                if (bUseBalkVisual) BalkRingRecoverRemaining = 0.733f;
             }
         }
         else
@@ -1277,6 +1373,11 @@ void AZMRogueEnemy::TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, A
 
 void AZMRogueEnemy::UpdateVisualAppearance(float Dt)
 {
+    if (bUseBalkVisual)
+    {
+        UpdateBalkVisual(Dt);
+        return;
+    }
     if (!BodyMesh) return;
 
     VisualAnimTime += Dt;
@@ -1350,6 +1451,85 @@ void AZMRogueEnemy::UpdateVisualAppearance(float Dt)
         else if (PhaseInvulnRemaining > 0.f) EyeCol = FLinearColor(1.0f, 0.88f, 0.25f);
         else if (WindupRemaining > 0.f || IsBoss()) EyeCol = FLinearColor(0.98f, 0.26f, 0.42f);
         EyeMID->SetVectorParameterValue(TEXT("Color"), EyeCol);
+    }
+}
+
+void AZMRogueEnemy::UpdateBalkVisual(float Dt)
+{
+    if (!BalkMesh || bDead) return;
+
+    if (BalkRingRecoverRemaining > 0.f) BalkRingRecoverRemaining = FMath::Max(0.f, BalkRingRecoverRemaining - Dt);
+    if (BalkHitAnimRemaining > 0.f) BalkHitAnimRemaining = FMath::Max(0.f, BalkHitAnimRemaining - Dt);
+
+    const float Speed2D = static_cast<float>(HorizontalVelocity.Size2D());
+    FName DesiredState = TEXT("idle");
+    UAnimSequence* DesiredAnim = BalkAnimIdle;
+    bool bLoop = true;
+    float PlayRate = 1.0f;
+
+    if (BossAction == TEXT("charge_windup") && BalkAnimChargeWindup)
+    {
+        DesiredState = TEXT("charge_windup");
+        DesiredAnim = BalkAnimChargeWindup;
+        bLoop = false;
+        if (BalkAnimState != DesiredState) BalkStateDuration = FMath::Max(0.2f, WindupRemaining);
+        PlayRate = BalkAnimChargeWindup->GetPlayLength() / FMath::Max(0.2f, BalkStateDuration);
+    }
+    else if (BossAction == TEXT("charge") && BalkAnimCharge)
+    {
+        DesiredState = TEXT("charge");
+        DesiredAnim = BalkAnimCharge;
+        bLoop = true;
+        PlayRate = (BossPhase == 2) ? 1.18f : 1.0f;
+    }
+    else if (BossAction == TEXT("ring_windup") && BalkAnimRingWindup)
+    {
+        DesiredState = TEXT("ring_windup");
+        DesiredAnim = BalkAnimRingWindup;
+        bLoop = false;
+        if (BalkAnimState != DesiredState) BalkStateDuration = FMath::Max(0.2f, WindupRemaining);
+        PlayRate = BalkAnimRingWindup->GetPlayLength() / FMath::Max(0.2f, BalkStateDuration);
+    }
+    else if (BalkRingRecoverRemaining > 0.f && BalkAnimRingRecover)
+    {
+        DesiredState = TEXT("ring_recover");
+        DesiredAnim = BalkAnimRingRecover;
+        bLoop = false;
+        PlayRate = 1.0f;
+    }
+    else if (BalkHitAnimRemaining > 0.f && BalkAnimHit)
+    {
+        DesiredState = TEXT("hit");
+        DesiredAnim = BalkAnimHit;
+        bLoop = false;
+        PlayRate = 1.0f;
+    }
+    else if (Speed2D > 35.f && BalkAnimMove)
+    {
+        DesiredState = TEXT("move");
+        DesiredAnim = BalkAnimMove;
+        bLoop = true;
+        PlayRate = FMath::Clamp(Speed2D / 190.f, 0.55f, 1.65f);
+    }
+
+    if (DesiredAnim)
+    {
+        if (BalkAnimState != DesiredState)
+        {
+            BalkAnimState = DesiredState;
+            BalkMesh->PlayAnimation(DesiredAnim, bLoop);
+        }
+        BalkMesh->SetPlayRate(PlayRate);
+    }
+
+    const float FlashAlpha = FMath::Clamp(HitFlashRemaining / 0.14f, 0.f, 1.f) * 0.28f;
+    const bool bHot = (WindupRemaining > 0.f || ChargingRemaining > 0.f);
+    const float EmissiveStr = ((BossPhase == 2) ? 3.8f : 2.5f) + (bHot ? 1.2f : 0.f);
+    for (UMaterialInstanceDynamic* MID : BalkMIDs)
+    {
+        if (!MID) continue;
+        MID->SetScalarParameterValue(TEXT("HitFlash"), FlashAlpha);
+        MID->SetScalarParameterValue(TEXT("EmissiveStrength"), EmissiveStr);
     }
 }
 

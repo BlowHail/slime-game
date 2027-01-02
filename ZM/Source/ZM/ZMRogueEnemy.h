@@ -8,6 +8,8 @@
 
 class UCapsuleComponent;
 class UStaticMeshComponent;
+class USkeletalMeshComponent;
+class UAnimSequence;
 class UMaterialInstanceDynamic;
 class AZMRogueGameMode;
 
@@ -139,6 +141,36 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
     TObjectPtr<UStaticMeshComponent> CrownOrShieldMesh;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Enemy")
+    TObjectPtr<USkeletalMeshComponent> BalkMesh;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UMaterialInstanceDynamic>> BalkMIDs;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimIdle;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimMove;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimChargeWindup;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimCharge;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimRingWindup;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimRingRecover;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimHit;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAnimSequence> BalkAnimDeath;
+
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> BodyMID;
 
@@ -233,9 +265,18 @@ private:
     bool bCloneSpawned = false;
     float HatchRemaining = 7.2f;
 
+    // MON04 Balk visual-only state (Play01B Room 5 Boss)
+    bool bUseBalkVisual = false;
+    FName BalkAnimState = NAME_None;
+    float BalkStateDuration = 0.f;
+    float BalkRingRecoverRemaining = 0.f;
+    float BalkHitAnimRemaining = 0.f;
+
     void ApplyBossPhase2Transition(AZMRogueGameMode* GM);
     void TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM, class AZMPlayerCharacter* Player);
     void TickBossAI(float Dt, float SlowMult, AZMRogueGameMode* GM, class AZMPlayerCharacter* Player);
     void HandleDeath(bool bDevoured);
     void UpdateVisualAppearance(float Dt);
+    void UpdateBalkVisual(float Dt);
+    void TryEnableBalkVisual(float HalfHeight);
 };
