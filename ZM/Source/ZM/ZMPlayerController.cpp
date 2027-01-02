@@ -1,6 +1,7 @@
 #include "ZMPlayerController.h"
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueRoom.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueModalHotkeys.h"
 #include "SlimeCombatComponent.h"
@@ -189,8 +190,13 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     auto* RogueGM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
     if (Slime && ExitWalkTarget.IsSet() && RogueGM && RogueGM->GetRunState() == EZMRogueRunState::RoomExitReady)
     {
+        if (auto* Room = RogueGM->ActiveRoom(); Room && ExitWalkSide != INDEX_NONE)
+        {
+            if (RogueGM->PassageRoute() != INDEX_NONE) ExitWalkSide = RogueGM->PassageRoute();
+            ExitWalkTarget = Room->PassageTarget(ExitWalkSide, Slime->GetActorLocation());
+        }
         const FVector Delta = ExitWalkTarget.GetValue() - Slime->GetActorLocation();
-        if (Delta.SizeSquared2D() < FMath::Square(24.0)) ExitWalkTarget.Reset();
+        if (ExitWalkSide == INDEX_NONE && Delta.SizeSquared2D() < FMath::Square(24.0)) ExitWalkTarget.Reset();
         else Slime->AddMovementInput(Delta.GetSafeNormal2D());
     }
     if (Slime && Slime->IsPuddleSliding())
@@ -538,7 +544,8 @@ void AZMPlayerController::EndJump()
 
 void AZMPlayerController::StartPuddle()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
+    const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>();
+    if (GM && (!GM->CanPuddleSlide() || RogueModalStateAtInputStart.IsSet())) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->SetPuddleHeld(true);
@@ -556,6 +563,10 @@ void AZMPlayerController::StartPuddle()
                     Slime->SetMoveInputVector(Dir);
                 }
             }
+        }
+        if (Dir.SizeSquared2D() < 0.04 && GM && GM->IsWalkingToExit() && ExitWalkTarget.IsSet())
+        {
+            Dir = (ExitWalkTarget.GetValue() - Slime->GetActorLocation()).GetSafeNormal2D();
         }
         if (Dir.SizeSquared2D() < 0.04)
         {
@@ -591,6 +602,24 @@ void AZMPlayerController::BeginExitWalk(const AZMRogueGameMode& GM)
     FVector Origin, Ray;
     if (!DeprojectScreenPositionToWorld(X, Y, Origin, Ray) || Ray.Z >= -KINDA_SMALL_NUMBER) return;
     const FVector Target = Origin + Ray * ((GM.GetArenaFloorZ() - Origin.Z) / Ray.Z);
+    ExitWalkSide = INDEX_NONE;
+    if (auto* Room = GM.ActiveRoom(); Room && Room->HasPassage())
+    {
+        ExitWalkSide = GM.PassageRoute();
+        if (ExitWalkSide == INDEX_NONE)
+        {
+            const double Along = Target.X - Room->PassagePoint(0).X;
+            const int32 Side = Target.Y < Room->PassagePoint(Along).Y ? 0 : 1;
+            if (GM.GetCurrentRouteOptions().IsValidIndex(Side) &&
+                (Along >= 0. || FVector::Dist2D(Target,Room->DoorLocation(Side)) < 142.))
+                ExitWalkSide = Side;
+        }
+        if (ExitWalkSide != INDEX_NONE && GetPawn())
+        {
+            ExitWalkTarget = Room->PassageTarget(ExitWalkSide,GetPawn()->GetActorLocation());
+            return;
+        }
+    }
     ExitWalkTarget = GM.ClampToArena(Target, 62.f);
 }
 

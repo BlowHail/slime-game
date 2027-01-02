@@ -705,10 +705,13 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 {
     UWorld* World = GetWorld();
     if (!World || !GetOwner()) return;
+    // Dashing to an open door is movement only. Do not prime perks for the next room.
+    const auto* GM = World->GetAuthGameMode<AZMRogueGameMode>();
+    if (GM && GM->IsWalkingToExit()) return;
 
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
-    const bool bInRogueArena = World->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    const bool bInRogueArena = GM != nullptr;
 
     if (bResetHitList || !bHasSlideSample)
     {
@@ -839,9 +842,15 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 
 void USlimeCombatComponent::OnPuddleSlideEnded(const FVector& SlideDir)
 {
+    const auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (GM && GM->IsWalkingToExit())
+    {
+        bHasSlideSample = false;
+        return;
+    }
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
-    const bool bInRogueArena = GetWorld() && GetWorld()->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    const bool bInRogueArena = GM != nullptr;
 
     if (BuildStats.SlideAcidDurationSeconds > 0.f && BuildStats.SlideAcidDamagePerTick > 0.f && bHasSlideSample)
     {

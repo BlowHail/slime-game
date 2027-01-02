@@ -1,5 +1,7 @@
 #include "ZMRogueGameMode.h"
 #include "ZMRogueRoom.h"
+#include "ZMFirstZoneScenery.h"
+#include "ZMFirstZoneData.h"
 #include "ZMRogueEnemy.h"
 #include "ZMPlayerCharacter.h"
 #include "ProceduralMeshComponent.h"
@@ -23,11 +25,23 @@ bool AZMRogueGameMode::CreateFirstZone()
         if (FParse::Param(FCommandLine::Get(),TEXT("ProbeA1"))) Order={0,3,0};
     }
     UE_LOG(LogTemp,Display,TEXT("PLAY01B seed=%d isolated"),Seed);
-    for (int32 Id : Order)
+    // Vary set dressing without advancing any of the deterministic gameplay streams.
+    FRandomStream Scenery(bLegacyFirstZoneLaunch ? Seed : FGuid::NewGuid().A);
+    constexpr double FloorZ = 2500.;
+    ZMFirstZone::LightCavern(GetWorld(), FloorZ);
+    FVector Center(0,0,FloorZ);
+    const auto& Layouts = ZMFirstZone::Layouts();
+    const double Bends[] = {0.,-380.,-380.,240.};
+    for (int32 I=0; I<Order.Num(); ++I)
     {
-        const FVector Center(0,Rooms.Num()*5500.,2500);
+        const int32 Id = Order[I];
+        const int32 Next = Order.IsValidIndex(I+1) ? Order[I+1] : INDEX_NONE;
+        const double Bend = Next == INDEX_NONE ? 0. : Bends[I];
         auto* Room=GetWorld()->SpawnActor<AZMRogueRoom>(Center,FRotator::ZeroRotator);
-        if (!Room || !Room->BuildLayout(Id)) return false;
+        if (!Room || !Room->BuildLayout(Id,I>0,Next,Bend)) return false;
+        if (Next != INDEX_NONE)
+            Center += FVector(Layouts[Id].Front()+ZMFirstZone::PassageLength-Layouts[Next].Back(), Bend, 0);
+        ZMFirstZone::DressRoom(*Room, Id, Scenery);
         Room->RoomIndex=Rooms.Add(Room)+1;
         Room->SetOpenDoors(0,0,Room->Entry());
     }
@@ -106,7 +120,7 @@ void AZMRogueGameMode::TestFirstZone()
     auto Shot=[&](FString Name)
     {
         UE_LOG(LogTemp,Display,TEXT("PLAY01B shot=%s local=%s"),*Name,*(Here-ArenaCenter).ToString());
-        FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("Saved/Play01B")/(Name+TEXT(".png"))),true,false);
+        FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/(FParse::Param(FCommandLine::Get(),TEXT("WalkQA")) ? TEXT("Saved/RogueArt") : TEXT("Saved/Play01B"))/(Name+TEXT(".png"))),true,false);
     };
     auto End=[&](bool Ok)
     {
@@ -185,16 +199,23 @@ void AZMRogueGameMode::TestFirstZone()
             Player->SetActorLocation(Room->Entry());
             CheckDoorEntry();
             Rooms[1]->RoomIndex=99;
-            Player->SetActorLocation(Door);
+            Player->SetActorLocation(Door+FVector(220,0,0));
             CheckDoorEntry();
             Rooms[1]->RoomIndex=2;
             const bool Preserved=CurrentRoom==1 && CurrentRouteOptions.Num()==2 && LockedOption==INDEX_NONE;
-            Player->SetActorLocation(Room->Entry());
+            if (!Preserved) { End(false); return; }
             CheckDoorEntry();
-            Player->SetActorLocation(Door);
-            CheckDoorEntry();
-            UE_LOG(LogTemp,Display,TEXT("PLAY01B transition failure preserved=%d retryRoom=%d"),Preserved,CurrentRoom);
-            End(Preserved && CurrentRoom==2);
+            Step();
+        }
+        else if (TestStep==7)
+        {
+            if (CurrentRoom==1)
+                Player->AddMovementInput((Room->PassageTarget(0,Here)-Here).GetSafeNormal2D(),1,true);
+            else
+            {
+                UE_LOG(LogTemp,Display,TEXT("PLAY01B transition failure preserved=1 retryRoom=%d"),CurrentRoom);
+                End(CurrentRoom==2);
+            }
         }
         return;
     }
@@ -259,7 +280,8 @@ void AZMRogueGameMode::TestFirstZone()
         const int32 Before=Gold;
         LeaveShop();
         UE_LOG(LogTemp,Display,TEXT("PLAY01B shop before=%d after=%d next=%d"),Before,Gold,PendingNextRoom);
-        if (Before!=Gold || CurrentRoom!=4 || PendingNextRoom!=5) End(false);
+        if (Before!=Gold || PendingNextRoom!=CurrentRoom+1 ||
+            (PendingNextRoom!=5 && PassageRoute()!=1)) End(false);
         Step();
         return;
     }
@@ -276,9 +298,22 @@ void AZMRogueGameMode::TestFirstZone()
     }
     if (RunState==EZMRogueRunState::RoomExitReady)
     {
-        const FVector Door=Room->DoorLocation(0);
-        const FVector Target=Age<1.5 && FVector::Dist2D(Here,Door)<175 ? ArenaCenter+Room->Reward : Door;
-        Player->AddMovementInput((ChasePoint(Here,Target,42)-Here).GetSafeNormal2D(),1,true);
+        const bool Alternate=FParse::Param(FCommandLine::Get(),TEXT("ProbeBranch"));
+        const int32 Side=LockedOption!=INDEX_NONE ? LockedOption :
+            (Alternate && CurrentRoom%2 && CurrentRouteOptions.Num()>1 ? 1 : 0);
+        const double Along=Here.X-Room->PassagePoint(0).X;
+        if (FParse::Param(FCommandLine::Get(),TEXT("WalkQA")))
+        {
+            const int32 Stage=CurrentRoom*10+(Along>1050 ? 4 : Along>640 ? 3 : Along>204 ? 2 : Along>-357 ? 1 : 0);
+            if (Stage>LastWalkStage)
+            {
+                LastWalkStage=Stage;
+                Shot(FString::Printf(TEXT("Passage-%d-%d"),Side,Stage));
+                if (Alternate && Stage==12 && !Player->RequestPuddleSlide(FVector::ForwardVector)) End(false);
+            }
+            if (Along>190 && (LockedOption!=Side || GetAliveEnemyCount()>0)) { End(false); return; }
+        }
+        Player->AddMovementInput((Room->PassageTarget(Side,Here)-Here).GetSafeNormal2D(),1,true);
         return;
     }
     if (RunState!=EZMRogueRunState::Combat) return;

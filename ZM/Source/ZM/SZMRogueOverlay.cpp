@@ -2216,6 +2216,7 @@ FText SZMRogueOverlay::GetStatePillText() const
     if (P->IsDead()) return FText::FromString(TEXT("状态: 凝胶溃散"));
     if (GM->GetRunState() == EZMRogueRunState::OpeningDraft) return FText::FromString(TEXT("状态: 开局核心共鸣"));
     if (GM->GetRunState() == EZMRogueRunState::Drafting) return FText::FromString(TEXT("状态: 三选一构筑"));
+    if (GM->PassageRoute() != INDEX_NONE) return FText::FromString(TEXT("WASD / 点地前进    Shift 冲刺"));
     if (GM->IsWalkingToExit()) return FText::FromString(TEXT("WASD / 点地走入亮门"));
     if (GM->GetRunState() == EZMRogueRunState::RouteChoice) return FText::FromString(TEXT("状态: 选择路线"));
     if (GM->GetRunState() == EZMRogueRunState::Shop) return FText::FromString(TEXT("状态: 整备商店"));

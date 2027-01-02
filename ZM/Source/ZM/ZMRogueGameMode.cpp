@@ -127,6 +127,30 @@ void AZMRogueGameMode::TryBindPlayerAndStart()
     if (!bPlayerDelegatesBound)
     {
         bPlayerDelegatesBound = true;
+        if (bFirstZone)
+        {
+            if (auto* Gel = Player->GetSlimeVolumeControl())
+            {
+                // Start with the prologue glass. Preserve these local overrides even
+                // when the component's BeginPlay runs after the game mode binds.
+                Gel->ApplyColorPreset(ESlimeColorPreset::DragonBloodAmber);
+                Gel->ColorPreset = ESlimeColorPreset::Custom;
+                Gel->GelColor = FLinearColor(1.f, .04f, .01f);
+                Gel->CoreGlowColor = FLinearColor(1.f, .15f, .06f);
+                Gel->AbsorptionColor = FLinearColor(.12f, 2.8f, 4.9f);
+                Gel->Absorption = .012f;
+                Gel->CoreGlowStrength = .97f;
+                Gel->InternalFlowStrength = .15f;
+                Gel->RimStrength = .28f;
+                Gel->ShadowStrength = .48f;
+                // The cavern's blue key suppresses transmitted red. Use the volume's
+                // neutral key for the gel only, retaining scene refraction and bubbles.
+                Gel->bUseSceneLights = false;
+                Gel->SceneLightScale = 1.f;
+                Gel->SkyLightScale = .68f;
+                Gel->GroundBounceColor = FLinearColor(.54f, .16f, .15f);
+            }
+        }
         Player->OnPlayerDamaged.AddDynamic(this, &AZMRogueGameMode::HandlePlayerDamaged);
         Player->OnPlayerDied.AddDynamic(this, &AZMRogueGameMode::HandlePlayerDied);
         if (USlimeCombatComponent* Combat = Player->GetCombatSystem())
@@ -949,6 +973,8 @@ void AZMRogueGameMode::ResetRunState()
         Room->SetOpenDoors(0, RoomSerial, PlayerStartLocation);
         if (auto* Player = GetSlimePlayer()) Player->StopRoomActions();
     }
+    for (auto& Room : Rooms)
+        if (Room) Room->SetEntranceOpen(false);
     CurrentRoom = 1;
     if (auto* Room = ActiveRoom()) BindRoom(*Room);
     PendingNextRoom = 2;
@@ -1709,6 +1735,7 @@ void AZMRogueGameMode::BindRoom(AZMRogueRoom& Room)
     }
     PlayerStartLocation = Room.Entry();
     LockedOption = INDEX_NONE;
+    Room.SetEntranceOpen(false);
     Room.SetOpenDoors(0, ++RoomSerial, PlayerStartLocation);
     UE_LOG(LogTemp, Display, TEXT("R02 lock serial=%u cell=%d center=%s entry=%s"), RoomSerial,
         Room.RoomIndex, *ArenaCenter.ToString(), *PlayerStartLocation.ToString());
@@ -1741,11 +1768,23 @@ void AZMRogueGameMode::CheckDoorEntry()
 {
     auto* Player = GetSlimePlayer();
     auto* Room = ActiveRoom();
-    if (!IsValid(Player) || Player->IsDead() || !Room || LockedOption != INDEX_NONE ||
+    if (!IsValid(Player) || Player->IsDead() || !Room ||
         GetAliveEnemyCount() || !PendingWaveBatches.IsEmpty()) return;
-    const int32 Side = Room->PollEntrance(Player->GetActorLocation(), RoomSerial);
+    const FVector Here = Player->GetActorLocation();
+    if (LockedOption != INDEX_NONE)
+    {
+        if (!bFirstZone || !Rooms.IsValidIndex(PendingNextRoom-1)) return;
+        const auto* Next = Rooms[PendingNextRoom-1].Get();
+        // Leave clearance for the trailing edge of the capsule before raising the rear gate.
+        if (!Next || Here.X < Next->FloorCenter().X + Next->RearX + 110.) return;
+        RunState = EZMRogueRunState::RoomTransition;
+        if (!EnterPendingRoom(PendingNextRoomKind)) RunState = EZMRogueRunState::RoomExitReady;
+        return;
+    }
+    const int32 Side = bFirstZone ? Room->PassageSide(Here) : Room->PollEntrance(Here, RoomSerial);
     if (!CurrentRouteOptions.IsValidIndex(Side)) return;
-    if (!Destination())
+    auto* Next = Destination();
+    if (!Next)
     {
         UE_LOG(LogTemp, Warning, TEXT("R02 blocked entry to room %d"), PendingNextRoom);
         return;
@@ -1758,6 +1797,7 @@ void AZMRogueGameMode::CheckDoorEntry()
     UE_LOG(LogTemp, Display, TEXT("R02 door serial=%u room=%d side=%d shop=%d"), RoomSerial,
         CurrentRoom, Side, CurrentRouteOptions[Side].bEnterShopFirst);
     if (!SelectRouteOption(Side)) PrepareExits();
+    else if (bFirstZone) Next->SetEntranceOpen(true);
 }
 
 bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
@@ -1765,10 +1805,13 @@ bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
     auto* Room = Destination();
     if (!Room || LockedOption == INDEX_NONE || RunState != EZMRogueRunState::RoomTransition) return false;
     auto* Player = GetSlimePlayer();
-    Player->StopRoomActions();
-    if (!Player->TeleportTo(Room->Entry(), Player->GetActorRotation(), false, true)) return false;
+    if (!bFirstZone)
+    {
+        Player->StopRoomActions();
+        if (!Player->TeleportTo(Room->Entry(), Player->GetActorRotation(), false, true)) return false;
+    }
     BindRoom(*Room);
-    Player->SnapRoomCamera();
+    if (!bFirstZone) Player->SnapRoomCamera();
     if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
     int32 Carried = 0;
     for (auto& Pickup : ActivePickups)
@@ -1868,6 +1911,13 @@ bool AZMRogueGameMode::SelectRouteOption(int32 OptionIndex)
         return true;
     }
 
+    if (bFirstZone && ActiveRoom())
+    {
+        PendingNextRoomKind = Chosen.RoomKind;
+        CurrentRouteOptions.Reset();
+        RunState = EZMRogueRunState::RoomExitReady;
+        return true;
+    }
     if (ActiveRoom()) return EnterPendingRoom(Chosen.RoomKind);
     CurrentRoom = PendingNextRoom;
     CurrentRoomKind = Chosen.RoomKind;
@@ -2106,6 +2156,10 @@ void AZMRogueGameMode::LeaveShop()
                 Boss.RewardTag = TEXT("首领战");
                 CurrentRouteOptions = {Boss};
                 PrepareExits();
+            }
+            else if (bFirstZone)
+            {
+                RunState = EZMRogueRunState::RoomExitReady;
             }
             else
             {

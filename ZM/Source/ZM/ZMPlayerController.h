@@ -88,6 +88,7 @@ private:
     float OverheadYaw = 0.f;
     FVector LastMoveInput = FVector::ZeroVector;
     TOptional<FVector> ExitWalkTarget;
+    int32 ExitWalkSide = INDEX_NONE;
     TOptional<EZMRogueRunState> RogueModalStateAtInputStart;
     TWeakObjectPtr<AZMRogueGameMode> RogueModalGMAtInputStart;
     // Physical presses are accumulated before the engine's input tick. Only

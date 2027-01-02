@@ -555,7 +555,7 @@ float AZMPlayerCharacter::GetMoveInputScale() const
 
 bool AZMPlayerCharacter::RequestPuddleSlide(const FVector& PreferredDirection)
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && !GM->CanPuddleSlide()) return false;
     if (bIsDead || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || bCrossing)
         return false;
 
