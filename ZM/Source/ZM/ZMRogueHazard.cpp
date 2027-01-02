@@ -82,7 +82,7 @@ void AZMRogueEnemyProjectile::Tick(float DeltaSeconds)
     UWorld* World = GetWorld();
     AZMRogueGameMode* GM = World ? Cast<AZMRogueGameMode>(World->GetAuthGameMode()) : nullptr;
 
-    if (Age >= MaxLifetime || (GM && (FMath::Abs(Pos.X - GM->ArenaCenter.X) > GM->ArenaHalfExtentX + 40.f ||
+    if (Age >= MaxLifetime || (GM && GM->bFirstZone && !GM->IsInsideArenaBounds(Pos,RadiusCm)) || (GM && (FMath::Abs(Pos.X - GM->ArenaCenter.X) > GM->ArenaHalfExtentX + 40.f ||
                                       FMath::Abs(Pos.Y - GM->ArenaCenter.Y) > GM->ArenaHalfExtentY + 40.f)))
     {
         Destroy();

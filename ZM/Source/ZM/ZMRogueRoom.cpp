@@ -39,7 +39,7 @@ AZMRogueRoom::AZMRogueRoom()
         const double Y = Side ? 300 : -300;
         GatePosts[2*Side] = Block(*(Name+TEXT("PostA")), {925,Y-132,108}, {62,26,216}, true);
         GatePosts[2*Side+1] = Block(*(Name+TEXT("PostB")), {925,Y+132,108}, {62,26,216}, true);
-        Block(*(Name+TEXT("Lintel")), {925,Y,218}, {62,290,24}, true);
+        Lintels[Side] = Block(*(Name+TEXT("Lintel")), {925,Y,218}, {62,290,24}, true);
         Gates[Side] = Block(*(Name+TEXT("Gate")), {918,Y,100}, {34,238,200}, false);
         Thresholds[Side] = CreateDefaultSubobject<UBoxComponent>(*(Name+TEXT("Threshold")));
         Thresholds[Side]->SetupAttachment(RootComponent);
@@ -80,7 +80,7 @@ void AZMRogueRoom::SetOpenDoors(int32 Count, uint32 Serial, const FVector& Playe
         const bool bOpen = Side < OpenCount;
         auto* Gate = Gates[Side].Get();
         Gate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Gate->SetRelativeLocation(FVector(918, Side ? 300 : -300, bOpen ? -95 : 100));
+        Gate->SetRelativeLocation(Closed[Side] - FVector(0,0,bOpen ? 195 : 0));
         if (!bOpen)
         {
             Gate->SetCollisionResponseToAllChannels(ECR_Block);
@@ -88,7 +88,7 @@ void AZMRogueRoom::SetOpenDoors(int32 Count, uint32 Serial, const FVector& Playe
         }
         if (auto* Mat = Gate->CreateDynamicMaterialInstance(0))
             Mat->SetVectorParameterValue(TEXT("Color"), bOpen ? FLinearColor(.05f,.95f,.62f) : FLinearColor(.8f,.12f,.06f));
-        bInside[Side] = Thresholds[Side]->Bounds.GetBox().IsInside(PlayerLocation);
+        bInside[Side] = Contains(Side, PlayerLocation);
     }
 }
 
@@ -99,7 +99,7 @@ int32 AZMRogueRoom::PollEntrance(const FVector& PlayerLocation, uint32 Serial)
     if (Serial != OpenSerial) return INDEX_NONE;
     for (int32 Side = 0; Side < OpenCount; ++Side)
     {
-        const bool bNow = Thresholds[Side]->Bounds.GetBox().IsInside(PlayerLocation);
+        const bool bNow = Contains(Side, PlayerLocation);
         const bool bEntered = bNow && !bInside[Side];
         bInside[Side] = bNow;
         if (bEntered) return Side;

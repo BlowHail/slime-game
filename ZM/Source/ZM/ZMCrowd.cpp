@@ -71,6 +71,7 @@ FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPSca
         CacheStaticBounds(GM);
     }
     if (Free.IsEmpty()) return {};
+    if (GM.bFirstZone && !GM.ResolveFloor(Floor,FZMCrawler::Radius,FZMCrawler::HalfHeight,bSwarmer?380:0)) return {};
     const int32 I = Free.Pop(EAllowShrinking::No);
     auto& Mob = Slots[I];
     Mob = FZMCrawler();
@@ -78,8 +79,9 @@ FZMCombatTarget FZMCrowd::Spawn(AZMRogueGameMode& GM, FVector Floor, float HPSca
     Mob.bSwarmer = bSwarmer;
     Mob.RewardScale = FMath::Clamp(RewardScale, 0.05f, 2.0f);
     Mob.HP = Mob.MaxHP = FMath::Max(1.f, FMath::RoundToFloat(BaseHP * HPScale));
-    Mob.Pos = GM.ClearSpawn(Floor, Mob.Radius);
+    Mob.Pos = GM.bFirstZone ? Floor : GM.ClearSpawn(Floor, Mob.Radius);
     Mob.Pos.Z = GM.GetArenaFloorZ() + Mob.HalfHeight;
+    if (GM.bFirstZone) UE_LOG(LogTemp,Display,TEXT("PLAY01B actual crowd=%d local=%s"),I,*(Mob.Pos-GM.ArenaCenter).ToString());
     Mob.Previous = Mob.Pos;
     Mob.Speed = GM.EnemyRandom(bSwarmer ? 275.f : 285.f, bSwarmer ? 345.f : 335.f);
     Mob.Timer = GM.EnemyRandom(bSwarmer ? 1.1f : 0.6f, bSwarmer ? 2.4f : 1.5f);
@@ -491,7 +493,7 @@ void FZMCrowd::Tick(AZMRogueGameMode& GM, float Dt, bool bFrozen)
         if (M.Think <= 0)
         {
             M.Think += D2 > 800.*800. ? .2f : 1.f / 12.f;
-            M.Heading = (Goal - M.Pos).GetSafeNormal2D();
+            M.Heading = (GM.ChasePoint(M.Pos,Goal,M.Radius) - M.Pos).GetSafeNormal2D();
         }
         M.Avoid -= Dt;
         if (M.Avoid <= 0)

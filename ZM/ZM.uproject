@@ -16,6 +16,7 @@
     }
   ],
   "Plugins": [
+    { "Name": "ProceduralMeshComponent", "Enabled": true },
     {
       "Name": "ControlRig",
       "Enabled": true

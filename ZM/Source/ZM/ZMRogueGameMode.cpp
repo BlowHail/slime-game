@@ -1,4 +1,5 @@
 #include "ZMRogueGameMode.h"
+#include "ProceduralMeshComponent.h"
 
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -66,6 +67,17 @@ void AZMRogueGameMode::BeginPlay()
 {
     Super::BeginPlay();
     Rng.Initialize(FMath::Rand());
+#if WITH_EDITOR
+    bFirstZone = FParse::Param(FCommandLine::Get(),TEXT("Play01B")) &&
+        UGameplayStatics::GetCurrentLevelName(this,true)==TEXT("LVL_RogueArenaTest");
+    if (bFirstZone && !CreateFirstZone())
+    {
+        UE_LOG(LogTemp,Error,TEXT("PLAY01B invalid layout, aborting"));
+        bAutoStartRunOnBeginPlay=false;
+        FPlatformMisc::RequestExit(false);
+        return;
+    }
+#endif
     InitializeMon01VatDrive11();
     TryBindPlayerAndStart();
 }
@@ -139,6 +151,7 @@ AZMPlayerCharacter* AZMRogueGameMode::GetSlimePlayer() const
 
 bool AZMRogueGameMode::IsInsideArenaBounds(const FVector& Pos, float PaddingCm) const
 {
+    if (bFirstZone) return ActiveRoom()->Fits(Pos,PaddingCm);
     const double MaxX = static_cast<double>(FMath::Max(40.f, ArenaHalfExtentX - PaddingCm));
     const double MaxY = static_cast<double>(FMath::Max(40.f, ArenaHalfExtentY - PaddingCm));
     return FMath::Abs(Pos.X - ArenaCenter.X) <= MaxX && FMath::Abs(Pos.Y - ArenaCenter.Y) <= MaxY;
@@ -197,6 +210,7 @@ void AZMRogueGameMode::EnsureArenaBoundaryWalls()
 
 FVector AZMRogueGameMode::ClampToArena(const FVector& Pos, float PaddingCm) const
 {
+    if (bFirstZone) return ActiveRoom()->Project(Pos,PaddingCm);
     const float MaxX = FMath::Max(80.f, ArenaHalfExtentX - PaddingCm);
     const float MaxY = FMath::Max(80.f, ArenaHalfExtentY - PaddingCm);
     return FVector(
@@ -207,6 +221,11 @@ FVector AZMRogueGameMode::ClampToArena(const FVector& Pos, float PaddingCm) cons
 
 FVector AZMRogueGameMode::FindSafeSpawnPosition(float MinDistFromPlayerCm) const
 {
+    if (bFirstZone)
+    {
+        const auto& Points = ActiveRoom()->Anchors;
+        return ArenaCenter + Points[Placement.RandRange(0,Points.Num()-1)];
+    }
     const AZMPlayerCharacter* Player = GetSlimePlayer();
     const FVector PlayerPos = Player ? Player->GetActorLocation() : ArenaCenter;
 
@@ -992,17 +1011,29 @@ void AZMRogueGameMode::JumpToRoom(int32 RoomNumber)
 
 void AZMRogueGameMode::SpawnWaveBatch(const FZMPendingWaveBatch& Batch)
 {
+    FZMPendingWaveBatch Retry=Batch;
+    Retry.Swarmers=Retry.Spitters=Retry.Golems=0;
     for (int32 I = 0; I < Batch.Swarmers; ++I)
     {
-        Crowd.Spawn(*this, FindSafeSpawnPosition(380.f), Batch.SwarmerHpScale, 22.f, true, 0.25f);
+        if (!Crowd.Spawn(*this, FindSafeSpawnPosition(380.f), Batch.SwarmerHpScale, 22.f, true, 0.25f)) ++Retry.Swarmers;
     }
     for (int32 I = 0; I < Batch.Spitters; ++I)
     {
-        SpawnEnemy(EZMRogueEnemyType::Spitter, FindSafeSpawnPosition(420.f), Batch.HpScale);
+        if (!SpawnEnemy(EZMRogueEnemyType::Spitter, FindSafeSpawnPosition(420.f), Batch.HpScale,nullptr,420)) ++Retry.Spitters;
     }
     for (int32 I = 0; I < Batch.Golems; ++I)
     {
-        SpawnEnemy(EZMRogueEnemyType::Golem, FindSafeSpawnPosition(440.f), Batch.HpScale);
+        if (!SpawnEnemy(EZMRogueEnemyType::Golem, FindSafeSpawnPosition(440.f), Batch.HpScale,nullptr,440)) ++Retry.Golems;
+    }
+    if (bFirstZone && (Retry.Swarmers || Retry.Spitters || Retry.Golems))
+    {
+        UE_LOG(LogTemp,Warning,TEXT("PLAY01B defer %d/%d/%d"), Retry.Swarmers, Retry.Spitters, Retry.Golems);
+        PendingWaveBatches.Add(Retry);
+        if (++SpawnFailures>12)
+        {
+            UE_LOG(LogTemp,Error,TEXT("PLAY01B wave failed: no legal space"));
+            FPlatformMisc::RequestExit(false);
+        }
     }
 }
 
@@ -1157,12 +1188,17 @@ void AZMRogueGameMode::SpawnBossForRoom(int32 RoomNum)
     const float HpScale = GetRoomHpScale(RoomNum);
     const FVector BossPos = FindSafeSpawnPosition(460.f);
     // Boss identity and mechanic hints are displayed by the boss HUD.
-    SpawnEnemy(BossType, BossPos, HpScale, nullptr);
+    if (!SpawnEnemy(BossType, BossPos, HpScale, nullptr,460) && bFirstZone)
+    {
+        UE_LOG(LogTemp,Error,TEXT("PLAY01B boss spawn failed"));
+        FPlatformMisc::RequestExit(false);
+    }
 }
 
 float AZMRogueGameMode::EnemyRandom(float Low, float High)
 {
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    if (bFirstZone) return Behaviour.FRandRange(Low,High);
     if (Lab.bActive) return Lab.EnemyRng.FRandRange(Low, High);
 #endif
     return FMath::FRandRange(Low, High);
@@ -1188,15 +1224,25 @@ FVector AZMRogueGameMode::ClearSpawn(FVector Pos, float R) const
     return Pos;
 }
 
-AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVector& WorldPos, float HpScale, AZMRogueEnemy* OwnerBoss)
+AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVector& WorldPos, float HpScale, AZMRogueEnemy* OwnerBoss, float MinDistance)
 {
     UWorld* World = GetWorld();
     if (!World) return nullptr;
 
-    FVector SpawnPos = ClampToArena(WorldPos, 80.f);
+    FVector SpawnPos = bFirstZone ? WorldPos : ClampToArena(WorldPos, 80.f);
     const float FloorZ = GetArenaFloorZ();
     SpawnPos.Z = static_cast<double>(FloorZ) + 60.0;
 
+    if (bFirstZone)
+    {
+        const FVector2D Size=AZMRogueEnemy::BodySize(Type);
+        if (Size.X<=0 || !ResolveFloor(SpawnPos,Size.X,Size.Y,MinDistance))
+        {
+            UE_LOG(LogTemp,Warning,TEXT("PLAY01B spawn rejected type=%d"),int32(Type));
+            return nullptr;
+        }
+        SpawnPos.Z+=Size.Y;
+    }
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     AZMRogueEnemy* Enemy = World->SpawnActor<AZMRogueEnemy>(AZMRogueEnemy::StaticClass(), SpawnPos, FRotator::ZeroRotator, Params);
@@ -1204,9 +1250,13 @@ AZMRogueEnemy* AZMRogueGameMode::SpawnEnemy(EZMRogueEnemyType Type, const FVecto
     {
         const int32 Tier = FMath::Max(1, CurrentRoom / 5);
         Enemy->InitEnemy(Type, HpScale, FloorZ, Tier, OwnerBoss);
-        const FVector Floor = ClearSpawn(SpawnPos, Enemy->GetTargetRadiusCm_Implementation());
-        if (!Floor.Equals(FVector(SpawnPos.X, SpawnPos.Y, FloorZ)))
-            Enemy->SetActorLocation(FVector(Floor.X, Floor.Y, Enemy->GetActorLocation().Z));
+        if (!bFirstZone)
+        {
+            const FVector Floor=ClearSpawn(SpawnPos,Enemy->GetTargetRadiusCm_Implementation());
+            if (!Floor.Equals(FVector(SpawnPos.X, SpawnPos.Y, FloorZ)))
+                Enemy->SetActorLocation(FVector(Floor.X, Floor.Y, Enemy->GetActorLocation().Z));
+        }
+        else UE_LOG(LogTemp,Display,TEXT("PLAY01B actual type=%d local=%s"),int32(Type),*(Enemy->GetActorLocation()-ArenaCenter).ToString());
         ActiveEnemies.Add(Enemy);
     }
     return Enemy;
@@ -1304,7 +1354,8 @@ void AZMRogueGameMode::SpawnCoinDrops(const FVector& Origin, EZMRogueEnemyType E
     {
         const float Ang = (static_cast<float>(K) / static_cast<float>(FMath::Max(1, DropCount))) * 2.f * PI + Rng.FRandRange(0.f, 1.2f);
         const float Spd = Rng.FRandRange(160.f, 340.f);
-        const FVector SpawnPos(Origin.X + FMath::Cos(Ang) * 14.0, Origin.Y + FMath::Sin(Ang) * 14.0, static_cast<double>(GroundZ));
+        FVector SpawnPos(Origin.X + FMath::Cos(Ang) * 14.0, Origin.Y + FMath::Sin(Ang) * 14.0, static_cast<double>(GroundZ));
+        if (bFirstZone) SpawnPos=ClampToArena(SpawnPos,35);
         if (TryMergePickup(EZMRoguePickupKind::Coin, SpawnPos, static_cast<float>(CoinVal)))
         {
             continue;
@@ -1323,7 +1374,8 @@ void AZMRogueGameMode::SpawnCoreDrop(const FVector& Origin, float VolumeValue, f
     if (!World || VolumeValue <= 0.001f) return;
 
     const float GroundZ = GetArenaFloorZ();
-    const FVector SpawnPos(Origin.X, Origin.Y, static_cast<double>(GroundZ));
+    FVector SpawnPos(Origin.X, Origin.Y, static_cast<double>(GroundZ));
+    if (bFirstZone) SpawnPos=ClampToArena(SpawnPos,RadiusCm);
     if (TryMergePickup(EZMRoguePickupKind::CrystalCore, SpawnPos, VolumeValue))
     {
         return;
@@ -1590,8 +1642,8 @@ AZMRogueRoom* AZMRogueGameMode::Destination() const
     auto* Room = Rooms[Index].Get();
     auto* Player = GetSlimePlayer();
     if (!IsValid(Room) || Room == ActiveRoom() || Room->RoomIndex != Index + 1 ||
-        (FMath::Abs(Room->FloorCenter().X - ArenaCenter.X) < Room->HalfX + ArenaHalfExtentX &&
-         FMath::Abs(Room->FloorCenter().Y - ArenaCenter.Y) < Room->HalfY + ArenaHalfExtentY) ||
+        (FMath::Abs(Room->FloorCenter().X - ArenaCenter.X) < Room->Extent.X + ArenaHalfExtentX &&
+         FMath::Abs(Room->FloorCenter().Y - ArenaCenter.Y) < Room->Extent.Y + ArenaHalfExtentY) ||
         !IsValid(Player) || Player->IsDead()) return nullptr;
 
     const auto* Cap = Player->GetCapsuleComponent();
@@ -1599,6 +1651,7 @@ AZMRogueRoom* AZMRogueGameMode::Destination() const
     FHitResult Floor;
     if (!GetWorld()->LineTraceSingleByObjectType(Floor, Room->Entry(), Room->Entry() - FVector(0,0,120),
         FCollisionObjectQueryParams(ECC_WorldStatic), Params) ||
+        (bFirstZone && Floor.GetComponent()!=Room->Surface.Get()) ||
         !FMath::IsNearlyEqual(Floor.ImpactPoint.Z, Room->FloorCenter().Z, 2.0) ||
         GetWorld()->OverlapBlockingTestByChannel(Room->Entry(), FQuat::Identity, ECC_Pawn,
             Cap->GetCollisionShape(), Params)) return nullptr;
@@ -1608,8 +1661,13 @@ AZMRogueRoom* AZMRogueGameMode::Destination() const
 void AZMRogueGameMode::BindRoom(AZMRogueRoom& Room)
 {
     ArenaCenter = Room.FloorCenter();
-    ArenaHalfExtentX = Room.HalfX;
-    ArenaHalfExtentY = Room.HalfY;
+    ArenaHalfExtentX = Room.Extent.X;
+    ArenaHalfExtentY = Room.Extent.Y;
+    if (bFirstZone)
+    {
+        SpawnFailures=0;
+        UE_LOG(LogTemp,Display,TEXT("PLAY01B LayoutID=%s room=%d reward=%s"),*Room.LayoutID,Room.RoomIndex,*Room.Reward.ToString());
+    }
     PlayerStartLocation = Room.Entry();
     LockedOption = INDEX_NONE;
     Room.SetOpenDoors(0, ++RoomSerial, PlayerStartLocation);
@@ -1653,6 +1711,8 @@ void AZMRogueGameMode::CheckDoorEntry()
         UE_LOG(LogTemp, Warning, TEXT("R02 blocked entry to room %d"), PendingNextRoom);
         return;
     }
+    if (bFirstZone)
+        UE_LOG(LogTemp,Display,TEXT("PLAY01B LayoutID=%s serial=%u RouteID=%d edge=%d"),*Room->LayoutID,RoomSerial,Side,Room->Edges[Side]);
     LockedOption = Side;
     RunState = EZMRogueRunState::RoomTransition;
     Room->SetOpenDoors(0, RoomSerial, Player->GetActorLocation());
@@ -2044,7 +2104,7 @@ void AZMRogueGameMode::TriggerTestShop()
 void AZMRogueGameMode::OpenVictoryModal()
 {
     CollectAllGroundCoins();
-    CommitRunProgressToMeta(true);
+    CommitRunProgressToMeta(!bFirstZone);
     RunState = EZMRogueRunState::Victory;
     UZMCombatAudioSubsystem::Play(GetWorld(), EZMCombatSfx::BossKill, 1.05f, 1.0f);
     SetCombatPaused(true);
@@ -2052,7 +2112,7 @@ void AZMRogueGameMode::OpenVictoryModal()
 
 void AZMRogueGameMode::ContinueEndlessMode()
 {
-    if (RunState != EZMRogueRunState::Victory) return;
+    if (bFirstZone || RunState != EZMRogueRunState::Victory) return;
     OpenDraftModal(true);
     // The physical-room draft guard may reject an uncleared room. Commit
     // endless mode only after the normal draft transition actually succeeded.
@@ -2274,6 +2334,9 @@ void AZMRogueGameMode::PruneDeadReferences()
 void AZMRogueGameMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if WITH_EDITOR
+    if (bFirstZone && bRunInitialized && FParse::Param(FCommandLine::Get(),TEXT("ZoneQA"))) TestFirstZone();
+#endif
 
     if (!bPlayerDelegatesBound || !bRunInitialized)
     {
@@ -2388,7 +2451,7 @@ void AZMRogueGameMode::Tick(float DeltaSeconds)
         RoomClearDelayRemaining -= Dt;
         if (RoomClearDelayRemaining <= 0.f)
         {
-            if (CurrentRoom == 15 && bLastClearedWasBoss && !bEndlessMode)
+            if (CurrentRoom == (bFirstZone ? 5 : 15) && bLastClearedWasBoss && !bEndlessMode)
             {
                 OpenVictoryModal();
             }

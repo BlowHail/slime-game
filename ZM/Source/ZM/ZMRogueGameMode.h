@@ -173,6 +173,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Rogue|Run")
     void JumpToRoom(int32 RoomNumber);
 
+    bool bFirstZone = false;
+    bool ResolveFloor(FVector& Point, double R, double HalfHeight, double MinDist) const;
+    FVector ChasePoint(FVector From, FVector Goal, float Radius) const;
     FZMCrowd Crowd;
     float EnemyRandom(float Low, float High);
     FVector ClearSpawn(FVector Pos, float Radius) const;
@@ -184,7 +187,7 @@ public:
     int32 GetCrowdVisualInstanceCount() const;
 
     // --- Spawning & Combat Callbacks ---
-    AZMRogueEnemy* SpawnEnemy(EZMRogueEnemyType Type, const FVector& WorldPos, float HpScale, AZMRogueEnemy* OwnerBoss = nullptr);
+    AZMRogueEnemy* SpawnEnemy(EZMRogueEnemyType Type, const FVector& WorldPos, float HpScale, AZMRogueEnemy* OwnerBoss = nullptr, float MinDistance = 0);
     AZMRogueEnemyProjectile* SpawnEnemyProjectile(const FVector& Origin, const FVector& Dir, float SpeedCmPerSec, float Damage, float RadiusCm = 22.f);
     AZMRogueHazard* SpawnBossHazard(EZMRogueHazardKind Kind, const FVector& Origin, float RadiusCm, float Damage, float TelegraphSec, float ActiveSec, float ExtraParam = 0.f);
     void SpawnCoinDrops(const FVector& Origin, EZMRogueEnemyType EnemyType, bool bIsBoss, float RewardScale = 1.f);
@@ -356,6 +359,14 @@ private:
     EMetaSaveState MetaSaveState = EMetaSaveState::Unloaded;
     FVector PlayerStartLocation = FVector::ZeroVector;
     FRandomStream Rng;
+    FRandomStream Placement, Behaviour;
+    bool CreateFirstZone();
+    void TestFirstZone();
+    int32 TestStep = 0;
+    double StepStart = 0;
+    double NextRecall = 3, NextReport = 0;
+    bool bSawWarning = false, bSawCharge = false;
+    int32 SpawnFailures = 0;
 
     bool IsHighTierDraftReward() const { return bCurrentDraftIsRoomClear && (bLastClearedWasBoss || bLastClearedWasElite); }
     void BuildShopOffers();
