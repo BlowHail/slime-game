@@ -1810,6 +1810,12 @@ bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
         Player->StopRoomActions();
         if (!Player->TeleportTo(Room->Entry(), Player->GetActorRotation(), false, true)) return false;
     }
+    else
+    {
+        // Keep continuous movement, but don't let an already-active movement
+        // skill restart its combat effects after SpawnRoomWave clears the old room.
+        Player->MarkRoomBoundaryForMovement();
+    }
     BindRoom(*Room);
     if (!bFirstZone) Player->SnapRoomCamera();
     if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
@@ -2252,7 +2258,15 @@ void AZMRogueGameMode::OpenSummaryModal(bool bManualMode)
 {
     AZMPlayerCharacter* Player = GetSlimePlayer();
     const bool bDead = Player && Player->IsDead();
+    if (bManualMode && !bDead &&
+        RunState != EZMRogueRunState::Combat && RunState != EZMRogueRunState::RoomClearDelay &&
+        !CanUsePassageCombatControls()) return;
     bSummaryManualMode = bManualMode && !bDead;
+    if (bSummaryManualMode)
+    {
+        // Resume the exact passage phase (including a locked route).
+        SummaryReturnState = bFirstZone ? RunState : EZMRogueRunState::Combat;
+    }
     if (!bSummaryManualMode)
     {
         CommitRunProgressToMeta(false);
@@ -2264,7 +2278,8 @@ void AZMRogueGameMode::OpenSummaryModal(bool bManualMode)
 void AZMRogueGameMode::CloseSummaryModal()
 {
     if (RunState != EZMRogueRunState::SummaryPaused) return;
-    RunState = EZMRogueRunState::Combat;
+    RunState = SummaryReturnState;
+    SummaryReturnState = EZMRogueRunState::Combat;
     SetCombatPaused(false);
 }
 

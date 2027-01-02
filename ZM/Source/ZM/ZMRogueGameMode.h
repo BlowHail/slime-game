@@ -205,10 +205,14 @@ public:
     {
         return RunState == EZMRogueRunState::RoomExitReady || RunState == EZMRogueRunState::RoomTransition;
     }
+    // First-zone navigation shares the normal combat controls. Keep the
+    // legacy arena's click-to-walk behavior on its original maps.
+    bool UsesLegacyExitControls() const { return !bFirstZone && IsWalkingToExit(); }
+    bool CanUsePassageCombatControls() const { return bFirstZone && IsWalkingToExit(); }
     bool CanPuddleSlide() const
     {
         return RunState == EZMRogueRunState::Combat || RunState == EZMRogueRunState::RoomClearDelay ||
-               (bFirstZone && RunState == EZMRogueRunState::RoomExitReady);
+               CanUsePassageCombatControls();
     }
     AZMRogueRoom* ActiveRoom() const;
 
@@ -362,6 +366,7 @@ private:
     bool bVictoryRewardCommitted = false;
     bool bRunTaintedByDevTools = false;
     bool bSummaryManualMode = false;
+    EZMRogueRunState SummaryReturnState = EZMRogueRunState::Combat;
     bool bDetailedCards = false;
     bool bRunInitialized = false;
     bool bPlayerDelegatesBound = false;

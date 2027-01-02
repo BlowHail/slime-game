@@ -705,9 +705,9 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 {
     UWorld* World = GetWorld();
     if (!World || !GetOwner()) return;
-    // Dashing to an open door is movement only. Do not prime perks for the next room.
+    // Keep legacy click-to-walk exits non-combat; the first-zone passage uses full controls.
     const auto* GM = World->GetAuthGameMode<AZMRogueGameMode>();
-    if (GM && GM->IsWalkingToExit()) return;
+    if (GM && GM->UsesLegacyExitControls()) return;
 
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
@@ -843,7 +843,7 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 void USlimeCombatComponent::OnPuddleSlideEnded(const FVector& SlideDir)
 {
     const auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
-    if (GM && GM->IsWalkingToExit())
+    if (GM && GM->UsesLegacyExitControls())
     {
         bHasSlideSample = false;
         return;
@@ -2264,8 +2264,8 @@ void USlimeCombatComponent::SyncMassAndVisuals()
 void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(Dt, TickType, TickFunction);
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
-        return; // Includes passive attacks and automatic recall.
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->UsesLegacyExitControls())
+        return; // Legacy exits suppress passive attacks and automatic recall.
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
 
     if (CastCooldownRemaining > 0.f) CastCooldownRemaining = FMath::Max(0.f, CastCooldownRemaining - SafeDt);
