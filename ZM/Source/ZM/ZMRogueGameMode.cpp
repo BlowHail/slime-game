@@ -1818,7 +1818,6 @@ bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
     }
     BindRoom(*Room);
     if (!bFirstZone) Player->SnapRoomCamera();
-    if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
     int32 Carried = 0;
     for (auto& Pickup : ActivePickups)
     {
@@ -1831,6 +1830,8 @@ bool AZMRogueGameMode::EnterPendingRoom(EZMRogueRoomKind Kind)
     CurrentRouteOptions.Reset();
     CurrentRoom = PendingNextRoom;
     CurrentRoomKind = Kind;
+    // Rebind after publishing CurrentRoom: turf coverage now uses ActiveRoom geometry.
+    if (auto* Combat = Player->GetCombatSystem()) Combat->RebindRoomTurf();
     UE_LOG(LogTemp, Display, TEXT("R02 arrive serial=%u room=%d kind=%s pawn=%s pos=%s cores=%d gold=%d upgrades=%d HP=%.1f shield=%.1f nutrition=%.1f"),
         RoomSerial, CurrentRoom, GetRoomKindDisplayName(Kind), *Player->GetName(), *Player->GetActorLocation().ToString(),
         Carried, Gold, OwnedUpgrades.Num(), Player->GetCurrentHealth(), Player->GetCurrentShield(),

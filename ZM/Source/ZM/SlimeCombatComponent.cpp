@@ -16,6 +16,8 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueRoom.h"
+#include "ZMFirstZoneData.h"
 
 namespace
 {
@@ -2365,12 +2367,23 @@ void USlimeCombatComponent::EnsureTurfGridInitialized()
 
     FVector Center = GetOwnerFootLocation();
     float FloorZ = static_cast<float>(Center.Z);
+    SlimeTurfOverlayCoverage::FRoomGrid Grid;
     if (UWorld* World = GetWorld())
     {
         if (const AZMRogueGameMode* GM = World->GetAuthGameMode<AZMRogueGameMode>())
         {
             Center = GM->ArenaCenter;
             FloorZ = GM->GetArenaFloorZ();
+            if (const auto* Room = GM->ActiveRoom(); GM->bFirstZone && Room && !Room->LayoutID.IsEmpty())
+            {
+                Grid = SlimeTurfOverlayCoverage::CoverRoom(Room->Extent.X, Room->Extent.Y,
+                    Room->HasPassage(), Room->FrontX, ZMFirstZone::PassageLength,
+                    ZMFirstZone::PassageHalfWidth, Room->PassageBend, 110.0);
+                UE_LOG(LogTemp, Display, TEXT("PLAY01B turf layout=%s cells=%dx%d texels=%dx%d"),
+                    *Room->LayoutID, Grid.Cols, Grid.Rows,
+                    Grid.Cols * SlimeTurfOverlayCoverage::TexelsPerCell,
+                    Grid.Rows * SlimeTurfOverlayCoverage::TexelsPerCell);
+            }
         }
         else
         {
@@ -2378,11 +2391,14 @@ void USlimeCombatComponent::EnsureTurfGridInitialized()
         }
     }
 
+    static_assert(TurfCellSizeCm == SlimeTurfOverlayCoverage::CellCm);
+    static_assert(SlimeTurfOverlayCoverage::TexelsPerCell == 4); // mask rasterization uses 4x4 per cell
+    TurfGridCols = Grid.Cols;
+    TurfGridRows = Grid.Rows;
+    TurfTexWidth = TurfGridCols * SlimeTurfOverlayCoverage::TexelsPerCell;
+    TurfTexHeight = TurfGridRows * SlimeTurfOverlayCoverage::TexelsPerCell;
     TurfFloorZ = FloorZ;
-    TurfGridOrigin = FVector(
-        Center.X - (static_cast<double>(TurfGridCols) * TurfCellSizeCm * 0.5),
-        Center.Y - (static_cast<double>(TurfGridRows) * TurfCellSizeCm * 0.5),
-        static_cast<double>(FloorZ));
+    TurfGridOrigin = FVector(Center.X + Grid.X, Center.Y + Grid.Y, static_cast<double>(FloorZ));
     TurfCells.SetNumZeroed(TurfGridCols * TurfGridRows);
     TurfShapeField.SetNumZeroed(TurfTexWidth * TurfTexHeight);
     TurfRenderBytes.SetNumZeroed(TurfTexWidth * TurfTexHeight);
@@ -2445,7 +2461,7 @@ void USlimeCombatComponent::PaintTurfCircle(const FVector& WorldPos, float Radiu
         }
     }
 
-    // V0.20.6 Stamp static organic splatter silhouette into 192x144 TurfShapeField strictly aligned with logical TurfCells.
+    // V0.20.6 Stamp static organic splatter into TurfShapeField, four texels per logical TurfCells axis.
     // Visual decay is NEVER computed independently; TurfRenderBytes is synthesized directly from TurfShapeField * TurfCells alpha.
     const float WorldW = static_cast<float>(TurfGridCols) * TurfCellSizeCm;
     const float WorldH = static_cast<float>(TurfGridRows) * TurfCellSizeCm;
