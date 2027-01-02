@@ -852,18 +852,22 @@ void AZMRogueEnemy::TickRegularAI(float Dt, float SlowMult, AZMRogueGameMode* GM
     bool bAttackLaneClear = true;
     if (GM->bFirstZone)
     {
-        const FVector DetourDir = (GM->ChasePoint(MyLoc, PlayerLoc, BodyRadiusCm) - MyLoc).GetSafeNormal2D();
+        // Match ClampToArena's 2D island/wall padding so large enemies detour
+        // cleanly instead of grazing tapered rock shoulders and stalling.
+        const FVector DetourDir = (GM->ChasePoint(MyLoc, PlayerLoc, BodyRadiusCm + 16.f) - MyLoc).GetSafeNormal2D();
         if (!DetourDir.IsNearlyZero()) PursuitDir = DetourDir;
 
-        // Match the projectile's actual height/radius, or sweep the melee
-        // body just above the floor. No pawn overlaps enter this static query.
+        // Match the projectile's actual height/radius, or sweep a melee lane
+        // strictly narrower than the player's capsule so a rock/wall-hugging
+        // player never triggers a false static hit at the End endpoint.
         const bool bSpitter = EnemyType == EZMRogueEnemyType::Spitter;
         const double HalfHeight = BodySize(EnemyType).Y;
         const double SweepZ = GM->GetArenaFloorZ() + (bSpitter ? 38.0 : HalfHeight + 3.0);
         const FVector Start(MyLoc.X, MyLoc.Y, SweepZ);
         const FVector End(PlayerLoc.X, PlayerLoc.Y, SweepZ);
+        const float MeleeLaneRadius = FMath::Min(BodyRadiusCm, 28.f);
         const FCollisionShape Shape = bSpitter ? FCollisionShape::MakeSphere(20.f) :
-            FCollisionShape::MakeCapsule(BodyRadiusCm, HalfHeight);
+            FCollisionShape::MakeCapsule(MeleeLaneRadius, HalfHeight);
         const FCollisionQueryParams Params(SCENE_QUERY_STAT(FirstZoneAttackLane), false, this);
         bAttackLaneClear = !GetWorld()->SweepTestByObjectType(Start, End, FQuat::Identity,
             FCollisionObjectQueryParams(ECC_WorldStatic), Shape, Params);

@@ -33,8 +33,13 @@ bool AZMRogueGameMode::CreateFirstZone()
 
 FVector AZMRogueGameMode::ChasePoint(FVector From, FVector Goal, float Radius) const
 {
+    if (!bFirstZone) return Goal;
+    const auto* Room = ActiveRoom();
+    const double NavR = Radius + 1.0;
+    const FVector SafeFrom = Room->Fits(From, NavR) ? From : Room->Project(From, NavR);
+    const FVector SafeGoal = Room->Fits(Goal, NavR) ? Goal : Room->Project(Goal, NavR);
     FVector Next;
-    return bFirstZone && ActiveRoom()->Navigate(From,Goal,Radius+3,Next) ? Next : Goal;
+    return Room->Navigate(SafeFrom, SafeGoal, NavR, Next) ? Next : SafeGoal;
 }
 
 bool AZMRogueGameMode::ResolveFloor(FVector& Point,double R,double H,double MinDist) const

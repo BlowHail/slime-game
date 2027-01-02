@@ -29,6 +29,30 @@ namespace
         }
         return (Inside ? 1 : -1)*FMath::Sqrt(D);
     }
+
+    double SegmentDistSquared2D(FVector A, FVector B, FVector P, FVector Q)
+    {
+        auto Cross2D = [](FVector O, FVector U, FVector V)
+        {
+            return (U.X - O.X) * (V.Y - O.Y) - (U.Y - O.Y) * (V.X - O.X);
+        };
+        const double C1 = Cross2D(A, B, P), C2 = Cross2D(A, B, Q);
+        const double C3 = Cross2D(P, Q, A), C4 = Cross2D(P, Q, B);
+        if (((C1 > 0 && C2 < 0) || (C1 < 0 && C2 > 0)) &&
+            ((C3 > 0 && C4 < 0) || (C3 < 0 && C4 > 0)))
+            return 0.0;
+        double D = FMath::PointDistToSegmentSquared(A, P, Q);
+        D = FMath::Min(D, FMath::PointDistToSegmentSquared(B, P, Q));
+        D = FMath::Min(D, FMath::PointDistToSegmentSquared(P, A, B));
+        return FMath::Min(D, FMath::PointDistToSegmentSquared(Q, A, B));
+    }
+
+    bool SegmentClearsLoop(const TArray<FVector>& Loop, FVector A, FVector B, double MinDistSq)
+    {
+        for (int32 I = 0, J = Loop.Num() - 1; I < Loop.Num(); J = I++)
+            if (SegmentDistSquared2D(A, B, Loop[J], Loop[I]) < MinDistSq) return false;
+        return true;
+    }
 }
 
 bool AZMRogueRoom::Fits(FVector World, double Radius) const
@@ -74,15 +98,31 @@ FVector AZMRogueRoom::Project(FVector World, double Radius) const
     return Best;
 }
 
-// Visibility graph around convex obstacles and concave corners. Every link is capsule swept.
+// Visibility graph around convex obstacles and concave corners. Every link checks 2D polygon clearance and static sweep.
 bool AZMRogueRoom::Navigate(FVector From, FVector Target, double Radius, FVector& Next) const
 {
-    const double Z = FloorCenter().Z + Radius + 4;
+    const double SweepRadius = FMath::Min(Radius, 36.0);
+    const double Z = FloorCenter().Z + SweepRadius + 4.0;
+    const FVector Origin = FloorCenter();
+    const double ClearR = FMath::Max(0.0, Radius - 1.5);
+    const double ClearRSq = ClearR * ClearR;
     From.Z = Target.Z = Z;
     auto Visible = [&](FVector A, FVector B)
     {
-        return !GetWorld()->SweepTestByObjectType(A,B,FQuat::Identity,FCollisionObjectQueryParams(ECC_WorldStatic),
-            FCollisionShape::MakeSphere(Radius));
+        if (!Outline.IsEmpty())
+        {
+            FVector LA = A - Origin, LB = B - Origin;
+            LA.Z = LB.Z = 0.0;
+            if (Clearance(Outline, LA) < ClearR || Clearance(Outline, LB) < ClearR ||
+                !SegmentClearsLoop(Outline, LA, LB, ClearRSq))
+                return false;
+            for (const auto& Loop : Islands)
+                if (Clearance(Loop, LA) > -ClearR || Clearance(Loop, LB) > -ClearR ||
+                    !SegmentClearsLoop(Loop, LA, LB, ClearRSq))
+                    return false;
+        }
+        return !GetWorld()->SweepTestByObjectType(A, B, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic),
+            FCollisionShape::MakeSphere(SweepRadius));
     };
     Next = Target;
     if (Visible(From,Target)) return true;
