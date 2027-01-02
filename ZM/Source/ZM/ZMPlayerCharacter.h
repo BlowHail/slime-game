@@ -133,6 +133,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Slime|Health")
     void ResetPlayerForNewRun(const FVector& SpawnLocation);
     void StopRoomActions();
+    void MarkRoomBoundaryForMovement();
     void SnapRoomCamera();
 
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
@@ -467,6 +468,7 @@ private:
 
     FVector PuddleDirection = FVector::ForwardVector;
     float PuddleElapsedSeconds = 0.f;
+    bool bSuppressCrossRoomSlideCombat = false;
     float PuddleCooldownRemaining = 0.f;
     float PuddleBufferRemaining = 0.f;
     FVector BufferedPuddleDir = FVector::ZeroVector;
@@ -509,6 +511,7 @@ private:
     float LungeElapsedSeconds = 0.f;
     float LungeActiveDuration = 0.20f;
     float LungeActivePower = 0.f;
+    bool bSuppressCrossRoomLungeImpact = false;
     float LungeCooldownRemaining = 0.f;
     bool bLungeCharging = false;
     bool bSavedOrientToMovementForLunge = true;

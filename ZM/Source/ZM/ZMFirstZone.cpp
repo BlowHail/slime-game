@@ -172,12 +172,49 @@ bool AZMRogueRoom::Navigate(FVector From, FVector Target, double Radius, FVector
     }
 }
 
-bool AZMRogueRoom::BuildLayout(int32 Index)
+FVector AZMRogueRoom::PassagePoint(double Along, double Offset) const
 {
+    using namespace ZMFirstZone;
+    const double Alpha = FMath::Clamp((Along-Throat)/(PassageLength-2*Throat),0.,1.);
+    return FloorCenter()+FVector(FrontX+Along,Offset+PassageBend*Alpha,0);
+}
+
+int32 AZMRogueRoom::PassageSide(FVector Position) const
+{
+    const double X=Position.X-PassagePoint(0).X;
+    if (!HasPassage() || X<70.) return INDEX_NONE;
+    return Position.Y < PassagePoint(X).Y ? 0 : 1;
+}
+
+FVector AZMRogueRoom::PassageTarget(int32 Side, FVector From) const
+{
+    using namespace ZMFirstZone;
+    const double X=From.X-PassagePoint(0).X;
+    const double Lane=Side ? LaneOffset : -LaneOffset;
+    const FVector Approach=PassagePoint(-148,Lane);
+    if (X<-175 || (X<0 && FMath::Abs(From.Y-Approach.Y)>58.))
+    {
+        FVector Waypoint;
+        const FVector Start=Fits(From,43.) ? From : Project(From,43.);
+        if (Navigate(Start,Approach,43.,Waypoint)) return Waypoint;
+        return Approach;
+    }
+    const double Ahead=FMath::Clamp(X+172.,0.,PassageLength+180.);
+    const double Weight=FMath::Clamp((PassageLength-Ahead)/(PassageLength-ForkLength-150.),0.,1.);
+    return PassagePoint(Ahead,Lane*Weight);
+}
+
+bool AZMRogueRoom::BuildLayout(int32 Index, bool bIncoming, int32 NextLayout, double Bend)
+{
+    using namespace ZMFirstZone;
     const auto& Rows=ZMFirstZone::Layouts();
     if (!Rows.IsValidIndex(Index)) return false;
     const auto& Data=Rows[Index];
     LayoutID=Data.ID;
+    FrontX=Data.Front();
+    RearX=Data.Back();
+    NextLayoutIndex=NextLayout;
+    PassageBend=Bend;
     EntryOffset=Data.Entry+FVector(0,0,99);
     Extent=FVector::ZeroVector;
     Outline=Data.Outline;
@@ -200,7 +237,39 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
         C->SetVisibility(true);
         C->RegisterComponent();
     };
-    for (int32 I=0; I<2; ++I)
+    auto* Grille=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/MedievalDungeon/Meshes/Architecture/Dungeon/SM_Cell_Door.SM_Cell_Door"));
+    auto* Timber=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ZM/Play01B/M_MineProp_Timber.M_MineProp_Timber"));
+    Grilles.SetNum(3);
+    auto AttachGrille=[&](UStaticMeshComponent* Slab,int32 Slot)
+    {
+        if (!Grille) return;
+        Slab->SetVisibility(false);
+        Slab->SetCastShadow(false);
+        auto* Bars=NewObject<UStaticMeshComponent>(this);
+        Bars->SetupAttachment(Slab);
+        Bars->SetStaticMesh(Grille);
+        Bars->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Bars->SetCanEverAffectNavigation(false);
+        const auto Bounds=Grille->GetBounds();
+        const FVector Size=Slab->GetRelativeScale3D();
+        const FVector Scale=FVector(20,Size.Y*100,188)/(Bounds.BoxExtent*2)/Size;
+        Bars->SetRelativeScale3D(Scale);
+        Bars->SetRelativeLocation(-Bounds.Origin*Scale);
+        Bars->RegisterComponent();
+        Grilles[Slot]=Bars;
+    };
+    if (bIncoming)
+    {
+        EntranceGate=NewObject<UStaticMeshComponent>(this);
+        EntranceGate->SetupAttachment(RootComponent);
+        EntranceGate->SetStaticMesh(Gates[0]->GetStaticMesh());
+        EntranceGate->SetRelativeLocation(FVector(RearX-14,0,100));
+        EntranceGate->SetRelativeScale3D(FVector(.26,2*PassageHalfWidth/100.,2));
+        EntranceGate->SetCollisionProfileName(TEXT("BlockAll"));
+        EntranceGate->RegisterComponent();
+        AttachGrille(EntranceGate,2);
+    }
+    for (int32 I=0; HasPassage() && I<2; ++I)
     {
         const auto& Gate=Doors[I];
         const int32 E=Edges[I]=Gate.Edge;
@@ -212,19 +281,19 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
         Place(Thresholds[I],Gate.Threshold+FVector(0,0,105),R);
         Closed[I]=Mid-N*32+FVector(0,0,100);
         Place(Gates[I],Closed[I],R);
+        AttachGrille(Gates[I],I);
         for (int32 S=0; S<2; ++S)
         {
             auto* Post=GatePosts[2*I+S].Get();
+            Post->SetMaterial(0,Timber);
             Place(Post,Mid-N*25+T*(S?132:-132)+FVector(0,0,108),R);
             Post->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         }
         Place(Lintels[I],Mid-N*25+FVector(0,0,218),R);
+        Lintels[I]->SetMaterial(0,Timber);
     }
-    for (int32 I=0; I<Outline.Num(); ++I)
+    auto AddWall=[&](FVector A,FVector B)
     {
-        const FVector A=Outline[I], B=Outline[(I+1)%Outline.Num()];
-        // All five polygons are star-shaped about the local origin.
-        if ((A^B).Z<=0) return false;
         const FVector T=(B-A).GetSafeNormal();
         auto* Wall=NewObject<UBoxComponent>(this);
         Wall->SetupAttachment(RootComponent);
@@ -233,6 +302,49 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
         Wall->InitBoxExtent({FVector::Dist(A,B)*.5+1,10,160});
         Wall->SetCollisionProfileName(TEXT("BlockAll"));
         Wall->RegisterComponent();
+    };
+    for (int32 I=0; I<Outline.Num(); ++I)
+    {
+        const FVector A=Outline[I], B=Outline[(I+1)%Outline.Num()];
+        if ((A^B).Z<=0) return false;
+        if (HasPassage() && I==Edges[0])
+        {
+            const FVector HalfOpening(0,119,0);
+            AddWall(A,Doors[0].Mid-HalfOpening);
+            AddWall(Doors[0].Mid+HalfOpening,Doors[1].Mid-HalfOpening);
+            AddWall(Doors[1].Mid+HalfOpening,B);
+        }
+        else if (bIncoming && I==Outline.Num()-1)
+        {
+            AddWall(A,{RearX,PassageHalfWidth,0});
+            AddWall({RearX,-PassageHalfWidth,0},B);
+        }
+        else AddWall(A,B);
+    }
+    if (HasPassage())
+    {
+        // Keep the arena polygon closed for combat navigation. Only the physical walls have openings.
+        auto* Floor=NewObject<UBoxComponent>(this);
+        Floor->SetupAttachment(RootComponent);
+        Floor->SetMobility(EComponentMobility::Static);
+        Floor->SetRelativeLocation({FrontX+PassageLength/2, Bend/2, -20});
+        Floor->InitBoxExtent({PassageLength/2,PassageHalfWidth+FMath::Abs(Bend)/2+20,20});
+        Floor->SetCollisionProfileName(TEXT("BlockAll"));
+        Floor->RegisterComponent();
+        auto P=[&](double X,double Y){return PassagePoint(X,Y)-FloorCenter();};
+        for (double Sign : {-1.,1.})
+        {
+            const double Y=Sign*PassageHalfWidth;
+            // Walls are offset to the right of each directed segment.
+            auto Segment=[&](FVector A,FVector B){ if (Sign<0) AddWall(A,B); else AddWall(B,A); };
+            Segment(P(0,Y),P(Throat,Y));
+            Segment(P(Throat,Y),P(PassageLength-Throat,Y));
+            Segment(P(PassageLength-Throat,Y),P(PassageLength,Y));
+            const double Divider=-Sign*SplitHalfWidth;
+            Segment(P(0,Divider),P(Throat,Divider));
+            Segment(P(Throat,Divider),P(ForkLength,Divider));
+        }
+        AddWall(P(ForkLength,-SplitHalfWidth),P(ForkLength,SplitHalfWidth));
     }
     auto MakeSurface = [&](const TArray<FVector>& Loop, FVector Center, double Height, const TCHAR* Material)
     {
@@ -298,7 +410,9 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
             Center+=P/24.;
             Loop.Add(P);
         }
-        MakeSurface(Loop,Center,Rock.Height,TEXT("/Game/ZM/Play01B/M_MineRock_Slate.M_MineRock_Slate"));
+        auto* Collision=MakeSurface(Loop,Center,Rock.Height,TEXT("/Game/ZM/Play01B/M_MineRock_Slate.M_MineRock_Slate"));
+        Collision->SetVisibility(false);
+        Collision->SetCastShadow(false);
         if (Join) break;
     }
     // Recessed, non-walkable rock beneath the set hides the host map through perimeter gaps.
@@ -310,11 +424,14 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
     Bed->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Game/ZM/Play01B/SM_MineFloor_800_Tile.SM_MineFloor_800_Tile")));
     Bed->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ZM/Play01B/M_MineRock_Slate.M_MineRock_Slate")));
     Bed->SetRelativeScale3D(FVector(6.5,6.5,1));
-    Bed->SetRelativeLocation(FVector(0,0,-3));
+    Bed->SetRelativeLocation(FVector(0,0,-380));
     Bed->RegisterComponent();
+    int32 Supports=0;
     for (const auto& Item : Data.Instances)
     {
         const FString Name=Item.Asset;
+        // The prologue rocks and props replace the test walls and loose blockout props.
+        if (!Name.Contains(TEXT("WallSupport")) || FMath::Abs(Item.Position.Y)<420.) continue;
         auto* Asset=LoadObject<UStaticMesh>(nullptr,*(TEXT("/Game/ZM/Play01B/")+Name+TEXT(".")+Name));
         if (!Asset) return false;
         auto* M=NewObject<UStaticMeshComponent>(this);
@@ -326,7 +443,8 @@ bool AZMRogueRoom::BuildLayout(int32 Index)
         M->SetRelativeLocationAndRotation(Item.Position,FRotator(0,Item.Yaw,0));
         M->SetRelativeScale3D(Item.Scale*FVector(1,-1,1));
         M->RegisterComponent();
+        ++Supports;
     }
-    UE_LOG(LogTemp,Display,TEXT("PLAY01B LayoutID=%s instances=%d"),*LayoutID,Data.Instances.Num());
+    UE_LOG(LogTemp,Display,TEXT("PLAY01B LayoutID=%s supports=%d"),*LayoutID,Supports);
     return Fits(Entry(),60);
 }

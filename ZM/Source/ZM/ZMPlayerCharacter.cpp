@@ -278,6 +278,14 @@ float AZMPlayerCharacter::ApplySlimePlayerDamage(float RawDamage, const FVector&
     return Remaining + Absorbed;
 }
 
+void AZMPlayerCharacter::MarkRoomBoundaryForMovement()
+{
+    // Keep locomotion and held inputs intact while the room swaps. A movement
+    // skill already in flight can't start a second set of procs in the new room.
+    bSuppressCrossRoomSlideCombat = IsPuddleSliding() || bCrossingFromPuddle;
+    bSuppressCrossRoomLungeImpact = IsHydroLunging();
+}
+
 void AZMPlayerCharacter::StopRoomActions()
 {
     bAttackHeld = bPuddleHeld = false;
@@ -555,7 +563,7 @@ float AZMPlayerCharacter::GetMoveInputScale() const
 
 bool AZMPlayerCharacter::RequestPuddleSlide(const FVector& PreferredDirection)
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && !GM->CanPuddleSlide()) return false;
     if (bIsDead || !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || bCrossing)
         return false;
 
@@ -603,6 +611,7 @@ void AZMPlayerCharacter::StartPuddleSlide(const FVector& Direction)
 
     PuddleBufferRemaining = 0.f;
     PuddleElapsedSeconds = 0.f;
+    bSuppressCrossRoomSlideCombat = false;
     AttackBufferRemaining = 0.f;
     if (bArenaControls)
     {
@@ -712,7 +721,7 @@ void AZMPlayerCharacter::UpdatePuddleSlide(float DeltaSeconds)
     }
     if (TryEnterPassage(PuddleDirection, true)) return;
 
-    if (CombatSystem)
+    if (CombatSystem && !bSuppressCrossRoomSlideCombat)
     {
         CombatSystem->TickPuddleCombat(PuddleDirection, false);
     }
@@ -785,10 +794,11 @@ void AZMPlayerCharacter::EndPuddleSlide()
     LastMeasuredPuddleSpeed = 0.f;
     LastUnstraddledPuddleSpeed = 0.f;
 
-    if (CombatSystem)
+    if (CombatSystem && !bSuppressCrossRoomSlideCombat)
     {
         CombatSystem->OnPuddleSlideEnded(PuddleDirection);
     }
+    bSuppressCrossRoomSlideCombat = false;
     const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.PuddleCooldownMultiplier, 0.25f, 2.f) : 1.f;
     PuddleCooldownRemaining = PuddleCooldownSeconds * CdMult;
     if (SlimeVolumeControl)
@@ -802,7 +812,8 @@ void AZMPlayerCharacter::EndPuddleSlide()
 
 bool AZMPlayerCharacter::RequestAttack(const FVector& AimDir)
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal())) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || bLungeCharging ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0 || !CombatSystem)
     {
@@ -916,7 +927,8 @@ void AZMPlayerCharacter::EndAttack(bool bStartCooldown)
 
 bool AZMPlayerCharacter::BeginLungeCharge()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal())) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || LungeCooldownRemaining > 0.f ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)
     {
@@ -960,6 +972,7 @@ bool AZMPlayerCharacter::ReleaseLungeCharge(const FVector& AimDir)
 
     LungeDirection = Dir;
     LungeActivePower = Power;
+    bSuppressCrossRoomLungeImpact = false;
     LungeElapsedSeconds = 0.f;
     LungeActiveDuration = FMath::Lerp(LungeMinDurationSeconds, LungeMaxDurationSeconds, Power);
 
@@ -1041,7 +1054,7 @@ void AZMPlayerCharacter::FinishHydroLunge(bool bTriggerImpact)
         SlimeVolumeControl->ClearSlapDeform();
     }
 
-    if (bTriggerImpact && CombatSystem)
+    if (bTriggerImpact && CombatSystem && !bSuppressCrossRoomLungeImpact)
     {
         float GainedVol = 0.f;
         float GainedHeal = 0.f;
@@ -1054,6 +1067,7 @@ void AZMPlayerCharacter::FinishHydroLunge(bool bTriggerImpact)
         }
     }
 
+    bSuppressCrossRoomLungeImpact = false;
     const float CdMult = CombatSystem ? FMath::Clamp(CombatSystem->BuildStats.LungeCooldownMultiplier, 0.25f, 2.f) : 1.f;
     LungeCooldownRemaining = LungeCooldownSeconds * CdMult;
     SetActionState(ESlimeActionState::Normal);
@@ -1061,7 +1075,8 @@ void AZMPlayerCharacter::FinishHydroLunge(bool bTriggerImpact)
 
 bool AZMPlayerCharacter::RequestRecall()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return false;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal())) return false;
     if (bIsDead || bCrossing || ActionState == ESlimeActionState::HydroLunge || ActionState == ESlimeActionState::Recalling ||
         RecallCooldownRemaining > 0.f || !CombatSystem || CombatSystem->HasRecallInFlight() || CombatSystem->GetReadyRecallBlobCount() == 0 ||
         !SlimeVolumeControl || SlimeVolumeControl->ActiveCount <= 0)

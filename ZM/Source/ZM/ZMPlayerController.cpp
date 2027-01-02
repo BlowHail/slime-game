@@ -187,7 +187,8 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     // Enhanced Input has settled for this frame, and character movement hasn't run yet.
     AZMPlayerCharacter* Slime = Cast<AZMPlayerCharacter>(GetPawn());
     auto* RogueGM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
-    if (Slime && ExitWalkTarget.IsSet() && RogueGM && RogueGM->GetRunState() == EZMRogueRunState::RoomExitReady)
+    if (Slime && ExitWalkTarget.IsSet() && RogueGM && RogueGM->UsesLegacyExitControls() &&
+        RogueGM->GetRunState() == EZMRogueRunState::RoomExitReady)
     {
         const FVector Delta = ExitWalkTarget.GetValue() - Slime->GetActorLocation();
         if (Delta.SizeSquared2D() < FMath::Square(24.0)) ExitWalkTarget.Reset();
@@ -206,7 +207,7 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
     // Roguelike modal & utility hotkeys (only active when AZMRogueGameMode is running).
     if (RogueGM)
     {
-        if (RogueGM->IsWalkingToExit())
+        if (RogueGM->UsesLegacyExitControls())
         {
             bAttackHeldFromAction = bLungeHeldFromKey = false;
             Slime->SetAttackHeld(false);
@@ -215,7 +216,8 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
         ExitWalkTarget.Reset();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
         const bool bLabKey = IsInputKeyDown(EKeys::K) || WasInputKeyJustPressed(EKeys::K);
-        if (bLabKey && !bLabToggleHeld && !RogueModalStateAtInputStart.IsSet()) RogueGM->LabCommand(TEXT("Toggle"));
+        if (bLabKey && !bLabToggleHeld && !RogueModalStateAtInputStart.IsSet() &&
+            !RogueGM->IsWalkingToExit()) RogueGM->LabCommand(TEXT("Toggle"));
         bLabToggleHeld = bLabKey;
 #endif
         if (!RogueGM->IsInputBlockedByModal() && !RogueModalStateAtInputStart.IsSet())
@@ -224,9 +226,9 @@ void AZMPlayerController::PlayerTick(float DeltaTime)
                 RogueGM->OpenSummaryModal(true);
             else if (WasInputKeyJustPressed(EKeys::M)) RogueGM->CycleMimicCore();
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
-            else if (WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
-            else if (WasInputKeyJustPressed(EKeys::F8)) RogueGM->TriggerTestShop();
-            else if (WasInputKeyJustPressed(EKeys::F7))
+            else if (!RogueGM->IsWalkingToExit() && WasInputKeyJustPressed(EKeys::F6)) RogueGM->TriggerTestDraft();
+            else if (!RogueGM->IsWalkingToExit() && WasInputKeyJustPressed(EKeys::F8)) RogueGM->TriggerTestShop();
+            else if (!RogueGM->IsWalkingToExit() && WasInputKeyJustPressed(EKeys::F7))
             {
                 const int32 NextBossRoom = ((RogueGM->GetCurrentRoom() / 5) + 1) * 5;
                 RogueGM->JumpToRoom(NextBossRoom);
@@ -538,7 +540,8 @@ void AZMPlayerController::EndJump()
 
 void AZMPlayerController::StartPuddle()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
+    const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>();
+    if (GM && (!GM->CanPuddleSlide() || RogueModalStateAtInputStart.IsSet())) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->SetPuddleHeld(true);
@@ -583,7 +586,7 @@ void AZMPlayerController::StopPuddle()
 void AZMPlayerController::BeginExitWalk(const AZMRogueGameMode& GM)
 {
     // Only project the cursor to this floor. Clicking a label cannot submit a route.
-    if (GM.GetRunState() != EZMRogueRunState::RoomExitReady || bFreeLook) return;
+    if (!GM.UsesLegacyExitControls() || GM.GetRunState() != EZMRogueRunState::RoomExitReady || bFreeLook) return;
     int32 Width, Height;
     GetViewportSize(Width, Height);
     float X, Y;
@@ -596,10 +599,15 @@ void AZMPlayerController::BeginExitWalk(const AZMRogueGameMode& GM)
 
 void AZMPlayerController::StartAttack()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>())
     {
-        BeginExitWalk(*GM);
-        return;
+        // Do not reinterpret a selection click after a modal closes this frame.
+        if (RogueModalStateAtInputStart.IsSet() || GM->IsInputBlockedByModal()) return;
+        if (GM->UsesLegacyExitControls())
+        {
+            BeginExitWalk(*GM);
+            return;
+        }
     }
     bAttackHeldFromAction = true;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
@@ -620,7 +628,8 @@ void AZMPlayerController::StopAttack()
 
 void AZMPlayerController::StartLunge()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal() || RogueModalStateAtInputStart.IsSet())) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->BeginLungeCharge();
@@ -629,7 +638,8 @@ void AZMPlayerController::StartLunge()
 
 void AZMPlayerController::StopLunge()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal() || RogueModalStateAtInputStart.IsSet())) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->ReleaseLungeCharge(ResolveAimDirection(Slime));
@@ -638,7 +648,8 @@ void AZMPlayerController::StopLunge()
 
 void AZMPlayerController::StartRecall()
 {
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit()) return;
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM &&
+        (GM->UsesLegacyExitControls() || GM->IsInputBlockedByModal() || RogueModalStateAtInputStart.IsSet())) return;
     if (auto* Slime = Cast<AZMPlayerCharacter>(GetPawn()))
     {
         Slime->RequestRecall();
@@ -664,7 +675,8 @@ void AZMPlayerController::TogglePause()
             RogueGM->CloseSummaryModal();
             return;
         }
-        if (State == EZMRogueRunState::Combat || State == EZMRogueRunState::RoomClearDelay)
+        if (State == EZMRogueRunState::Combat || State == EZMRogueRunState::RoomClearDelay ||
+            RogueGM->CanUsePassageCombatControls())
         {
             RogueGM->OpenSummaryModal(true);
             return;

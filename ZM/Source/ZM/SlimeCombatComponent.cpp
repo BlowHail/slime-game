@@ -16,6 +16,8 @@
 #include "ZMPlayerCharacter.h"
 #include "ZMRogueEnemy.h"
 #include "ZMRogueGameMode.h"
+#include "ZMRogueRoom.h"
+#include "ZMFirstZoneData.h"
 
 namespace
 {
@@ -705,10 +707,13 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 {
     UWorld* World = GetWorld();
     if (!World || !GetOwner()) return;
+    // Keep legacy click-to-walk exits non-combat; the first-zone passage uses full controls.
+    const auto* GM = World->GetAuthGameMode<AZMRogueGameMode>();
+    if (GM && GM->UsesLegacyExitControls()) return;
 
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
-    const bool bInRogueArena = World->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    const bool bInRogueArena = GM != nullptr;
 
     if (bResetHitList || !bHasSlideSample)
     {
@@ -839,9 +844,15 @@ void USlimeCombatComponent::TickPuddleCombat(const FVector& SlideDir, bool bRese
 
 void USlimeCombatComponent::OnPuddleSlideEnded(const FVector& SlideDir)
 {
+    const auto* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AZMRogueGameMode>() : nullptr;
+    if (GM && GM->UsesLegacyExitControls())
+    {
+        bHasSlideSample = false;
+        return;
+    }
     const FVector FootPos = GetOwnerFootLocation();
     const FVector SafeDir = SlideDir.GetSafeNormal2D();
-    const bool bInRogueArena = GetWorld() && GetWorld()->GetAuthGameMode<AZMRogueGameMode>() != nullptr;
+    const bool bInRogueArena = GM != nullptr;
 
     if (BuildStats.SlideAcidDurationSeconds > 0.f && BuildStats.SlideAcidDamagePerTick > 0.f && bHasSlideSample)
     {
@@ -2255,8 +2266,8 @@ void USlimeCombatComponent::SyncMassAndVisuals()
 void USlimeCombatComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(Dt, TickType, TickFunction);
-    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->IsWalkingToExit())
-        return; // Includes passive attacks and automatic recall.
+    if (const auto* GM = GetWorld()->GetAuthGameMode<AZMRogueGameMode>(); GM && GM->UsesLegacyExitControls())
+        return; // Legacy exits suppress passive attacks and automatic recall.
     const float SafeDt = FMath::Clamp(Dt, 0.f, 0.05f);
 
     if (CastCooldownRemaining > 0.f) CastCooldownRemaining = FMath::Max(0.f, CastCooldownRemaining - SafeDt);
@@ -2356,12 +2367,23 @@ void USlimeCombatComponent::EnsureTurfGridInitialized()
 
     FVector Center = GetOwnerFootLocation();
     float FloorZ = static_cast<float>(Center.Z);
+    SlimeTurfOverlayCoverage::FRoomGrid Grid;
     if (UWorld* World = GetWorld())
     {
         if (const AZMRogueGameMode* GM = World->GetAuthGameMode<AZMRogueGameMode>())
         {
             Center = GM->ArenaCenter;
             FloorZ = GM->GetArenaFloorZ();
+            if (const auto* Room = GM->ActiveRoom(); GM->bFirstZone && Room && !Room->LayoutID.IsEmpty())
+            {
+                Grid = SlimeTurfOverlayCoverage::CoverRoom(Room->Extent.X, Room->Extent.Y,
+                    Room->HasPassage(), Room->FrontX, ZMFirstZone::PassageLength,
+                    ZMFirstZone::PassageHalfWidth, Room->PassageBend, 110.0);
+                UE_LOG(LogTemp, Display, TEXT("PLAY01B turf layout=%s cells=%dx%d texels=%dx%d"),
+                    *Room->LayoutID, Grid.Cols, Grid.Rows,
+                    Grid.Cols * SlimeTurfOverlayCoverage::TexelsPerCell,
+                    Grid.Rows * SlimeTurfOverlayCoverage::TexelsPerCell);
+            }
         }
         else
         {
@@ -2369,11 +2391,14 @@ void USlimeCombatComponent::EnsureTurfGridInitialized()
         }
     }
 
+    static_assert(TurfCellSizeCm == SlimeTurfOverlayCoverage::CellCm);
+    static_assert(SlimeTurfOverlayCoverage::TexelsPerCell == 4); // mask rasterization uses 4x4 per cell
+    TurfGridCols = Grid.Cols;
+    TurfGridRows = Grid.Rows;
+    TurfTexWidth = TurfGridCols * SlimeTurfOverlayCoverage::TexelsPerCell;
+    TurfTexHeight = TurfGridRows * SlimeTurfOverlayCoverage::TexelsPerCell;
     TurfFloorZ = FloorZ;
-    TurfGridOrigin = FVector(
-        Center.X - (static_cast<double>(TurfGridCols) * TurfCellSizeCm * 0.5),
-        Center.Y - (static_cast<double>(TurfGridRows) * TurfCellSizeCm * 0.5),
-        static_cast<double>(FloorZ));
+    TurfGridOrigin = FVector(Center.X + Grid.X, Center.Y + Grid.Y, static_cast<double>(FloorZ));
     TurfCells.SetNumZeroed(TurfGridCols * TurfGridRows);
     TurfShapeField.SetNumZeroed(TurfTexWidth * TurfTexHeight);
     TurfRenderBytes.SetNumZeroed(TurfTexWidth * TurfTexHeight);
@@ -2436,7 +2461,7 @@ void USlimeCombatComponent::PaintTurfCircle(const FVector& WorldPos, float Radiu
         }
     }
 
-    // V0.20.6 Stamp static organic splatter silhouette into 192x144 TurfShapeField strictly aligned with logical TurfCells.
+    // V0.20.6 Stamp static organic splatter into TurfShapeField, four texels per logical TurfCells axis.
     // Visual decay is NEVER computed independently; TurfRenderBytes is synthesized directly from TurfShapeField * TurfCells alpha.
     const float WorldW = static_cast<float>(TurfGridCols) * TurfCellSizeCm;
     const float WorldH = static_cast<float>(TurfGridRows) * TurfCellSizeCm;

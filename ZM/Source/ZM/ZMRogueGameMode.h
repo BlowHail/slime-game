@@ -197,9 +197,22 @@ public:
     void AddGold(int32 Amount, const FVector& PopupPos, bool bShowPopup = true);
     void PushFloatingText(const FVector& WorldPos, const FString& Text, const FLinearColor& Color, float Scale = 1.0f);
 
+    int32 PassageRoute() const
+    {
+        return bFirstZone && RunState == EZMRogueRunState::RoomExitReady ? LockedOption : INDEX_NONE;
+    }
     bool IsWalkingToExit() const
     {
         return RunState == EZMRogueRunState::RoomExitReady || RunState == EZMRogueRunState::RoomTransition;
+    }
+    // First-zone navigation shares the normal combat controls. Keep the
+    // legacy arena's click-to-walk behavior on its original maps.
+    bool UsesLegacyExitControls() const { return !bFirstZone && IsWalkingToExit(); }
+    bool CanUsePassageCombatControls() const { return bFirstZone && IsWalkingToExit(); }
+    bool CanPuddleSlide() const
+    {
+        return RunState == EZMRogueRunState::Combat || RunState == EZMRogueRunState::RoomClearDelay ||
+               CanUsePassageCombatControls();
     }
     AZMRogueRoom* ActiveRoom() const;
 
@@ -353,6 +366,7 @@ private:
     bool bVictoryRewardCommitted = false;
     bool bRunTaintedByDevTools = false;
     bool bSummaryManualMode = false;
+    EZMRogueRunState SummaryReturnState = EZMRogueRunState::Combat;
     bool bDetailedCards = false;
     bool bRunInitialized = false;
     bool bPlayerDelegatesBound = false;
@@ -364,6 +378,7 @@ private:
     void AbortFirstZone();
     bool bLegacyFirstZoneLaunch = false;
     void TestFirstZone();
+    int32 LastWalkStage = 0;
     int32 TestStep = 0;
     double StepStart = 0;
     double NextRecall = 3, NextReport = 0;

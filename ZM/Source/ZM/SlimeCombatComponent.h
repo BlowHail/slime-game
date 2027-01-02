@@ -371,11 +371,11 @@ private:
         float MaxDuration = 8.f;
     };
 
-    static constexpr int32 TurfGridCols = 48;
-    static constexpr int32 TurfGridRows = 36;
+    int32 TurfGridCols = 48;
+    int32 TurfGridRows = 36;
     static constexpr float TurfCellSizeCm = 48.f;
-    static constexpr int32 TurfTexWidth = 192;
-    static constexpr int32 TurfTexHeight = 144;
+    int32 TurfTexWidth = 192;
+    int32 TurfTexHeight = 144;
     static constexpr float InkReserveFloorVolume = 0.35f;
     static constexpr int32 MaxDerivedProjectilesActive = 48;
     static constexpr int32 MaxProcChainDepth = 2;

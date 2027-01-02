@@ -28,7 +28,16 @@ public:
     void SetOpenDoors(int32 Count, uint32 Serial, const FVector& PlayerLocation);
     int32 PollEntrance(const FVector& PlayerLocation, uint32 Serial);
 
-    bool BuildLayout(int32 Index);
+    bool BuildLayout(int32 Index, bool bIncoming, int32 NextLayout, double Bend);
+    void SetEntranceOpen(bool bOpen);
+    bool HasPassage() const { return NextLayoutIndex != INDEX_NONE; }
+    bool HasEntrance() const { return EntranceGate != nullptr; }
+    FVector PassagePoint(double Along, double Offset = 0.) const;
+    FVector PassageTarget(int32 Side, FVector From) const;
+    int32 PassageSide(FVector Position) const;
+    double FrontX = 0., RearX = 0., PassageBend = 0.;
+    int32 NextLayoutIndex = INDEX_NONE;
+    virtual void Tick(float DeltaSeconds) override;
     bool Fits(FVector World, double Radius) const;
     FVector Project(FVector World, double Radius) const;
     bool Navigate(FVector From, FVector Target, double Radius, FVector& Next) const;
@@ -39,6 +48,9 @@ public:
     int32 Edges[2] = {0,1};
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Surface;
 private:
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> EntranceGate;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Grilles;
+    bool bEntranceOpen = false;
     FVector EntryOffset = FVector(-550,0,99);
     FVector Closed[2] = {{918,-300,100},{918,300,100}};
     TArray<FVector> Outline;

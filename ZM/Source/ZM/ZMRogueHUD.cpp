@@ -360,7 +360,8 @@ void AZMRogueHUD::DrawHUD()
         DrawGroundLine(P2, P3, BorderCol, 2.f);
         DrawGroundLine(P3, P0, BorderCol, 2.f);
     }
-    if (auto* Room = GM->ActiveRoom())
+    if (auto* Room = GM->ActiveRoom(); Room && GM->PassageRoute()==INDEX_NONE &&
+        (Room->LayoutID.IsEmpty() || Room->HasPassage()))
     {
         const auto& Options = GM->GetCurrentRouteOptions();
         const bool bReady = GM->GetRunState() == EZMRogueRunState::RoomExitReady;

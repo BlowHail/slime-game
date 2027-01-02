@@ -8,6 +8,8 @@
 
 AZMRogueRoom::AZMRogueRoom()
 {
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false;
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("FloorCenter"));
     RootComponent->SetMobility(EComponentMobility::Static);
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -73,6 +75,7 @@ bool AZMRogueRoom::IsNearGate(const FVector& Position, float Radius) const
 
 void AZMRogueRoom::SetOpenDoors(int32 Count, uint32 Serial, const FVector& PlayerLocation)
 {
+    if (!LayoutID.IsEmpty() && !HasPassage()) return;
     OpenCount = FMath::Clamp(Count, 0, 2);
     OpenSerial = Serial;
     for (int32 Side = 0; Side < 2; ++Side)
@@ -80,16 +83,47 @@ void AZMRogueRoom::SetOpenDoors(int32 Count, uint32 Serial, const FVector& Playe
         const bool bOpen = Side < OpenCount;
         auto* Gate = Gates[Side].Get();
         Gate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Gate->SetRelativeLocation(Closed[Side] - FVector(0,0,bOpen ? 195 : 0));
+        if (!HasPassage()) Gate->SetRelativeLocation(Closed[Side] - FVector(0,0,bOpen ? 195 : 0));
         if (!bOpen)
         {
             Gate->SetCollisionResponseToAllChannels(ECR_Block);
             Gate->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         }
-        if (auto* Mat = Gate->CreateDynamicMaterialInstance(0))
-            Mat->SetVectorParameterValue(TEXT("Color"), bOpen ? FLinearColor(.05f,.95f,.62f) : FLinearColor(.8f,.12f,.06f));
+        if (!HasPassage())
+        {
+            if (auto* Mat = Gate->CreateDynamicMaterialInstance(0))
+                Mat->SetVectorParameterValue(TEXT("Color"), bOpen ? FLinearColor(.05f,.95f,.62f) : FLinearColor(.8f,.12f,.06f));
+        }
         bInside[Side] = Contains(Side, PlayerLocation);
     }
+    if (HasPassage()) SetActorTickEnabled(true);
+}
+
+void AZMRogueRoom::SetEntranceOpen(bool bOpen)
+{
+    if (!EntranceGate || bOpen==bEntranceOpen) return;
+    bEntranceOpen=bOpen;
+    EntranceGate->SetCollisionEnabled(bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+    SetActorTickEnabled(true);
+}
+
+void AZMRogueRoom::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    bool Moving=false;
+    for (int32 I=0; I<Grilles.Num(); ++I)
+    {
+        auto* Bars=Grilles[I].Get();
+        if (!Bars) continue;
+        const bool Open=I==2 ? bEntranceOpen : I<OpenCount;
+        const double ClosedZ=-Bars->GetStaticMesh()->GetBounds().Origin.Z*Bars->GetRelativeScale3D().Z;
+        const double Target=ClosedZ-(Open ? 104. : 0.);
+        FVector P=Bars->GetRelativeLocation();
+        P.Z=FMath::FInterpConstantTo(P.Z,Target,DeltaSeconds,260.);
+        Bars->SetRelativeLocation(P);
+        Moving |= !FMath::IsNearlyEqual(P.Z,Target);
+    }
+    SetActorTickEnabled(Moving);
 }
 
 // Sample the authoritative pawn once per frame, outside movement/physics callbacks.
