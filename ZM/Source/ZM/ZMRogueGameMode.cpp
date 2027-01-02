@@ -29,6 +29,18 @@
 #include "ZMRogueSaveGame.h"
 #include "ZMRogueUpgradeCatalog.h"
 
+#if WITH_EDITOR
+#include "Editor.h"
+#endif
+
+namespace
+{
+    bool IsNamedRoguePlaytest(const UObject* WorldContext)
+    {
+        return UGameplayStatics::GetCurrentLevelName(WorldContext, true) == TEXT("LVL_RoguePlaytest");
+    }
+}
+
 AZMRogueGameMode::AZMRogueGameMode()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -68,18 +80,43 @@ void AZMRogueGameMode::BeginPlay()
     Super::BeginPlay();
     Rng.Initialize(FMath::Rand());
 #if WITH_EDITOR
-    bFirstZone = FParse::Param(FCommandLine::Get(),TEXT("Play01B")) &&
-        UGameplayStatics::GetCurrentLevelName(this,true)==TEXT("LVL_RogueArenaTest");
-    if (bFirstZone && !CreateFirstZone())
+    const bool bNamedPlaytest = IsNamedRoguePlaytest(this);
+    // Keep the existing standalone QA entry while making the new map opt in
+    // by its level name, including ordinary Play In Editor.
+    bLegacyFirstZoneLaunch = !bNamedPlaytest && GetWorld() &&
+        GetWorld()->WorldType != EWorldType::PIE &&
+        FParse::Param(FCommandLine::Get(), TEXT("Play01B")) &&
+        UGameplayStatics::GetCurrentLevelName(this, true) == TEXT("LVL_RogueArenaTest");
+    bFirstZone = bNamedPlaytest || bLegacyFirstZoneLaunch;
+    if (bFirstZone)
     {
-        UE_LOG(LogTemp,Error,TEXT("PLAY01B invalid layout, aborting"));
-        bAutoStartRunOnBeginPlay=false;
-        FPlatformMisc::RequestExit(false);
-        return;
+        UE_LOG(LogTemp, Display, TEXT("PLAY01D entry=%s isolated-save=Play01B_Isolated"),
+            bNamedPlaytest ? TEXT("named-map") : TEXT("legacy-flag"));
+        if (!CreateFirstZone())
+        {
+            UE_LOG(LogTemp, Error, TEXT("PLAY01B invalid layout, aborting"));
+            AbortFirstZone();
+            return;
+        }
     }
 #endif
     InitializeMon01VatDrive11();
     TryBindPlayerAndStart();
+}
+
+void AZMRogueGameMode::AbortFirstZone()
+{
+    bAutoStartRunOnBeginPlay = false;
+    SetActorTickEnabled(false);
+#if WITH_EDITOR
+    // A failed runtime test must not close the author's entire Unreal Editor.
+    if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE)
+    {
+        if (GEditor) GEditor->RequestEndPlayMap();
+        return;
+    }
+#endif
+    FPlatformMisc::RequestExit(false);
 }
 
 void AZMRogueGameMode::TryBindPlayerAndStart()
@@ -264,8 +301,9 @@ void AZMRogueGameMode::EnsureMetaSaveLoaded()
 {
     if (MetaSaveState != EMetaSaveState::Unloaded && IsValid(MetaSave)) return;
 
-    const FString PrimarySlot = UZMRogueSaveGame::GetPrimarySlotName();
-    const FString BackupSlot = UZMRogueSaveGame::GetBackupSlotName();
+    const bool bIsolatedPlaytest = bFirstZone || IsNamedRoguePlaytest(this);
+    const FString PrimarySlot = UZMRogueSaveGame::GetPrimarySlotName(bIsolatedPlaytest);
+    const FString BackupSlot = UZMRogueSaveGame::GetBackupSlotName(bIsolatedPlaytest);
     const bool bPrimaryExists = UGameplayStatics::DoesSaveGameExist(PrimarySlot, UZMRogueSaveGame::DefaultUserIndex);
     const bool bBackupExists = UGameplayStatics::DoesSaveGameExist(BackupSlot, UZMRogueSaveGame::DefaultUserIndex);
 
@@ -322,7 +360,8 @@ bool AZMRogueGameMode::SaveMetaProgress()
         return false;
     }
 
-    if (!WriteMetaSlots(*MetaSave, UZMRogueSaveGame::GetPrimarySlotName(), UZMRogueSaveGame::GetBackupSlotName(),
+    const bool bIsolatedPlaytest = bFirstZone || IsNamedRoguePlaytest(this);
+    if (!WriteMetaSlots(*MetaSave, UZMRogueSaveGame::GetPrimarySlotName(bIsolatedPlaytest), UZMRogueSaveGame::GetBackupSlotName(bIsolatedPlaytest),
         MetaSaveState == EMetaSaveState::Loaded)) return false;
     MetaSaveState = EMetaSaveState::Loaded;
     return true;
@@ -1032,7 +1071,7 @@ void AZMRogueGameMode::SpawnWaveBatch(const FZMPendingWaveBatch& Batch)
         if (++SpawnFailures>12)
         {
             UE_LOG(LogTemp,Error,TEXT("PLAY01B wave failed: no legal space"));
-            FPlatformMisc::RequestExit(false);
+            AbortFirstZone();
         }
     }
 }
@@ -1191,7 +1230,7 @@ void AZMRogueGameMode::SpawnBossForRoom(int32 RoomNum)
     if (!SpawnEnemy(BossType, BossPos, HpScale, nullptr,460) && bFirstZone)
     {
         UE_LOG(LogTemp,Error,TEXT("PLAY01B boss spawn failed"));
-        FPlatformMisc::RequestExit(false);
+        AbortFirstZone();
     }
 }
 
@@ -2335,7 +2374,7 @@ void AZMRogueGameMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
 #if WITH_EDITOR
-    if (bFirstZone && bRunInitialized && FParse::Param(FCommandLine::Get(),TEXT("ZoneQA"))) TestFirstZone();
+    if (bLegacyFirstZoneLaunch && bFirstZone && bRunInitialized && FParse::Param(FCommandLine::Get(),TEXT("ZoneQA"))) TestFirstZone();
 #endif
 
     if (!bPlayerDelegatesBound || !bRunInitialized)
